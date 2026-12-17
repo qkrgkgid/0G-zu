@@ -1,0 +1,136 @@
+import { day } from "./domain.js";
+
+const dispatch = ["worker", "survey", "availability", "invite"];
+const field = ["checkin", "attend"];
+const payroll = ["close"];
+const manager = [...dispatch, ...field, ...payroll, "rate", "shift", "cancel"];
+const permissions = {
+  owner: [...manager, "center", "pair", "disconnect", "manual", "export"],
+  manager,
+  dispatch,
+  field,
+  payroll,
+};
+
+// Only accounts created before role support may omit the role.
+export function roleOf(user) {
+  const role =
+    user.role === undefined
+      ? user.center === null
+        ? "owner"
+        : "manager"
+      : user.role;
+  if (
+    typeof role !== "string" ||
+    !Object.hasOwn(permissions, role) ||
+    (role === "owner" ? user.center !== null : !user.center)
+  )
+    throw Error("계정 권한을 확인하세요.");
+  return role;
+}
+
+export function permitted(user, op, center) {
+  const role = roleOf(user);
+  return (
+    permissions[role].includes(op) &&
+    (role === "owner" || user.center === center)
+  );
+}
+
+export function fieldShift(s) {
+  return s.date === day() || (s.date === day(-1) && s.end < s.start);
+}
+
+const mask = (phone) => phone.replace(/^(...)(....)/, "$1****");
+const pick = (source, fields) =>
+  Object.fromEntries(
+    fields.filter((k) => Object.hasOwn(source, k)).map((k) => [k, source[k]]),
+  );
+function operationalView(c, role) {
+  const roster = role === "dispatch";
+  const workerIds = new Set();
+  const shifts = [];
+  for (const s of c.shifts) {
+    if (role === "field" && !fieldShift(s)) continue;
+    const people = [];
+    for (const a of s.people) {
+      if (!roster && a.status !== "확정") continue;
+      workerIds.add(a.id);
+      const person = pick(a, ["id", "status"]);
+      if (!roster)
+        Object.assign(person, pick(a, ["actual", "closed", "checkin"]));
+      if (role === "payroll") Object.assign(person, pick(a, ["pay"]));
+      people.push(person);
+    }
+    if (!roster && !people.length) continue;
+    const shift = pick(s, [
+      "id",
+      "date",
+      "site",
+      "start",
+      "end",
+      "breaks",
+      "count",
+    ]);
+    if (role === "payroll")
+      Object.assign(shift, pick(s, ["meal", "fixed", "hourly", "premium"]));
+    shifts.push({ ...shift, people });
+  }
+  const workers = c.workers
+    .filter((w) => roster || workerIds.has(w.id))
+    .map((w) =>
+      roster
+        ? {
+            ...pick(w, ["id", "name", "days", "license"]),
+            phone: mask(w.phone),
+          }
+        : pick(w, ["id", "name"]),
+    );
+  return {
+    id: c.id,
+    name: c.name,
+    workers,
+    shifts,
+    ...(roster ? { seen: c.seen } : {}),
+  };
+}
+
+export function adminView(data, user) {
+  const role = roleOf(user),
+    owner = role === "owner";
+  const visible = (id) => owner || user.center === id;
+  const full = owner || role === "manager";
+  const centers = data.centers
+    .filter((c) => visible(c.id))
+    .map((c) => {
+      if (!full) return operationalView(c, role);
+      return {
+        ...pick(c, ["id", "name", "shifts", "rate", "seen"]),
+        workers: c.workers.map((w) => ({
+          ...pick(w, [
+            "id",
+            "name",
+            "days",
+            "license",
+            "memo",
+            "age",
+            "gender",
+          ]),
+          phone: owner ? w.phone : mask(w.phone),
+        })),
+      };
+    });
+  const jobs = data.jobs
+    .filter(
+      (j) =>
+        visible(j.center) &&
+        (full ||
+          (role === "dispatch" && ["희망일", "출근 요청"].includes(j.kind))),
+    )
+    .map((j) => ({
+      ...pick(j, ["id", "kind", "center", "created", "status"]),
+      phone: mask(j.phone),
+      body: "",
+    }));
+  return { centers, jobs, role, owner };
+}

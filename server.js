@@ -1,3 +1,4 @@
+import { adminView, roleOf, permitted, fieldShift } from "./access.js";
 import express from "express";
 import { localVault, matches } from "./security.js";
 
@@ -95,7 +96,7 @@ export function service(store, origin = "http://localhost:3000") {
   }
   const cookie = { httpOnly: true, sameSite: "strict", secure, path: "/" };
   const cookieName = secure ? "__Host-session" : "session";
-  const allowed = (user, key) => user.center === null || user.center === key;
+
   app.post("/login", (req, res) => {
     limit("login" + req.ip, 10);
     const { name, password, code } = req.body;
@@ -108,11 +109,9 @@ export function service(store, origin = "http://localhost:3000") {
       !store.login(user, code)
     ) {
       audit(user?.name || "unknown", "login-failed");
-      return res
-        .status(401)
-        .json({
-          error: "계정, 비밀번호 및 사용하지 않은 인증번호를 확인하세요.",
-        });
+      return res.status(401).json({
+        error: "계정, 비밀번호 및 사용하지 않은 인증번호를 확인하세요.",
+      });
     }
     const key = id(),
       now = Date.now();
@@ -123,6 +122,7 @@ export function service(store, origin = "http://localhost:3000") {
     sessions.set(hash(key), {
       name,
       salt: user.salt,
+      revision: user.revision,
       expires: now + 480 * minute,
       idle: now + 15 * minute,
     });
@@ -139,6 +139,7 @@ export function service(store, origin = "http://localhost:3000") {
     if (
       !user ||
       user.salt !== x.salt ||
+      user.revision !== x.revision ||
       x.expires <= Date.now() ||
       x.idle <= Date.now()
     ) {
@@ -159,21 +160,8 @@ export function service(store, origin = "http://localhost:3000") {
     const op = req.path.split("/")[1];
     const center = op === "export" ? req.path.split("/")[2] : req.body?.center;
     if (
-      user.center !== null &&
-      req.path !== "/state" &&
-      (!allowed(user, center) ||
-        ![
-          "worker",
-          "survey",
-          "availability",
-          "shift",
-          "invite",
-          "checkin",
-          "attend",
-          "close",
-          "cancel",
-          "rate",
-        ].includes(op))
+      !(req.method === "GET" && req.path === "/state") &&
+      !permitted(user, op, center)
     ) {
       audit(user.name, "denied", user.center);
       return res.status(403).json({ error: "센터 권한이 없습니다." });
@@ -264,27 +252,7 @@ export function service(store, origin = "http://localhost:3000") {
     res.json(result);
   });
   app.get("/admin/state", (req, res) => {
-    const d = clean();
-    d.centers = d.centers.filter((c) => allowed(req.user, c.id));
-    d.jobs = d.jobs.filter((j) => allowed(req.user, j.center));
-    d.owner = req.user.center === null;
-    for (const j of d.jobs) {
-      j.body = "";
-      j.phone = j.phone.replace(/^(...)(....)/, "$1****");
-    }
-
-    for (const c of d.centers) {
-      delete c.pin;
-      delete c.device;
-      for (const w of c.workers) {
-        delete w.otp;
-        delete w.session;
-        delete w.links;
-        delete w.link;
-        if (!d.owner) w.phone = w.phone.replace(/^(...)(....)/, "$1****");
-      }
-    }
-    res.json(d);
+    res.json(adminView(clean(), req.user));
   });
   app.post("/admin/:op", (req, res) => {
     const d = clean(),
@@ -308,6 +276,10 @@ export function service(store, origin = "http://localhost:3000") {
     const c = get(d.centers, b.center);
     const person = () => get(c.workers, b.worker);
     const schedule = () => get(c.shifts, b.shift);
+    if (roleOf(req.user) === "field" && !fieldShift(schedule())) {
+      audit(req.user.name, "shift-denied", c.id, b.shift);
+      return res.status(403).json({ error: "현장 근태 입력 기간이 아닙니다." });
+    }
     const entry = () => get(schedule().people, b.worker);
     function link(w, scope = "survey") {
       const key = id();
@@ -448,7 +420,7 @@ export function service(store, origin = "http://localhost:3000") {
         a.actual = actual;
         a.checkin = actual.start;
         a.history ??= [];
-        a.history.push({ actual, at: Date.now() });
+        a.history.push({ actual, at: Date.now(), actor: req.user.name });
         break;
       }
       case "close": {
@@ -636,7 +608,10 @@ export function service(store, origin = "http://localhost:3000") {
       days: scope === "survey" ? w.days : undefined,
       shifts: c.shifts
         .filter((s) => s.id === scope && s.people.some((a) => a.id === w.id))
-        .map((s) => ({ id: s.id, text: terms(s), entry: get(s.people, w.id) })),
+        .map((s) => {
+          const { status, contract } = get(s.people, w.id);
+          return { id: s.id, text: terms(s), entry: { status, contract } };
+        }),
     });
   });
   app.post("/admin/export/:center", async (req, res) => {

@@ -190,7 +190,7 @@ const asRates = (b) => ({
 });
 function Admin() {
   const [data, set] = state(),
-    [page, go] = state(0),
+    [selected, go] = state(0),
     [center, choose] = state(""),
     [modal, open] = state(),
     [date, pick] = state(day()),
@@ -266,6 +266,25 @@ function Admin() {
         </section>
       </main>
     );
+  const field = data.role === "field",
+    payroll = data.role === "payroll",
+    dispatch = data.role === "dispatch";
+  const roleLabel = {
+    field: "현장 담당",
+    payroll: "급여 담당",
+    dispatch: "배정 담당",
+    manager: "센터장",
+    owner: "총괄 관리자",
+  }[data.role];
+  const visible =
+    field || payroll ? [2] : dispatch ? [0, 1, 3] : [0, 1, 2, 3, 4];
+  const page = visible.includes(selected) ? selected : visible[0];
+  const title = (i) =>
+    i === 2 && field
+      ? "현장 근태"
+      : i === 2 && payroll
+        ? "급여 정산"
+        : pages[i];
   const jobs = data.jobs.filter((j) => j.center === c.id);
   const pending = jobs.filter((j) => j.status === "queued");
   const shifts = c.shifts.filter((s) => s.date === date);
@@ -331,8 +350,9 @@ function Admin() {
           ))}
         </select>
         <nav>
-          {pages.map((p, i) => {
-            const Icon = icons[i];
+          {visible.map((i) => {
+            const p = title(i);
+            const Icon = field ? Clock3 : icons[i];
             return (
               <button
                 key={p}
@@ -353,10 +373,12 @@ function Admin() {
       <main key={c.id}>
         <header>
           <div>
-            <small>{c.name} &nbsp; / &nbsp; 운영 관리</small>
-            <h1>{pages[page]}</h1>
+            <small>
+              {c.name} &nbsp; / &nbsp; {roleLabel}
+            </small>
+            <h1>{title(page)}</h1>
           </div>
-          {page === 0 ? (
+          {page === 0 && !dispatch ? (
             <button onClick={() => action("근무조 등록")}>
               <Plus />
               근무조 등록
@@ -375,7 +397,18 @@ function Admin() {
         {(page === 0 || page === 2) && (
           <header>
             <h2>{dateLabel(date)}</h2>
-            {dates}
+            {field ? (
+              <div className="actions">
+                <button className="ghost" onClick={() => pick(day(-1))}>
+                  어제 야간
+                </button>
+                <button className="ghost" onClick={() => pick(day())}>
+                  오늘
+                </button>
+              </div>
+            ) : (
+              dates
+            )}
           </header>
         )}
         {page === 0 && (
@@ -408,12 +441,18 @@ function Admin() {
                     <CalendarDays size={36} />
                     <h3>등록한 근무조가 없습니다</h3>
                     <p>현장과 인원을 입력하고 출근을 요청하세요.</p>
-                    <button
-                      className="ghost"
-                      onClick={() => action("근무조 등록")}
-                    >
-                      첫 근무조 등록
-                    </button>
+                    {dispatch ? (
+                      <small>
+                        센터장이 근무조를 등록하면 배정할 수 있습니다.
+                      </small>
+                    ) : (
+                      <button
+                        className="ghost"
+                        onClick={() => action("근무조 등록")}
+                      >
+                        첫 근무조 등록
+                      </button>
+                    )}
                   </section>
                 )}
                 {shifts.map((s) => {
@@ -427,7 +466,8 @@ function Admin() {
                         </span>
                       </header>
                       <small>
-                        {s.start} – {s.end} · 시급 {won(s.hourly)}
+                        {s.start} – {s.end}
+                        {!dispatch && <> · 시급 {won(s.hourly)}</>}
                       </small>
                       <progress max={s.count} value={n} />
                       <button
@@ -467,14 +507,16 @@ function Admin() {
                       2,
                     ],
                     [MessageSquareText, "문자 대기", pending.length, 3],
-                  ].map(([Icon, t, n, p]) => (
-                    <button key={t} className="row" onClick={() => go(p)}>
-                      <Icon />
-                      {t}
-                      <strong>{n}</strong>
-                      <ChevronRight />
-                    </button>
-                  ))}
+                  ]
+                    .filter(([, , , p]) => visible.includes(p))
+                    .map(([Icon, t, n, p]) => (
+                      <button key={t} className="row" onClick={() => go(p)}>
+                        <Icon />
+                        {t}
+                        <strong>{n}</strong>
+                        <ChevronRight />
+                      </button>
+                    ))}
                 </section>
                 <section>
                   <h3>
@@ -535,15 +577,24 @@ function Admin() {
         )}
         {page === 2 && (
           <>
-            <p>
-              일 단위 공제 전 추정액입니다. 주 단위 연장·휴일·주휴 및 공제는
-              별도 검토하세요.
-            </p>
+            {!field && (
+              <p>
+                일 단위 공제 전 추정액입니다. 주 단위 연장·휴일·주휴 및 공제는
+                별도 검토하세요.
+              </p>
+            )}
             <section>
-              <h2>
-                예상 합계{" "}
-                {won(confirmed.reduce((n, a) => n + (a.pay?.total || 0), 0))}
-              </h2>
+              {field ? (
+                <h2>
+                  출근 {confirmed.filter((a) => a.checkin).length} / 확정{" "}
+                  {confirmed.length}명
+                </h2>
+              ) : (
+                <h2>
+                  예상 합계{" "}
+                  {won(confirmed.reduce((n, a) => n + (a.pay?.total || 0), 0))}
+                </h2>
+              )}
               {!confirmed.length && <p>확정된 근무자가 없습니다.</p>}
               {shifts.map((s) =>
                 s.people
@@ -551,19 +602,26 @@ function Admin() {
                   .map((a) =>
                     line(
                       person(a.id).name + " · " + s.site,
-                      (a.contract?.received
-                        ? "수령 확인"
-                        : a.contract
-                          ? "서명 완료"
-                          : "계약 미서명") +
-                        " · " +
-                        (a.pay
-                          ? won(a.pay.total)
+                      [
+                        !field &&
+                          !payroll &&
+                          (a.contract?.received
+                            ? "수령 확인"
+                            : a.contract
+                              ? "서명 완료"
+                              : "계약 미서명"),
+                        a.actual
+                          ? a.actual.start + " ~ " + a.actual.end
                           : a.checkin
                             ? "출근 " + a.checkin
-                            : "근태 미입력"),
+                            : "근태 미입력",
+                        a.pay && won(a.pay.total),
+                        a.closed && "마감",
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
                       <>
-                        {!a.checkin && (
+                        {!payroll && !a.checkin && (
                           <button
                             onClick={() =>
                               action("출근 기록", { worker: a.id, shift: s.id })
@@ -572,14 +630,16 @@ function Admin() {
                             출근
                           </button>
                         )}
-                        <button
-                          className="ghost"
-                          onClick={() =>
-                            action("근태 입력", { worker: a.id, shift: s.id })
-                          }
-                        >
-                          {a.closed ? "상세 보기" : "근태 입력"}
-                        </button>
+                        {(!payroll || a.pay) && (
+                          <button
+                            className="ghost"
+                            onClick={() =>
+                              action("근태 입력", { worker: a.id, shift: s.id })
+                            }
+                          >
+                            {a.closed || payroll ? "상세 보기" : "근태 입력"}
+                          </button>
+                        )}
                         {a.pay && !a.closed && (
                           <button
                             onClick={() =>
@@ -688,8 +748,15 @@ function Admin() {
           </div>
         )}
       </main>
-      {modal && (
-        <Box title={modal.kind} close={close}>
+      {modal && (!modal.shift || s) && (!modal.worker || w) && (
+        <Box
+          title={
+            modal.kind === "근태 입력" && (payroll || a?.closed)
+              ? "근태 상세"
+              : modal.kind
+          }
+          close={close}
+        >
           {modal.kind === "센터 추가" && add}
           {modal.kind === "엑셀 다운로드" && (
             <Form
@@ -772,7 +839,11 @@ function Admin() {
           )}
           {modal.kind === "출근 요청" && (
             <>
-              <pre>{terms(s)}</pre>
+              <pre>
+                {dispatch
+                  ? s.site + " · " + s.date + " " + s.start + " ~ " + s.end
+                  : terms(s)}
+              </pre>
               <p>가능으로 등록된 사람에게 2시간 동안 자리를 확보합니다.</p>
               {c.workers
                 .filter(
@@ -828,12 +899,18 @@ function Admin() {
           )}
           {modal.kind === "근태 입력" && (
             <>
-              {!a.closed && (
+              {field && a.closed && (
+                <p>
+                  {a.actual.start} ~ {a.actual.end} · 휴게{" "}
+                  {a.actual.breaks || "없음"}
+                </p>
+              )}
+              {!payroll && !a.closed && (
                 <Form
                   submit={(v) =>
                     run("attend", { ...v, shift: s.id, worker: w.id })
                   }
-                  label="근태 저장 및 계산"
+                  label={field ? "근태 저장" : "근태 저장 및 계산"}
                 >
                   <p>실제 퇴근 시각과 무급 휴게 구간을 확인하세요.</p>
                   <Hours

@@ -246,3 +246,143 @@ test("v1 이전, 백업 복구, 키 오류와 무결성 검사", async () => {
   assert.throws(() => corrupt.read());
   corrupt.close();
 });
+
+import { roleOf } from "./access.js";
+test("기존 계정 호환 및 잘못된 직무 거부", () => {
+  assert.equal(roleOf({ center: null }), "owner");
+  assert.equal(roleOf({ center: "A" }), "manager");
+  for (const role of ["owner", "unknown", "__proto__", null])
+    assert.throws(() => roleOf({ center: "A", role }));
+  assert.throws(() => roleOf({ center: null, role: "field" }));
+});
+test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기", async (t) => {
+  const db = vault(":memory:", randomBytes(32).toString("hex"));
+  const password = "only-for-roles-test";
+  const worker = {
+    id: "w",
+    name: "홍길동",
+    phone: "01012345678",
+    days: { [day()]: "가능" },
+    links: { survey: { digest: "hidden" } },
+    memo: "private",
+    license: "면허",
+  };
+  const morning = {
+    ...s,
+    id: "today",
+    date: day(),
+    people: [{ id: "w", status: "확정", contract: { text: "private" } }],
+  };
+  db.save({
+    centers: [
+      {
+        id: "A",
+        name: "동탄",
+        workers: [
+          worker,
+          { ...worker, id: "waiting", name: "예비", phone: "01000000000" },
+        ],
+        shifts: [
+          morning,
+          { ...morning, id: "late", date: day(-1) },
+          {
+            ...morning,
+            id: "closed",
+            start: "09:00",
+            end: "18:00",
+            date: day(-1),
+          },
+          { ...morning, id: "next", date: day(1) },
+        ],
+      },
+      { id: "B", name: "다른 센터", workers: [], shifts: [] },
+    ],
+    jobs: [],
+  });
+  const server = service(db).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  t.after(() => {
+    server.close();
+    db.close();
+  });
+  const root = "http://127.0.0.1:" + server.address().port;
+  const body = {
+    center: "A",
+    worker: "w",
+    shift: "today",
+    start: "15:00",
+    end: "02:00",
+    breaks: "19:00-20:00",
+  };
+  for (const role of ["dispatch", "field", "payroll"]) {
+    const u = account(role, password, "A", role);
+    db.add(u);
+    const r = await fetch(root + "/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: role, password, code: totp(u.seed) }),
+    });
+    assert.equal(r.status, 200);
+    const headers = {
+      cookie: r.headers.get("set-cookie").split(";")[0],
+      "Content-Type": "application/json",
+    };
+    async function api(op, expected = 200, values = {}) {
+      const res = await fetch(root + "/admin/" + op, {
+        headers,
+        ...(op === "state"
+          ? {}
+          : { method: "POST", body: JSON.stringify({ ...body, ...values }) }),
+      });
+      assert.equal(res.status, expected, role + " " + op);
+      return res.json();
+    }
+    const view = await api("state");
+    assert.equal(view.role, role);
+    assert.equal(view.centers.length, 1);
+    const c = view.centers[0];
+    assert.doesNotMatch(
+      JSON.stringify(view),
+      /01012345678|private|hidden|contract|history|signer|conditions/,
+    );
+    for (const op of ["center", "rate", "pair", "shift", "manual", "export/A"])
+      await api(op, 403);
+    if (role !== "dispatch") {
+      assert.deepEqual(c.workers, [{ id: "w", name: "홍길동" }]);
+      assert.deepEqual(view.jobs, []);
+      await api("invite", 403);
+    }
+    if (role !== "payroll") {
+      assert.doesNotMatch(
+        JSON.stringify(view),
+        /"(pay|meal|hourly|fixed|premium)"/,
+      );
+      await api("close", 403);
+    }
+    if (role === "dispatch") {
+      assert.equal(c.workers[0].phone, "010****5678");
+      await api("survey", 403, { center: "B" });
+      await api("survey");
+      await api("attend", 403);
+    } else if (role === "field") {
+      assert.deepEqual(
+        c.shifts.map((s) => s.id),
+        ["today", "late"],
+      );
+      await api("checkin", 403, { shift: "next" });
+      await api("attend", 403, { shift: "closed" });
+      await api("checkin", 403, { center: "B" });
+      await api("checkin");
+      await api("attend");
+      assert.doesNotMatch(JSON.stringify(await api("state")), /"pay"/);
+    } else {
+      assert.equal(c.shifts[0].people[0].pay.total, 179000);
+      await api("attend", 403);
+      await api("close", 403, { center: "B" });
+      await api("close");
+    }
+    db.setRole(role, "manager");
+    await api("state", 401);
+  }
+  assert.equal(db.logs().filter((x) => x.event === "role-changed").length, 3);
+});

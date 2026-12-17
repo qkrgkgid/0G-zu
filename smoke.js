@@ -121,6 +121,55 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+  const center = store.read().centers[0].id;
+  for (const [role, heading] of [
+    ["dispatch", "근무 배정"],
+    ["field", "현장 근태"],
+    ["payroll", "급여 정산"],
+  ]) {
+    const user = account(role, password, center, role);
+    store.add(user);
+    const page = await browser.newPage({
+      viewport: { width: 375, height: 820 },
+    });
+    page.setDefaultTimeout(4000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base);
+    await fill(page, { name: role, password, code: totp(user.seed) });
+    await click(page, "로그인");
+    await page.locator("h1", { hasText: heading }).waitFor();
+    assert.equal(await page.getByText("센터 설정").count(), 0);
+    if (role === "dispatch") {
+      await click(page, "후보자 및 응답 보기");
+      await page.getByText("김일터", { exact: true }).waitFor();
+    } else {
+      assert.equal(await page.getByText("구직자").count(), 0);
+      if (role === "field") {
+        await click(page, "근태 입력");
+        await page
+          .getByRole("button", { name: "근태 저장", exact: true })
+          .waitFor();
+      } else {
+        await click(page, "상세 보기");
+        await page
+          .getByText(/합계 179,000원/)
+          .first()
+          .waitFor();
+        assert.equal(await page.locator("form").count(), 0);
+      }
+    }
+    if (role !== "payroll")
+      assert.doesNotMatch(
+        await page.locator("body").innerText(),
+        /179,000|13,000|원짜리|시급|마감/,
+      );
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await page.close();
+  }
   assert.deepEqual(errors, []);
   console.log("관리자·모바일 통합 시나리오 통과");
 } finally {

@@ -1,3 +1,4 @@
+import { roleOf } from "./access.js";
 import { DatabaseSync, backup } from "node:sqlite";
 import {
   argon2Sync,
@@ -19,7 +20,8 @@ export function derive(password, salt) {
     tagLength: 32,
   });
 }
-export function account(name, password, center = null) {
+export function account(name, password, center = null, role) {
+  const validated = roleOf({ center, role });
   if (
     !/^[a-zA-Z0-9_-]{3,40}$/.test(name) ||
     !(password?.length >= 12 && password.length <= 256)
@@ -29,6 +31,7 @@ export function account(name, password, center = null) {
   return {
     name,
     center,
+    role: validated,
     salt,
     password: derive(password, salt).toString("hex"),
     seed: randomBytes(20).toString("hex"),
@@ -138,16 +141,20 @@ export function vault(file, key) {
   }
   function user(name) {
     const row = db.prepare("SELECT body FROM accounts WHERE name=?").get(name);
-    return row && open("user:" + name, row.body);
+    if (!row) return;
+    const u = open("user:" + name, row.body);
+    Object.defineProperty(u, "original", { value: row.body });
+    return u;
   }
   function add(u) {
+    roleOf(u);
     if (u.center && !read().centers.some((c) => c.id === u.center))
       throw Error("센터 ID를 확인하세요.");
     db.prepare("INSERT INTO accounts VALUES(?,?)").run(
       u.name,
       seal("user:" + u.name, u),
     );
-    audit(u.name, "account-added", u.center);
+    audit(u.name, "account-added", u.center, roleOf(u));
   }
   function login(u, code) {
     const step = Math.floor(Date.now() / 30000);
@@ -156,11 +163,24 @@ export function vault(file, key) {
     );
     if (!used) return false;
     u.last = used;
-    db.prepare("UPDATE accounts SET body=? WHERE name=?").run(
-      seal("user:" + u.name, u),
-      u.name,
+    return (
+      db
+        .prepare("UPDATE accounts SET body=? WHERE name=? AND body=?")
+        .run(seal("user:" + u.name, u), u.name, u.original).changes === 1
     );
-    return true;
+  }
+  function setRole(name, role) {
+    const u = user(name);
+    if (!u?.center || !role) throw Error("센터 계정과 직무를 지정하세요.");
+    u.role = roleOf({ ...u, role });
+    u.revision = (u.revision || 0) + 1;
+    if (
+      db
+        .prepare("UPDATE accounts SET body=? WHERE name=? AND body=?")
+        .run(seal("user:" + name, u), name, u.original).changes !== 1
+    )
+      throw Error("계정 변경 충돌. 다시 시도하세요.");
+    audit(name, "role-changed", u.center, role);
   }
   function remove(name) {
     db.prepare("DELETE FROM accounts WHERE name=?").run(name);
@@ -200,6 +220,7 @@ export function vault(file, key) {
     add,
     user,
     login,
+    setRole,
     remove,
     audit,
     logs,
@@ -214,7 +235,7 @@ export function localVault() {
   return vault("data/day.db", process.env.DAY_KEY);
 }
 if (import.meta.main) {
-  const [op, name, center] = process.argv.slice(2);
+  const [op, name, center, role] = process.argv.slice(2);
   const store = localVault();
   if (op === "migrate") store.migrate();
   else {
@@ -223,6 +244,7 @@ if (import.meta.main) {
     else if (op === "centers")
       console.table(d.centers.map(({ id, name }) => ({ id, name })));
     else if (op === "audit") console.table(store.logs());
+    else if (op === "role") store.setRole(name, center);
     else if (op === "remove") store.remove(name);
     else if (op === "add" && (center === "owner" || center?.length === 48)) {
       if (!process.stdout.isTTY)
@@ -231,6 +253,7 @@ if (import.meta.main) {
         name,
         process.env.NEW_PASSWORD,
         center === "owner" ? null : center,
+        role,
       );
       store.add(u);
       console.log(
@@ -239,7 +262,7 @@ if (import.meta.main) {
       );
     } else
       throw Error(
-        "add NAME owner|CENTER_ID / remove NAME / centers / audit / migrate",
+        "add NAME owner|CENTER_ID [ROLE] / role NAME ROLE / remove NAME / centers / audit / migrate",
       );
   }
   store.close();
