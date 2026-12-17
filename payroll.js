@@ -1,3 +1,4 @@
+import { deductions, insurance } from "./finance.js";
 import { pay, won } from "./domain.js";
 
 export function monday(date) {
@@ -62,11 +63,22 @@ export function settle(s, actual, review = {}) {
       ? Math.round((s.hourly * Math.min(2400, avg)) / 300)
       : 0;
   const adjustment = review.adjustment || 0;
-  const deduction = review.deduction || 0;
+
   const total = p.total + weekly + adjustment;
+  const fees = deductions(total, review);
+  const deduction =
+    (review.deduction || 0) + Object.values(fees).reduce((n, x) => n + x, 0);
   if (total < deduction || total < 0)
     throw Error("지급액과 공제액을 확인하세요.");
-  return { ...p, weekly, adjustment, deduction, total, net: total - deduction };
+  return {
+    ...p,
+    ...fees,
+    weekly,
+    adjustment,
+    deduction,
+    total,
+    net: total - deduction,
+  };
 }
 
 export function breakdown(s, a) {
@@ -108,6 +120,26 @@ export function breakdown(s, a) {
       won(p.weekly || 0) +
       (p.weekly ? " · 평균 주 " + a.review.average + "분 ÷ 5, 최대 480분" : ""),
     "정산 조정 " + won(p.adjustment || 0) + " · 공제 전 합계 " + won(p.total),
+    ...(a.review?.statutory
+      ? [
+          "소득세 " +
+            won(p.income) +
+            " · 지방소득세 " +
+            won(p.local) +
+            (a.review.statutory.mode === "daily"
+              ? " (일급 단독 지급)"
+              : " (검토액)"),
+          ...Object.entries(insurance).map(
+            ([k, title]) =>
+              title +
+              " " +
+              (a.review.statutory[k].applies ? "적용" : "제외") +
+              " · 근로자 부담 " +
+              won(p[k]),
+          ),
+          "기타 공제 " + won(a.review.deduction),
+        ]
+      : []),
     "공제 " +
       won(p.deduction || 0) +
       (a.review?.detail ? " · " + a.review.detail : ""),

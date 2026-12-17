@@ -76,13 +76,11 @@ function sample() {
       index ? 4 : 6,
     );
     const next = shift(day(1), "상품 분류", 4);
-    today.people = workers
-      .slice(0, index ? 3 : 4)
-      .map((w, i) => ({
-        id: w.id,
-        status: "확정",
-        ...(i === 1 ? { checkin: "09:05" } : {}),
-      }));
+    today.people = workers.slice(0, index ? 3 : 4).map((w, i) => ({
+      id: w.id,
+      status: "확정",
+      ...(i === 1 ? { checkin: "09:05" } : {}),
+    }));
     next.people.push({ id: workers[0].id, status: "요청", until: now + ttl });
     function link(w, scope, title) {
       const token = key();
@@ -132,7 +130,21 @@ function sample() {
       });
       shifts.push(s);
     }
-    return { id: key(), name, rate, workers, shifts };
+    const billing = Object.fromEntries(
+      shifts
+        .slice(2)
+        .map((s) => [
+          s.id,
+          {
+            revenue: index ? 490000 : 510000,
+            expenses: 30000,
+            revision: 1,
+            by: "demo",
+            at: now,
+          },
+        ]),
+    );
+    return { id: key(), name, rate, workers, shifts, billing };
   });
   return { centers, links };
 }

@@ -1,3 +1,5 @@
+import { insurance } from "./finance.js";
+import { transferBook } from "./transfer.js";
 import { ranked, record, canRelease, rosterVersion } from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
@@ -21,6 +23,35 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const str = z.string().trim().min(1).max(100);
 const note = z.string().trim().max(1000);
 const cash = z.number().int().min(0).max(10000000);
+const statutory = z.object({
+  mode: z.enum(["daily", "manual"]),
+  exempt: cash,
+  income: cash,
+  local: cash,
+  ...Object.fromEntries(
+    Object.keys(insurance).map((k) => [
+      k,
+      z.object({ applies: z.boolean(), amount: cash }),
+    ]),
+  ),
+});
+function checkDaily(d, c, s, a, review) {
+  if (review?.statutory?.mode !== "daily") return;
+  const phone = get(c.workers, a.id).phone;
+  for (const center of d.centers) {
+    const worker = center.workers.find((w) => w.phone === phone);
+    if (!worker) continue;
+    const multiple = center.shifts.some(
+      (x) =>
+        x.id !== s.id &&
+        x.employer === s.employer &&
+        x.date === s.date &&
+        x.people.some((p) => reserved(p) && p.id === worker.id),
+    );
+    check(!multiple, "같은 날 복수 근무는 합산 검토 후 직접 입력하세요.");
+  }
+}
+
 const hours = z.object({ start: time, end: time, breaks: note });
 const rates = z.object({
   hourly: cash.positive(),
@@ -104,7 +135,12 @@ export function service(
     next();
   });
   app.use(
-    ["/admin/importWorkers", "/admin/importShifts", "/admin/revise"],
+    [
+      "/admin/importWorkers",
+      "/admin/importShifts",
+      "/admin/revise",
+      "/admin/export/:center",
+    ],
     express.json({ limit: "512kb" }),
   );
   app.use(express.json({ limit: "64kb" }));
@@ -1142,6 +1178,24 @@ export function service(
         });
         break;
       }
+      case "billing": {
+        const s = schedule();
+        c.billing ??= {};
+        const old = c.billing[s.id];
+        check(
+          (old?.revision || 0) === b.revision,
+          "매출 정보가 바뀌었습니다. 다시 확인하세요.",
+        );
+        const amount = z.number().int().min(0).max(1000000000);
+        c.billing[s.id] = {
+          revenue: amount.parse(b.revenue),
+          expenses: amount.parse(b.expenses),
+          revision: b.revision + 1,
+          by: req.user.name,
+          at: Date.now(),
+        };
+        break;
+      }
       case "adjust": {
         const a = entry(),
           s = schedule();
@@ -1155,6 +1209,7 @@ export function service(
             eligible: z.boolean(),
             adjustment: z.number().int().min(-10000000).max(10000000),
             deduction: cash,
+            statutory: statutory.optional(),
             detail: note,
             reason: str,
           })
@@ -1169,6 +1224,7 @@ export function service(
           check(!info.assigned, "이번 주 주휴수당이 이미 반영되었습니다.");
           check(!info.missing, "이번 주의 확정된 근태를 먼저 입력하세요.");
         }
+        checkDaily(d, c, s, a, review);
         const next = settle(s, a.actual, review);
         a.changes ??= [];
         a.changes.push({
@@ -1194,6 +1250,7 @@ export function service(
           "정산 상태를 다시 확인하세요.",
         );
         check(!payError(schedule(), a), "급여 재계산 결과를 확인하세요.");
+        checkDaily(d, c, schedule(), a, a.review);
         if (a.pay.weekly) {
           const info = weekInfo(c, schedule(), a.id);
           check(!info.missing && !info.assigned, "주휴수당을 다시 확인하세요.");
@@ -1573,6 +1630,25 @@ export function service(
       ])
       .parse(req.body.period ?? "");
     const selected = c.shifts.filter((s) => s.date.startsWith(period));
+    if (req.body.transfer !== undefined) {
+      check(
+        period && req.body.confirmed === true,
+        "기간과 이체 대상을 확인하세요.",
+      );
+      const book = transferBook(c, selected, req.body.transfer);
+      const bytes = await book.xlsx.writeBuffer();
+      const fresh = get(read().centers, c.id);
+      transferBook(
+        fresh,
+        fresh.shifts.filter((s) => s.date.startsWith(period)),
+        req.body.transfer,
+      );
+      audit(req.user.name, "transfer-export", c.id, {
+        period,
+        count: req.body.transfer.length,
+      });
+      return res.attachment("transfer.xlsx").send(Buffer.from(bytes));
+    }
     const book = new Excel.Workbook(),
       sheet = book.addWorksheet("일급 정산");
     sheet.addRow([
@@ -1604,6 +1680,10 @@ export function service(
       "시급",
       "사업주",
       "근로자 번호",
+      "소득세",
+      "지방소득세",
+      ...Object.values(insurance),
+      "기타 공제",
     ]);
     for (const s of selected)
       for (const a of s.people) {
@@ -1638,6 +1718,10 @@ export function service(
           s.hourly,
           s.employer,
           a.id.slice(-8),
+          p.income ?? "",
+          p.local ?? "",
+          ...Object.keys(insurance).map((k) => p[k] ?? ""),
+          a.review?.deduction ?? "",
         ]);
       }
     for (const [name, size] of [

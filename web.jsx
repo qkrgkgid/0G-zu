@@ -1,3 +1,4 @@
+import { Finance, Transfer, Statutory, reviewData } from "./finance.jsx";
 import { Revision } from "./roster.jsx";
 import { Overview } from "./overview.jsx";
 import { trial, Trial } from "./trial.jsx";
@@ -328,11 +329,7 @@ function PayReview({ c, s, a, run }) {
           submit={(v) =>
             run("adjust", {
               ...params,
-              ...v,
-              eligible: !!v.eligible,
-              average: +v.average,
-              adjustment: +v.adjustment,
-              deduction: +v.deduction,
+              ...reviewData(v),
             })
           }
         >
@@ -378,6 +375,7 @@ function PayReview({ c, s, a, run }) {
             optional
             value={previous.detail || ""}
           />
+          <Statutory a={a} s={s} />
           <Field title="수정 사유" name="reason" maxLength={100} />
         </Form>
       )}
@@ -1044,6 +1042,16 @@ function Admin() {
                 </div>
               </>
             )}
+            {data.owner && (
+              <Finance
+                centers={data.centers}
+                c={c}
+                period={period}
+                shifts={shifts}
+                action={action}
+                trial={trial}
+              />
+            )}
             <section>
               {field ? (
                 <h2>
@@ -1504,6 +1512,48 @@ function Admin() {
         >
           {modal.mode && (
             <Display call={call} center={c.id} shift={s} mode={modal.mode} />
+          )}
+          {modal.kind === "이체용 엑셀" && (
+            <Transfer
+              c={c}
+              modal={modal}
+              close={close}
+              Form={Form}
+              Field={Field}
+            />
+          )}
+          {modal.kind === "매출·비용 입력" && (
+            <Form
+              label="매출 저장"
+              submit={(v) =>
+                run("billing", {
+                  shift: s.id,
+                  revenue: +v.revenue,
+                  expenses: +v.expenses,
+                  revision: modal.previous?.revision || 0,
+                })
+              }
+            >
+              <h3>
+                {c.name} · {s.date} · {s.site} · {s.operator}
+              </h3>
+              <Field
+                name="revenue"
+                title="근무조 전체 매출 (부가세 제외)"
+                type="number"
+                min="0"
+                max="1000000000"
+                value={modal.previous?.revenue ?? ""}
+              />
+              <Field
+                name="expenses"
+                title="추가 비용 (사업주 보험료 등, 급여 제외)"
+                type="number"
+                min="0"
+                max="1000000000"
+                value={modal.previous?.expenses ?? 0}
+              />
+            </Form>
           )}
           {modal.kind === "센터 추가" && add}
           {modal.kind === "개인정보 관리" && (

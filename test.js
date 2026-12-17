@@ -1,3 +1,5 @@
+import { dailyTax, margins, payouts } from "./finance.js";
+import { transferBook } from "./transfer.js";
 import { rosterVersion } from "./roster.js";
 import { plan } from "./planning.js";
 import { overview } from "./overview.js";
@@ -561,6 +563,7 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       /01012345678|private|hidden|contract|history|signer|conditions/,
     );
     for (const op of [
+      "billing",
       "revise",
       "block",
       "pause",
@@ -1333,4 +1336,153 @@ test("겹치는 후보는 한 조에서 한 번만 경고하며 연락처는 결
   const next = plan(centers, date, 0)[0];
   assert.equal(next.short, 2);
   assert.equal(next.rows.find((r) => r.id === "D").candidates, 1);
+});
+
+test("일급 세액 경계, 보험료 검증, 실수령과 마감 검산", () => {
+  assert.deepEqual(dailyTax(150000), { income: 0, local: 0 });
+  assert.deepEqual(dailyTax(187037), { income: 0, local: 0 });
+  assert.deepEqual(dailyTax(187038), { income: 1000, local: 100 });
+  assert.deepEqual(dailyTax(210000, 10000), { income: 1350, local: 130 });
+  assert.throws(() => dailyTax(1000, 1001));
+  const zero = { applies: false, amount: 0 };
+  const statutory = {
+    mode: "daily",
+    exempt: 0,
+    pension: zero,
+    health: zero,
+    employment: { applies: true, amount: 1800 },
+    injury: { applies: true, amount: 0 },
+  };
+  const review = { statutory, adjustment: 21000, deduction: 120 };
+  const result = settle(s, s, review);
+  assert.equal(result.net, 196600);
+  const entry = { pay: result, review, actual: s, status: "확정" };
+  assert.equal(payError(s, entry), "");
+  result.income++;
+  assert.ok(payError(s, entry));
+  assert.throws(() =>
+    settle(s, s, {
+      ...review,
+      statutory: { ...statutory, injury: { applies: true, amount: 100 } },
+    }),
+  );
+  assert.throws(() =>
+    settle(s, s, {
+      ...review,
+      statutory: { ...statutory, pension: { applies: false, amount: 100 } },
+    }),
+  );
+});
+
+test("운영사별 공제 전 인건비와 미등록 매출 구분, 이체 파일 재검증", async () => {
+  const worker = "worker",
+    a = {
+      id: worker,
+      status: "확정",
+      pay: settle(s, s, { deduction: 2000 }),
+      actual: s,
+      review: { deduction: 2000 },
+      closed: 1,
+    };
+  const shifts = [
+    { ...s, id: "one", operator: "A", people: [a] },
+    {
+      ...s,
+      id: "two",
+      operator: "B",
+      people: [{ ...a, paid: { amount: a.pay.net } }],
+    },
+  ];
+  const c = {
+    id: "c",
+    workers: [{ id: worker, name: "김일터" }],
+    shifts,
+    billing: { one: { revenue: 210000, expenses: 10000 } },
+  };
+  const rows = margins([c], s.date);
+  assert.equal(rows[0].margin, 21000);
+  assert.equal(rows[1].margin, null);
+  const [row] = payouts(shifts);
+  assert.equal(row.amount, 177000);
+  const v = { ...row, bank: "은행", account: "0011223344", holder: "김일터" };
+  const book = transferBook(c, shifts, [v]);
+  assert.equal(book.worksheets[0].getCell("B2").value, v.account);
+  assert.throws(() => transferBook(c, shifts, [{ ...v, amount: 1 }]));
+  assert.throws(() => transferBook(c, shifts, [{ ...v, holder: "타인" }]));
+  assert.throws(() => transferBook(c, shifts, [{ ...v, items: ["two"] }]));
+  a.paid = { amount: a.pay.net };
+  assert.throws(() => transferBook(c, shifts, [v]));
+});
+
+test("정산 API는 공제와 매출을 검증하고 이체 계좌를 저장하지 않는다", async (t) => {
+  const { store, manage, post, center } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0],
+    worker = "w",
+    shift = "s";
+  c.shifts = [
+    {
+      ...s,
+      id: shift,
+      people: [{ id: worker, status: "확정", actual: s, pay: settle(s, s) }],
+    },
+  ];
+  c.workers = [{ id: worker, name: "테스트", phone: "01000000001", days: {} }];
+  store.save(d);
+  const fee = { applies: false, amount: 0 };
+  const args = {
+    worker,
+    shift,
+    average: 0,
+    eligible: false,
+    adjustment: 21000,
+    deduction: 0,
+    detail: "",
+    reason: "세금 검토",
+    revision: 0,
+    statutory: {
+      mode: "daily",
+      exempt: 0,
+      income: 1,
+      local: 1,
+      pension: fee,
+      health: fee,
+      employment: fee,
+      injury: fee,
+    },
+  };
+  const duplicate = store.read();
+  duplicate.centers.push({
+    ...duplicate.centers[0],
+    id: "other",
+    shifts: [{ ...duplicate.centers[0].shifts[0], id: "another" }],
+  });
+  store.save(duplicate);
+  await manage("adjust", args, 400);
+  store.save(d);
+  await manage("adjust", args);
+  const a = store.read().centers[0].shifts[0].people[0];
+  assert.equal(a.pay.net, 198520);
+  await manage("close", { worker, shift, revision: 1 });
+  const billing = { shift, revision: 0, revenue: 350000, expenses: 10000 };
+  await manage("billing", billing);
+  await manage("billing", billing, 400);
+  const payload = {
+    period: s.date,
+    confirmed: true,
+    password: "test-password-only",
+    transfer: [
+      {
+        worker,
+        items: [shift],
+        amount: 1,
+        bank: "은행",
+        account: "001234567890",
+        holder: "테스트",
+      },
+    ],
+  };
+  await post("/admin/export/" + center, payload, 400);
+  await post("/admin/export/" + center, { ...payload, password: "wrong" }, 403);
+  assert.ok(!JSON.stringify(store.read()).includes("001234567890"));
 });

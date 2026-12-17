@@ -235,9 +235,41 @@ try {
     reason: "추가 작업",
   });
   await admin.getByRole("dialog").locator("input[name=eligible]").check();
+  await admin.locator("select[name=mode]").selectOption("daily");
+  for (const name of ["pension", "health", "employment", "injury"])
+    await admin.locator("select[name=" + name + "]").selectOption("no");
+  await button("실수령액 미리 계산");
+  await admin.getByText(/실수령 227,570원/).waitFor();
+  await admin.locator("select[name=mode]").selectOption("manual");
+  await fill(admin, { income: "2000", local: "0", deduction: "0", detail: "" });
+  await admin
+    .getByRole("dialog")
+    .locator("input[type=checkbox]")
+    .last()
+    .check();
   await button("정산 수정 저장");
   await admin.getByText("예상 합계 232,000원").waitFor();
   await button("마감");
+  await admin.getByText(/센터·운영사별 수익 분석/).click();
+  await button("매출 입력");
+  await fill(admin, { revenue: "300000", expenses: "8000" });
+  await button("매출 저장");
+  await admin.getByText("예상 손익 60,000원").waitFor();
+  await button("이체용 엑셀");
+  await fill(admin, {
+    bank0: "은행",
+    account0: "001234567890",
+    holder0: "김일터",
+    password,
+  });
+  await admin.getByRole("dialog").getByRole("checkbox").check();
+  const transfer = admin.waitForEvent("download");
+  await button("재인증 후 이체 파일 생성");
+  const file = new Excel.Workbook();
+  await file.xlsx.readFile(await (await transfer).path());
+  assert.equal(file.worksheets[0].getCell("B2").value, "001234567890");
+  assert.equal(file.worksheets[0].getCell("D2").value, 230000);
+  assert.ok(!JSON.stringify(store.read()).includes("001234567890"));
   await button("지급 확인");
   await fill(admin, { amount: "230000" });
   await button("지급 완료 기록");
