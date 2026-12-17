@@ -552,3 +552,109 @@ details summary {
   border-radius: 8px;
   margin: 6px 0;
 }
+.welcome {
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+  padding: 24px 16px;
+  background: linear-gradient(135deg, #102641, #0c4f55);
+  max-width: none;
+}
+.welcome section {
+  margin: 0;
+  width: min(100%, 510px);
+  padding: clamp(22px, 5vw, 44px);
+  box-shadow: 0 32px 64px #04142340;
+}
+.trial-mark,
+.tour-step,
+.trial-bar,
+.trial-bar .actions,
+.welcome section > small {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.trial-mark {
+  font-size: 21px;
+  font-weight: 800;
+  color: #007466;
+}
+.trial-mark span {
+  font-size: 13px;
+  background: #e3f5ef;
+  padding: 4px 10px;
+  border-radius: 14px;
+}
+.welcome h1 {
+  font-size: clamp(24px, 5vw, 34px);
+  line-height: 1.33;
+  margin: 24px 0 12px;
+  letter-spacing: -0.045em;
+}
+.tour-step {
+  padding: 16px 0;
+  border-top: 1px solid #dce4eb;
+}
+.tour-step svg,
+.welcome small svg {
+  color: #007466;
+  flex-shrink: 0;
+}
+.welcome section > button {
+  width: 100%;
+  margin: 12px 0 22px;
+  font-size: 17px;
+}
+.welcome section > p:last-child {
+  margin-bottom: 0;
+}
+.trial-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  background: #dff6ee;
+  padding: 10px 4%;
+  color: #065e54;
+}
+.trial-bar small {
+  display: inline;
+  color: #19584e;
+  margin-left: 8px;
+}
+.trial-bar button,
+.trial-bar a {
+  padding: 7px 12px;
+  font-size: 14px;
+}
+.trial-bar .actions {
+  gap: 6px;
+}
+.inbox {
+  width: min(94%, 640px);
+  margin: 18px auto;
+  padding: 20px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.trial-pin {
+  text-align: center;
+  padding: 10px;
+  color: #fff;
+  background: #164765;
+}
+.trial-pin b {
+  font-size: 20px;
+  letter-spacing: 3px;
+}
+@media (max-width: 500px) {
+  .trial-bar {
+    gap: 6px;
+  }
+  .trial-bar small {
+    font-size: 12px;
+  }
+  .trial-bar .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

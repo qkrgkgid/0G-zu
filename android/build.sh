@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 tools=${TOOLS:-$ANDROID_HOME/build-tools/35.0.0}
 sdk=${SDK_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}
 dir=$(mktemp -d)
+trap 'rm -rf -- "$dir"' EXIT
 if [ -n "${ECJ:-}" ]; then
  java -jar "$ECJ" -1.8 -proc:none -bootclasspath "$sdk:$tools/core-lambda-stubs.jar" -d "$dir" Gateway.java
 else
@@ -15,4 +16,4 @@ fi
 "$tools/zipalign" 4 "$dir/app.apk" "$dir/aligned.apk"
 keytool -genkeypair -keystore "$dir/test.jks" -storepass android -alias debug -keyalg RSA -dname CN=Test -validity 365
 "$tools/apksigner" sign --ks "$dir/test.jks" --ks-pass pass:android --out daycenter-v0.5.apk "$dir/aligned.apk"
-"$tools/apksigner" verify daycenter-v0.5.apk
+TOOLS="$tools" bash verify.sh

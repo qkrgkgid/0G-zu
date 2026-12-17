@@ -8,6 +8,8 @@
   "scripts": {
     "build": "node build.js",
     "start": "node server.js",
+    "demo": "node demo.js",
+    "check:demo": "node smoke-demo.js",
     "test": "node --test test.js",
     "check": "node smoke.js"
   },

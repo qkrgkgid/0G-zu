@@ -1,3 +1,4 @@
+import { trial, Trial } from "./trial.jsx";
 import { staffing } from "./onsite.js";
 import { Board, Checks, Scanner, Display } from "./onsite.jsx";
 import { kst, Trend, History } from "./operations.jsx";
@@ -116,17 +117,38 @@ function Box({ title, children, close }) {
   );
 }
 function Days({ days, submit }) {
+  const [picked, change] = state(days);
+  const dates = Array.from({ length: 14 }, (_, i) => day(i));
+  const count = dates.filter((d) =>
+    ["가능", "주간", "야간"].includes(picked[d]),
+  ).length;
+  function fill(value) {
+    change(Object.fromEntries(dates.map((d) => [d, value])));
+  }
   return (
     <Form submit={(days) => submit({ days })} label="희망일 저장">
       <small>
         주간은 06~18시 전 시작, 야간은 그 외 시간입니다. 모두 가능하면 가능을
         선택하세요.
       </small>
+      <div className="actions">
+        <b aria-live="polite">가능 {count}일 / 14일</b>
+        <button type="button" className="ghost" onClick={() => fill("가능")}>
+          모두 가능
+        </button>
+        <button type="button" className="ghost" onClick={() => change(days)}>
+          변경 취소
+        </button>
+      </div>
       <div className="days">
-        {Array.from({ length: 14 }, (_, i) => day(i)).map((d) => (
+        {dates.map((d) => (
           <label key={d}>
             {dateLabel(d)}
-            <select name={d} defaultValue={days[d]}>
+            <select
+              name={d}
+              value={picked[d] || "미정"}
+              onChange={(e) => change({ ...picked, [d]: e.target.value })}
+            >
               <option>미정</option>
               <option>가능</option>
               <option>주간</option>
@@ -463,6 +485,10 @@ function Admin() {
   async function run(op, values = {}, message = "") {
     try {
       const r = await call("admin/" + op, { center: c?.id, ...values });
+      if (trial && op === "logout") {
+        location.replace("/");
+        return;
+      }
       if (r.key) {
         choose(r.key);
         show("");
@@ -483,6 +509,14 @@ function Admin() {
     </Form>
   );
   if (data === undefined) return null;
+  if (trial && !data)
+    return (
+      <main className="narrow">
+        <section>
+          관리자 세션이 만료되었습니다. 상단의 체험 초기화 버튼을 눌러 주세요.
+        </section>
+      </main>
+    );
   if (!c)
     return (
       <main className="narrow">
@@ -507,7 +541,12 @@ function Admin() {
                 pattern="[0-9]{6}"
                 autoComplete="one-time-code"
               />
-              <Field title="관리자 비밀번호" name="password" type="password" />
+              <Field
+                title="관리자 비밀번호"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+              />
             </Form>
           )}
         </section>
@@ -533,6 +572,15 @@ function Admin() {
         ? "급여 정산"
         : pages[i];
   const jobs = data.jobs.filter((j) => j.center === c.id);
+  const needle = query.trim().toLowerCase().replace(/[- ]/g, "");
+  const matches =
+    page === 1
+      ? c.workers.filter((w) =>
+          [w.name, w.phone, w.license].some((x) =>
+            x?.toLowerCase().replace(/[- ]/g, "").includes(needle),
+          ),
+        )
+      : [];
   const pending = jobs.filter((j) => j.status === "queued");
   const period = monthly && !field && page === 2 ? date.slice(0, 7) : date;
   const shifts = c.shifts.filter((s) => s.date.startsWith(period));
@@ -654,7 +702,7 @@ function Admin() {
               </button>
               {newWorker}
             </div>
-          ) : page === 2 && data.owner ? (
+          ) : page === 2 && data.owner && !trial ? (
             <button onClick={() => action("엑셀 다운로드")}>
               <Download />
               엑셀
@@ -863,72 +911,76 @@ function Admin() {
                   c.workers.filter((w) => w.retainUntil < day()).length +
                   "명"}
             </p>
-            {c.workers
-              .filter((w) =>
-                [w.name, w.phone, w.license].join(" ").includes(query),
-              )
-              .map((w) =>
-                line(
-                  w.name + " · " + (w.days[date] || "미정"),
-                  [
-                    w.phone,
-                    w.license,
-                    w.memo,
-                    w.retainUntil &&
-                      "보관 " +
-                        w.retainUntil +
-                        (w.retainUntil < day() ? " · 기한 경과" : ""),
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                  <>
-                    {data.owner && (
-                      <button
-                        className="ghost"
-                        onClick={() =>
-                          action("개인정보 관리", {
-                            worker: w.id,
-                            revision: w.revision || 0,
-                          })
-                        }
-                      >
-                        보관·파기
-                      </button>
-                    )}
-                    {!dispatch && (
-                      <button
-                        className="ghost"
-                        onClick={() =>
-                          action("구직자 수정", {
-                            worker: w.id,
-                            revision: w.revision || 0,
-                          })
-                        }
-                      >
-                        수정
-                      </button>
-                    )}
+            {query && (
+              <div className="actions">
+                <span role="status">검색 결과 {matches.length}명</span>
+                <button className="ghost" onClick={() => search("")}>
+                  검색 초기화
+                </button>
+              </div>
+            )}
+            {matches.map((w) =>
+              line(
+                w.name + " · " + (w.days[date] || "미정"),
+                [
+                  w.phone,
+                  w.license,
+                  w.memo,
+                  w.retainUntil &&
+                    "보관 " +
+                      w.retainUntil +
+                      (w.retainUntil < day() ? " · 기한 경과" : ""),
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                <>
+                  {data.owner && (
                     <button
                       className="ghost"
-                      onClick={() => action("희망일 입력", { worker: w.id })}
-                    >
-                      희망일 입력
-                    </button>
-                    <button
                       onClick={() =>
-                        run(
-                          "survey",
-                          { worker: w.id },
-                          "희망일 조사 문자를 대기열에 추가했습니다.",
-                        )
+                        action("개인정보 관리", {
+                          worker: w.id,
+                          revision: w.revision || 0,
+                        })
                       }
                     >
-                      조사 문자
+                      보관·파기
                     </button>
-                  </>,
-                  w.id,
-                ),
-              )}
+                  )}
+                  {!dispatch && (
+                    <button
+                      className="ghost"
+                      onClick={() =>
+                        action("구직자 수정", {
+                          worker: w.id,
+                          revision: w.revision || 0,
+                        })
+                      }
+                    >
+                      수정
+                    </button>
+                  )}
+                  <button
+                    className="ghost"
+                    onClick={() => action("희망일 입력", { worker: w.id })}
+                  >
+                    희망일 입력
+                  </button>
+                  <button
+                    onClick={() =>
+                      run(
+                        "survey",
+                        { worker: w.id },
+                        "희망일 조사 문자를 대기열에 추가했습니다.",
+                      )
+                    }
+                  >
+                    조사 문자
+                  </button>
+                </>,
+                w.id,
+              ),
+            )}
           </section>
         )}
         {page === 2 && (
@@ -1270,7 +1322,7 @@ function Admin() {
                         >
                           취소
                         </button>
-                        {data.owner && (
+                        {data.owner && !trial && (
                           <button
                             disabled={j.sendAt > Date.now()}
                             onClick={async () => {
@@ -1322,7 +1374,7 @@ function Admin() {
                 <Rates r={c.rate} />
               </Form>
             </section>
-            {data.owner && (
+            {data.owner && !trial && (
               <section>
                 <h2>안드로이드 발송폰</h2>
                 <p>
@@ -1532,7 +1584,12 @@ function Admin() {
                   <option value="">전체</option>
                 </select>
               </label>
-              <Field title="관리자 비밀번호" name="password" type="password" />
+              <Field
+                title="관리자 비밀번호"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+              />
             </Form>
           )}
           {["구직자 엑셀", "운영사 TO 엑셀"].includes(modal.kind) && (
@@ -1865,8 +1922,10 @@ function Portal() {
   }, [session, documentId]);
   async function act(op, b = {}) {
     const result = await call("portal/" + op, { ...b, link, session });
-    if (op === "otp") mark(true);
-    else if (op === "verify") {
+    if (op === "otp") {
+      mark(true);
+      if (trial) window.dispatchEvent(new Event("trial-message"));
+    } else if (op === "verify") {
       auth(result.session);
       update(await call("portal/state", { link, session: result.session }));
     } else {
@@ -1880,13 +1939,24 @@ function Portal() {
       {!info ? (
         <section>
           <h2>휴대폰 인증</h2>
-          <p>등록된 휴대폰으로 인증번호를 받으세요.</p>
+          <p>
+            {trial
+              ? "인증번호 받기를 누른 뒤 상단의 가상 문자에서 6자리 숫자를 확인하세요."
+              : "등록된 휴대폰으로 인증번호를 받으세요. 인증번호는 5분간 유효합니다."}
+          </p>
           <button onClick={() => act("otp").catch((e) => alert(e.message))}>
             {sent ? "다시 요청" : "인증번호 받기"}
           </button>
           {sent && (
             <Form submit={(v) => act("verify", v)} label="인증하기">
-              <Field name="code" title="인증번호 6자리" inputMode="numeric" />
+              <Field
+                name="code"
+                title="인증번호 6자리"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+              />
             </Form>
           )}
         </section>
@@ -1997,5 +2067,11 @@ function Portal() {
 }
 window.onhashchange = () => location.reload();
 createRoot(document.getElementById("app")).render(
-  location.hash ? <Portal /> : <Admin />,
+  trial ? (
+    <Trial call={call} portal={<Portal />} admin={<Admin />} />
+  ) : location.hash ? (
+    <Portal />
+  ) : (
+    <Admin />
+  ),
 );
