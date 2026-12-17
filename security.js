@@ -227,9 +227,9 @@ export function vault(file, key) {
   }
   const logs = (limit = 100) =>
     db
-      .prepare("SELECT body FROM audit ORDER BY id DESC LIMIT ?")
+      .prepare("SELECT id,body FROM audit ORDER BY id DESC LIMIT ?")
       .all(limit)
-      .map((row) => open("audit", row.body));
+      .map((row) => ({ ...open("audit", row.body), id: row.id }));
   function document(doc, source = db) {
     const row = source
       .prepare("SELECT body FROM documents WHERE id=?")

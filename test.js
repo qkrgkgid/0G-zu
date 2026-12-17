@@ -1847,6 +1847,7 @@ test("일회용 초대, 계정 권한 격리, 변경과 중지 즉시 세션 폐
     ["A"],
   );
   await staff("/admin/security", undefined, 403);
+  assert.equal((await staff("/admin/state")).security, undefined);
   await staff("/admin/control", invite, 403);
   const board = await admin("/admin/security");
   assert.ok(board.accounts.find((x) => x.name === name).until);
@@ -1922,4 +1923,31 @@ test("웹 백업은 지정 경로만 허용하고 격리 복구 후 운영 계�
   assert.equal(store.read().centers[0].paused, undefined);
   assert.ok(store.user("root_admin"));
   db.close();
+});
+
+test("총괄 보안 요약은 검토한 기록만 제외하고 이후 알림과 감사 이력을 보존", async (t) => {
+  const { admin, control, store, owner } = await securityFixture(t);
+  const summary = async () => (await admin("/admin/state")).security;
+  store.audit("unknown", "login-failed");
+  store.audit("staff", "denied", "A");
+  assert.deepEqual(await summary(), {
+    pending: 2,
+    failures: 1,
+    backup: "stale",
+  });
+  const events = (await admin("/admin/security")).events;
+  const ids = events.filter((x) => x.alert).map((x) => x.id);
+  const action = "review-alerts";
+  await control({ action, ids: [events.find((x) => !x.alert).id] }, 400);
+  await control({ action, ids: [ids[0], ids[0]] }, 400);
+  store.audit("unknown", "login-failed");
+  await control({ action, ids });
+  assert.equal((await summary()).pending, 1);
+  await control({ action, ids }, 400);
+  const after = (await admin("/admin/security")).events;
+  for (const id of ids)
+    assert.equal(after.find((x) => x.id === id).reviewed.actor, owner.name);
+  assert.equal(after.filter((x) => x.event === "review-alerts").length, 1);
+  await control({ action: "snapshot" });
+  assert.equal((await summary()).backup, "recent");
 });

@@ -113,6 +113,7 @@
 .center-row small {
   font-weight: 400;
 }
+.security-summary .attention,
 .center-row .attention {
   color: #a04009;
   font-weight: 600;
@@ -211,4 +212,32 @@
     white-space: nowrap;
     min-width: 0;
   }
+}
+
+.security-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px;
+  background: white;
+  border: 1px solid #dfe7ee;
+  border-radius: 14px;
+  margin-bottom: 18px;
+  font-size: 14px;
+}
+.security-summary div {
+  margin-right: auto;
+}
+.security-summary b {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.review-list {
+  overflow: auto;
+  max-height: 30vh;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }

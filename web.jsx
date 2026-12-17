@@ -701,6 +701,7 @@ function Admin() {
     if (page === 6 && data.owner)
       return (
         <Security
+          refresh={refresh}
           data={data}
           call={call}
           Field={Field}
@@ -712,6 +713,7 @@ function Admin() {
     if (page === 5 && data.owner)
       return (
         <Overview
+          trial={trial}
           data={data}
           date={date}
           pick={pick}

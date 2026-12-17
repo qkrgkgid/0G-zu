@@ -21,6 +21,10 @@ try {
   await page.goto(root);
   await button("체험 시작");
   await page.locator("h1", { hasText: "전체 총괄" }).waitFor();
+  await page.getByText(/미확인 보안 알림 1건 · 로그인 실패 1건/).waitFor();
+  await button("보안 현황 보기");
+  await page.getByText("확인할 보안 기록").waitFor();
+  await button("전체 총괄");
   await page.getByText("필요 10건 중 확정 7건").waitFor();
   await page.getByLabel("센터 검색").fill("솔빛");
   assert.equal(await page.locator(".center-row").count(), 1);

@@ -360,7 +360,15 @@ try {
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("파기 실행");
   await line.waitFor({ state: "detached" });
+  store.audit("unknown", "login-failed");
   await button("보안 관리");
+  await button("알림 확인 처리");
+  await fill(admin.getByRole("dialog"), { password });
+  await button("검토 완료");
+  await admin.getByText("확인할 보안 기록").waitFor({ state: "detached" });
+  await button("전체 총괄");
+  await admin.getByText("미확인 보안 알림 0건").waitFor();
+  await button("보안 현황 보기");
   await admin.getByText("계정 및 세션").waitFor();
   await admin.getByLabel("기록 필터").selectOption("personal");
   await admin

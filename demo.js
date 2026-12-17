@@ -179,6 +179,7 @@ function session(origin) {
   const password = key();
   const user = account("demo", password);
   db.add(user);
+  db.audit("demo", "login-failed");
   const inbox = [];
   // Simulate delivery only inside this isolated database. No SMS provider is connected.
   function read() {

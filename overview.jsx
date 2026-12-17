@@ -2,6 +2,7 @@ import { Consolidated } from "./sales.jsx";
 import { Planner } from "./planning.jsx";
 import React, { useState, useMemo } from "react";
 import {
+  ShieldCheck,
   Users,
   ClipboardCheck,
   Smartphone,
@@ -115,7 +116,7 @@ function Row({ r, open }) {
     </article>
   );
 }
-export function Overview({ data, date, pick, open, review }) {
+export function Overview({ trial, data, date, pick, open, review }) {
   const [planning, toggle] = useState(false);
   return (
     <main className="overview">
@@ -145,6 +146,11 @@ export function Overview({ data, date, pick, open, review }) {
           />
         </div>
       </header>
+      <SecuritySummary
+        trial={trial}
+        summary={data.security}
+        open={() => open(data.centers[0].id, 6)}
+      />
       <div className="plan-switch">
         <button aria-pressed={!planning} onClick={() => toggle(false)}>
           운영 현황
@@ -169,6 +175,41 @@ export function Overview({ data, date, pick, open, review }) {
         <Daily data={data} date={date} open={open} />
       )}
     </main>
+  );
+}
+function SecuritySummary({ trial, summary, open }) {
+  if (!summary) return null;
+  const { pending, failures, backup, lastBackup } = summary;
+  const backupLabel = {
+    off: trial ? "체험용 알림 예시 · 백업 제외" : "웹 백업 미설정",
+    error: "백업 저장소 접근 실패",
+    stale: "36시간 내 백업 없음",
+    recent:
+      "최근 백업 " +
+      new Date(lastBackup).toLocaleString("ko-KR", {
+        timeZone: "Asia/Seoul",
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+  }[backup];
+  return (
+    <div className="security-summary">
+      <div>
+        <b className={pending ? "attention" : ""}>
+          <ShieldCheck size={18} /> 미확인 보안 알림 {pending}건
+          {failures > 0 && " · 로그인 실패 " + failures + "건"}
+        </b>
+        <small>최근 기록 200건 중 24시간 이내 · 기준일과 무관</small>
+      </div>
+      <span className={["stale", "error"].includes(backup) ? "attention" : ""}>
+        {backupLabel}
+      </span>
+      <button className="ghost" onClick={open}>
+        보안 현황 보기 <ArrowUpRight size={16} />
+      </button>
+    </div>
   );
 }
 function Daily({ data, date, open }) {

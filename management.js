@@ -146,36 +146,8 @@ export function mountSecurity(
       )
         u.until = Math.min(x.idle, x.expires);
     }
-    const events = store
-      .logs(200)
-      .map(({ time, event, actor, center, target }) => ({
-        time,
-        event,
-        actor:
-          typeof actor === "string" && actor.length === 48 ? "근로자" : actor,
-        center,
-        subject:
-          typeof target === "object" && target?.name
-            ? target.name
-            : typeof target === "string" &&
-                [
-                  "profile-view",
-                  "editWorker",
-                  "profile",
-                  "document",
-                  "purge",
-                ].includes(event)
-              ? target.slice(-8)
-              : undefined,
-        alert: warnings.has(event) && Date.parse(time) > now - 86400000,
-      }));
-    let files = [],
-      unavailable = false;
-    try {
-      files = backups(backupDir);
-    } catch {
-      unavailable = true;
-    }
+    const events = activity();
+    const { files, unavailable, stale } = backupStatus();
     res.json({
       accounts,
       events,
@@ -184,6 +156,7 @@ export function mountSecurity(
       ),
       configured: !!backupDir,
       unavailable,
+      stale,
       files: files.slice(0, 20),
       busy,
     });
@@ -194,6 +167,21 @@ export function mountSecurity(
     const actor = req.user.name,
       b = req.body;
     prune();
+    if (b.action === "review-alerts") {
+      const ids = z
+        .array(z.number().int().positive())
+        .min(1)
+        .max(200)
+        .parse(b.ids);
+      const pending = activity().filter((x) => x.alert && !x.reviewed);
+      const selected = new Set(ids);
+      requireOk(
+        pending.filter((x) => selected.has(x.id)).length === ids.length,
+        "확인 대상이 변경되었습니다. 목록을 새로고침하세요.",
+      );
+      audit(actor, "review-alerts", null, { ids });
+      return res.json({});
+    }
     if (["snapshot", "verify", "recover"].includes(b.action)) {
       requireOk(backupDir && !busy, "백업 경로나 진행 중인 작업을 확인하세요.");
       limit("backup", 5);
@@ -289,4 +277,69 @@ export function mountSecurity(
     disconnect(name);
     res.json({});
   });
+  function activity() {
+    const now = Date.now();
+    const rows = store.logs(200);
+    // Reviews follow their source records, so both are visible while the source is in this window.
+    const reviews = new Map();
+    for (const row of rows) {
+      if (row.event === "review-alerts")
+        for (const id of row.target.ids)
+          reviews.set(id, { actor: row.actor, time: row.time });
+    }
+    return rows.map(({ id, time, event, actor, center, target }) => ({
+      id,
+      reviewed: reviews.get(id),
+      time,
+      event,
+      actor:
+        typeof actor === "string" && actor.length === 48 ? "근로자" : actor,
+      center,
+      subject:
+        typeof target === "object" && target?.name
+          ? target.name
+          : typeof target === "string" &&
+              [
+                "profile-view",
+                "editWorker",
+                "profile",
+                "document",
+                "purge",
+              ].includes(event)
+            ? target.slice(-8)
+            : undefined,
+      alert: warnings.has(event) && Date.parse(time) > now - 86400000,
+    }));
+  }
+  function backupStatus() {
+    const now = Date.now();
+    let files = [],
+      unavailable = false;
+    try {
+      files = backups(backupDir);
+    } catch {
+      unavailable = true;
+    }
+    const stale =
+      !!backupDir &&
+      !unavailable &&
+      (!files.length || now - files[0].at > 36 * 3600000);
+    return { files, unavailable, stale };
+  }
+  return function summary() {
+    const pending = activity().filter((x) => x.alert && !x.reviewed);
+    const { files, unavailable, stale } = backupStatus();
+    return {
+      pending: pending.length,
+      failures: pending.filter((x) => x.event === "login-failed").length,
+      backup: !backupDir
+        ? "off"
+        : unavailable
+          ? "error"
+          : stale
+            ? "stale"
+            : "recent",
+      lastBackup: files[0]?.at,
+    };
+  };
 }

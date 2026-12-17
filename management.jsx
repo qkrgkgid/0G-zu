@@ -9,6 +9,7 @@ const roles = {
   payroll: "급여 담당",
 };
 const labels = {
+  "review-alerts": "알림 확인 처리",
   invite: "센터 계정 초대",
   withdraw: "초대 취소",
   assign: "권한 변경",
@@ -163,7 +164,7 @@ export function Registration({ call, Form, Field }) {
   );
 }
 
-export function Security({ data, call, Form, Field, Box, trial }) {
+export function Security({ data, refresh, call, Form, Field, Box, trial }) {
   const [info, set] = useState(),
     [task, open] = useState(),
     [filter, choose] = useState("all"),
@@ -205,7 +206,7 @@ export function Security({ data, call, Form, Field, Box, trial }) {
   );
   const alerts = info.events.filter((e) => e.alert);
   const active = info.accounts.filter((x) => x.until);
-  const last = info.files[0];
+  const pending = alerts.filter((e) => !e.reviewed);
   const item = task?.item || {};
   async function submit(v) {
     const { action } = task;
@@ -214,10 +215,12 @@ export function Security({ data, call, Form, Field, Box, trial }) {
       action,
       name: v.name || item.name,
       id: item.id,
+      ids: item.rows?.map((e) => e.id),
       revision: item.revision,
       expires: item.expires,
     });
     open(r.code ? r : null);
+    if (action === "review-alerts" || action === "snapshot") await refresh();
     if (r.output) alert(labels[action] + " 완료 · " + r.output);
   }
   return (
@@ -240,7 +243,7 @@ export function Security({ data, call, Form, Field, Box, trial }) {
           ["등록 계정", info.accounts.length],
           ["접속 중", active.length],
           ["사용 중지", info.accounts.filter((x) => x.disabled).length],
-          ["주의 기록", alerts.length],
+          ["미확인 알림", pending.length],
         ].map(([k, n]) => (
           <div key={k}>
             {k}
@@ -248,15 +251,17 @@ export function Security({ data, call, Form, Field, Box, trial }) {
           </div>
         ))}
       </div>
-      {alerts.length > 0 && (
+      {pending.length > 0 && (
         <section role="alert">
           <h2>확인할 보안 기록</h2>
           <small>최근 200건 중 24시간 이내 · 한국 시간</small>
-          {alerts.slice(0, 5).map((e, i) => (
+          {pending.slice(0, 5).map((e, i) => (
             <p key={i}>
               {stamp(e.time)} · {e.actor} · {events[e.event] || e.event}
             </p>
           ))}
+          {pending.length > 5 && <p>외 {pending.length - 5}건</p>}
+          {!trial && controls("review-alerts", { rows: pending })}
           <button
             className="ghost"
             onClick={() => {
@@ -331,9 +336,7 @@ export function Security({ data, call, Form, Field, Box, trial }) {
         ) : (
           <>
             {info.busy && <p>백업 작업 진행 중…</p>}
-            {(!last || Date.now() - last.at > 36 * 3600000) && (
-              <p role="alert">최근 36시간 내 백업이 없습니다.</p>
-            )}
+            {info.stale && <p role="alert">최근 36시간 내 백업이 없습니다.</p>}
             <small>
               최근 20개 · 격리 복구는 별도 디렉터리에 복구본을 생성합니다. 운영
               DB는 유지됩니다.
@@ -397,6 +400,13 @@ export function Security({ data, call, Form, Field, Box, trial }) {
                 {x.subject && " → " + x.subject}
                 <small>
                   {center(x.center)} · {stamp(x.time)}
+                  {x.alert &&
+                    (x.reviewed
+                      ? " · 확인 " +
+                        x.reviewed.actor +
+                        " · " +
+                        stamp(x.reviewed.time)
+                      : " · 미확인")}
                 </small>
               </div>
             </div>
@@ -414,8 +424,32 @@ export function Security({ data, call, Form, Field, Box, trial }) {
               <small>만료 {stamp(task.expires)}</small>
             </>
           ) : (
-            <Form submit={submit} label={labels[task.action] + " 확인"}>
+            <Form
+              submit={submit}
+              label={
+                task.action === "review-alerts"
+                  ? "검토 완료"
+                  : labels[task.action] + " 확인"
+              }
+            >
               <strong>{item.name || item.id}</strong>
+              {task.action === "review-alerts" && (
+                <>
+                  <b>미확인 알림 {item.rows.length}건</b>
+                  <p>
+                    아래 기록을 검토한 뒤 확인 처리하세요. 원본은 남으며, 계정과
+                    발송 상태는 바뀌지 않습니다.
+                  </p>
+                  <div className="review-list">
+                    {item.rows.map((e) => (
+                      <p key={e.id}>
+                        {stamp(e.time)} · {center(e.center)} · {e.actor} ·{" "}
+                        {events[e.event] || e.event}
+                      </p>
+                    ))}
+                  </div>
+                </>
+              )}
               {task.action === "invite" && (
                 <Field
                   name="name"

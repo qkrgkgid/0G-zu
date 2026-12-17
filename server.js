@@ -248,7 +248,14 @@ export function service(
     }
     next();
   });
-  mountSecurity(app, { store, sessions, limit, backupDir, cookieName, cookie });
+  const securitySummary = mountSecurity(app, {
+    store,
+    sessions,
+    limit,
+    backupDir,
+    cookieName,
+    cookie,
+  });
   function shiftEnd(s) {
     return (windowOf(s)[1] - 540) * minute;
   }
@@ -399,6 +406,7 @@ export function service(
   app.get("/admin/state", (req, res) => {
     res.json({
       ...adminView(clean(), req.user),
+      ...(roleOf(req.user) === "owner" ? { security: securitySummary() } : {}),
       name: req.user.name,
       now: clock(),
     });
