@@ -1,0 +1,292 @@
+import { randomBytes } from "node:crypto";
+import { readdirSync, lstatSync } from "node:fs";
+import { join, basename, dirname } from "node:path";
+import { z } from "zod";
+import { account, base32, matches, totp } from "./security.js";
+import { sha256 } from "./contracts.js";
+import { roleOf } from "./access.js";
+
+const role = z.enum(["manager", "dispatch", "field", "payroll"]);
+const username = z.string().regex(/^[a-zA-Z0-9_-]{3,40}$/);
+const password = z.string().min(12).max(256);
+const requireOk = (ok, msg) => {
+  if (!ok) throw Error(msg);
+};
+const token = () => randomBytes(24).toString("hex");
+const warnings = new Set([
+  "login-failed",
+  "denied",
+  "shift-denied",
+  "export-denied",
+  "reauth-failed",
+  "backup-failed",
+  "paused",
+]);
+const snapshotId = /^day-[A-Za-z0-9]{6}$/;
+function backups(dir) {
+  if (!dir) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((x) => x.isDirectory() && snapshotId.test(x.name))
+    .flatMap((x) => {
+      const info = lstatSync(join(dir, x.name, "day.db"), {
+        throwIfNoEntry: false,
+      });
+      return info?.isFile()
+        ? [{ id: x.name, at: info.mtimeMs, size: info.size }]
+        : [];
+    })
+    .sort((a, b) => b.at - a.at);
+}
+
+export function mountSecurity(
+  app,
+  { store, sessions, limit, backupDir, cookieName, cookie },
+) {
+  const invitations = new Map();
+  let busy = false;
+  const { audit } = store;
+  function prune() {
+    for (const [key, x] of invitations) {
+      const issuer = store.user(x.by);
+      if (
+        x.expires <= Date.now() ||
+        !issuer ||
+        issuer.disabled ||
+        issuer.salt !== x.salt ||
+        issuer.revision !== x.revision ||
+        roleOf(issuer) !== "owner" ||
+        store.user(x.name)
+      )
+        invitations.delete(key);
+    }
+  }
+  function reauth(req, res) {
+    limit("reauth:" + req.user.name, 8);
+    if (matches(req.user, req.body.password)) return true;
+    audit(req.user.name, "reauth-failed", req.user.center);
+    res.status(403).json({ error: "현재 비밀번호를 확인하세요." });
+    return false;
+  }
+  function disconnect(name) {
+    for (const [key, x] of sessions) if (x.name === name) sessions.delete(key);
+  }
+  // Redeem a short-lived invitation once. A separate handle binds the OTP setup.
+  app.post("/register/:step", (req, res) => {
+    limit("register:" + req.ip, 12);
+    prune();
+    const key = sha256(z.string().length(48).parse(req.body.token));
+    const x = invitations.get(key);
+    requireOk(
+      x && x.step === req.params.step,
+      "초대가 만료되었거나 유효하지 않습니다.",
+    );
+    if (x.step === "start") {
+      invitations.delete(key);
+      const handle = token();
+      x.step = "finish";
+      x.seed = randomBytes(20).toString("hex");
+      x.tries = 0;
+      invitations.set(sha256(handle), x);
+      return res.json({
+        token: handle,
+        name: x.name,
+        secret: base32(x.seed),
+        expires: x.expires,
+      });
+    }
+    const step = Math.floor(Date.now() / 30000);
+    if (totp(x.seed, step) !== req.body.code) {
+      if (++x.tries >= 5) invitations.delete(key);
+      audit(x.name, "login-failed", x.center);
+      throw Error("인증 앱의 현재 번호를 확인하세요.");
+    }
+    const u = account(x.name, password.parse(req.body.next), x.center, x.role);
+    u.seed = x.seed;
+    u.last = step;
+    store.add(u, x.by);
+    invitations.delete(key);
+    res.json({});
+  });
+
+  app.post("/admin/password", (req, res) => {
+    if (!reauth(req, res)) return;
+    const u = req.user;
+    requireOk(
+      req.body.next !== req.body.password,
+      "다른 비밀번호를 사용하세요.",
+    );
+    const next = account(
+      u.name,
+      password.parse(req.body.next),
+      u.center,
+      roleOf(u),
+    );
+    store.change(
+      u,
+      { password: next.password, salt: next.salt },
+      u.name,
+      "password-changed",
+    );
+    disconnect(u.name);
+    res.clearCookie(cookieName, cookie).json({});
+  });
+
+  app.get("/admin/security", (req, res) => {
+    prune();
+    const now = Date.now();
+    const accounts = store.accounts();
+    for (const x of sessions.values()) {
+      const u = accounts.find((u) => u.name === x.name);
+      if (
+        u &&
+        !u.disabled &&
+        x.idle > now &&
+        x.expires > now &&
+        u.revision === (x.revision || 0)
+      )
+        u.until = Math.min(x.idle, x.expires);
+    }
+    const events = store
+      .logs(200)
+      .map(({ time, event, actor, center, target }) => ({
+        time,
+        event,
+        actor:
+          typeof actor === "string" && actor.length === 48 ? "근로자" : actor,
+        center,
+        subject:
+          typeof target === "object" && target?.name
+            ? target.name
+            : typeof target === "string" &&
+                [
+                  "profile-view",
+                  "editWorker",
+                  "profile",
+                  "document",
+                  "purge",
+                ].includes(event)
+              ? target.slice(-8)
+              : undefined,
+        alert: warnings.has(event) && Date.parse(time) > now - 86400000,
+      }));
+    let files = [],
+      unavailable = false;
+    try {
+      files = backups(backupDir);
+    } catch {
+      unavailable = true;
+    }
+    res.json({
+      accounts,
+      events,
+      pending: [...invitations.values()].map(
+        ({ name, center, role, expires }) => ({ name, center, role, expires }),
+      ),
+      configured: !!backupDir,
+      unavailable,
+      files: files.slice(0, 20),
+      busy,
+    });
+  });
+
+  app.post("/admin/control", async (req, res) => {
+    if (!reauth(req, res)) return;
+    const actor = req.user.name,
+      b = req.body;
+    prune();
+    if (["snapshot", "verify", "recover"].includes(b.action)) {
+      requireOk(backupDir && !busy, "백업 경로나 진행 중인 작업을 확인하세요.");
+      limit("backup", 5);
+      busy = true;
+      try {
+        let output;
+        if (b.action === "snapshot")
+          output = basename(dirname(await store.snapshot(backupDir)));
+        else {
+          requireOk(
+            backups(backupDir).some((x) => x.id === b.id),
+            "백업 목록을 확인하세요.",
+          );
+          const path = join(backupDir, b.id, "day.db");
+          if (b.action === "verify") {
+            store.verify(path);
+            output = b.id;
+          } else
+            output = basename(dirname(await store.recover(path, backupDir)));
+        }
+        audit(actor, b.action, null, output);
+        return res.json({ output });
+      } catch {
+        audit(actor, "backup-failed");
+        throw Error("백업 경로, 권한과 데이터 무결성을 확인하세요.");
+      } finally {
+        busy = false;
+      }
+    }
+    const name = username.parse(b.name);
+    if (b.action === "invite") {
+      requireOk(
+        !store.user(name) &&
+          ![...invitations.values()].some((x) => x.name === name),
+        "이미 등록했거나 초대 중인 계정입니다.",
+      );
+      const center = store.read().centers.find((c) => c.id === b.center);
+      requireOk(center, "센터를 확인하세요.");
+      const code = token(),
+        expires = Date.now() + 900000;
+      invitations.set(sha256(code), {
+        name,
+        center: center.id,
+        role: role.parse(b.role),
+        by: actor,
+        salt: req.user.salt,
+        revision: req.user.revision,
+        expires,
+        step: "start",
+      });
+      audit(actor, "invited", center.id, { name });
+      return res.json({ code, expires });
+    }
+    if (b.action === "withdraw") {
+      const item = [...invitations.entries()].find(
+        ([, x]) => x.name === name && x.expires === b.expires,
+      );
+      requireOk(item, "초대 내역이 변경되었습니다.");
+      invitations.delete(item[0]);
+      audit(actor, "invite-cancelled", item[1].center, { name });
+      return res.json({});
+    }
+    const target = store.user(name);
+    requireOk(
+      target && target.name !== actor && (target.revision || 0) === b.revision,
+      "계정 상태를 다시 확인하세요.",
+    );
+    if (b.action === "revoke") {
+      store.change(target, {}, actor, "session-revoked");
+    } else {
+      requireOk(target.center, "총괄 관리자 권한은 변경할 수 없습니다.");
+      if (b.action === "assign")
+        store.change(
+          target,
+          {
+            center: z.string().min(1).parse(b.center),
+            role: role.parse(b.role),
+          },
+          actor,
+          "role-changed",
+        );
+      else if (b.action === "disable" || b.action === "enable") {
+        const disabled = b.action === "disable";
+        requireOk(!!target.disabled !== disabled, "이미 변경된 상태입니다.");
+        store.change(
+          target,
+          { disabled },
+          actor,
+          disabled ? "disabled" : "enabled",
+        );
+      } else throw Error("지원하지 않는 작업입니다.");
+    }
+    disconnect(name);
+    res.json({});
+  });
+}

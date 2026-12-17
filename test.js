@@ -1762,3 +1762,164 @@ test("센터 문구·예약 묶음과 취소, 중복 차단 및 인계 시점 �
     c.name + " " + s.site + " " + s.date + " " + s.start + "\n",
   );
 });
+
+async function securityFixture(t) {
+  const parent = mkdtempSync(tmpdir() + "/day-control-");
+  const key = randomBytes(32).toString("hex");
+  const store = vault(":memory:", key);
+  const password = "example-secret-12345";
+  const owner = account("root_admin", password);
+  store.add(owner);
+  store.save({
+    centers: ["A", "B"].map((id) => ({
+      id,
+      name: id,
+      shifts: [],
+      workers: [],
+    })),
+    jobs: [],
+  });
+  const server = service(store, undefined, Date.now, parent).listen(
+    0,
+    "127.0.0.1",
+  );
+  await new Promise((r) => server.once("listening", r));
+  t.after(() => {
+    server.close();
+    store.close();
+  });
+  function client() {
+    let cookie = "";
+    return async (path, data, status = 200) => {
+      const r = await fetch(
+        "http://127.0.0.1:" + server.address().port + path,
+        {
+          method: data ? "POST" : "GET",
+          headers: { cookie, "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+      );
+      if (r.headers.has("set-cookie"))
+        cookie = r.headers.get("set-cookie").split(";")[0];
+      assert.equal(r.status, status, path);
+      return r.json();
+    };
+  }
+  const admin = client();
+  await admin("/login", { name: owner.name, password, code: totp(owner.seed) });
+  const control = (data, status) =>
+    admin("/admin/control", { password, ...data }, status);
+  return { admin, control, client, parent, key, store, password, owner };
+}
+
+test("일회용 초대, 계정 권한 격리, 변경과 중지 즉시 세션 폐기", async (t) => {
+  const { admin, control, client, store, password, owner } =
+    await securityFixture(t);
+  const name = "staff",
+    invite = { name, action: "invite", role: "dispatch", center: "A" };
+  await control({ ...invite, role: "owner" }, 400);
+  await control({ ...invite, password: "bad" }, 403);
+  const { code } = await control(invite);
+  const staff = client();
+  const start = await staff("/register/start", { token: code });
+  await staff("/register/start", { token: code }, 400);
+  const bits = [...start.secret]
+    .map((x) =>
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        .indexOf(x)
+        .toString(2)
+        .padStart(5, "0"),
+    )
+    .join("");
+  const seed = Buffer.from(
+    bits.match(/.{8}/g).map((x) => parseInt(x, 2)),
+  ).toString("hex");
+  const next = "new-secret-for-staff";
+  const finish = { token: start.token, code: totp(seed), next };
+  await staff("/register/finish", finish);
+  await staff("/register/finish", finish, 400);
+  const user = store.user(name);
+  assert.equal(user.seed, seed);
+  const auth = { name, password: next, code: totp(seed, user.last + 1) };
+  await staff("/login", auth);
+  assert.deepEqual(
+    (await staff("/admin/state")).centers.map((c) => c.id),
+    ["A"],
+  );
+  await staff("/admin/security", undefined, 403);
+  await staff("/admin/control", invite, 403);
+  const board = await admin("/admin/security");
+  assert.ok(board.accounts.find((x) => x.name === name).until);
+  assert.ok(board.events.some((x) => x.alert && x.event === "denied"));
+  for (const value of [
+    owner.seed,
+    owner.password,
+    user.password,
+    seed,
+    start.secret,
+    start.token,
+    code,
+  ])
+    assert.ok(!JSON.stringify(board).includes(value));
+  await control({
+    name,
+    action: "assign",
+    center: "B",
+    role: "manager",
+    revision: 0,
+  });
+  await staff("/admin/state", undefined, 401);
+  assert.equal(store.user(name).center, "B");
+  await control({ name, action: "disable", revision: 1 });
+  await staff("/login", auth, 401);
+  await control({ name, action: "enable", revision: 2 });
+  assert.equal(store.user(name).disabled, false);
+  await control({ name: owner.name, action: "disable", revision: 0 }, 400);
+});
+test("강제 종료, 본인 비밀번호 변경과 초대 취소", async (t) => {
+  const { admin, control, store, password, client } = await securityFixture(t);
+  const u = account("field_user", password, "A", "field");
+  store.add(u);
+  const other = client();
+  await other("/login", { name: u.name, password, code: totp(u.seed) });
+  await control({ name: u.name, action: "revoke", revision: 0 });
+  await other("/admin/state", undefined, 401);
+  const invite = await control({
+    name: "test_new",
+    action: "invite",
+    role: "field",
+    center: "A",
+  });
+  await control({
+    action: "withdraw",
+    name: "test_new",
+    expires: invite.expires,
+  });
+  await other("/register/start", { token: invite.code }, 400);
+  await admin("/admin/password", { password, next: password }, 400);
+  const next = "replacement-password";
+  await admin("/admin/password", { password, next });
+  await admin("/admin/state", undefined, 401);
+  const owner = store.user("root_admin");
+  const login = {
+    name: owner.name,
+    password,
+    code: totp(owner.seed, owner.last + 1),
+  };
+  await admin("/login", login, 401);
+  await admin("/login", { ...login, password: next });
+});
+test("웹 백업은 지정 경로만 허용하고 격리 복구 후 운영 계정을 보존", async (t) => {
+  const { admin, control, store, key, parent } = await securityFixture(t);
+  const { output: id } = await control({ action: "snapshot" });
+  assert.equal((await admin("/admin/security")).files[0].id, id);
+  await control({ action: "verify", id: "../unsafe" }, 400);
+  await control({ action: "verify", id });
+  const recovered = await control({ action: "recover", id });
+  const db = vault(parent + "/" + recovered.output + "/day.db", key);
+  assert.equal(db.user("root_admin"), undefined);
+  assert.ok(db.read().centers.every((c) => c.paused));
+  assert.equal(store.read().centers[0].paused, undefined);
+  assert.ok(store.user("root_admin"));
+  db.close();
+});

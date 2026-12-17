@@ -51,6 +51,7 @@ try {
   await admin.goto(base);
   await fill(admin, credentials);
   await button("로그인");
+  await admin.getByText("첫 센터 등록").waitFor();
   await fill(admin, { name: "동탄 물류센터" });
   await button("센터 만들기");
   await button("구직자");
@@ -359,6 +360,34 @@ try {
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("파기 실행");
   await line.waitFor({ state: "detached" });
+  await button("보안 관리");
+  await admin.getByText("계정 및 세션").waitFor();
+  await admin.getByLabel("기록 필터").selectOption("personal");
+  await admin
+    .getByText(/근무 정보 열람/)
+    .first()
+    .waitFor();
+  await button("센터 계정 초대");
+  const adminBox = admin.getByRole("dialog");
+  await fill(adminBox, { name: "new_staff", password });
+  await adminBox
+    .locator("select[name=center]")
+    .selectOption({ label: "동탄 물류센터" });
+  await adminBox.locator("select[name=role]").selectOption("field");
+  await button("센터 계정 초대 확인");
+  await adminBox.getByText("일회용 초대 코드").waitFor();
+  assert.equal((await adminBox.locator("pre").innerText()).length, 48);
+  await button("닫기");
+  await button("초대 취소");
+  await fill(adminBox, { password });
+  await button("초대 취소 확인");
+  await adminBox.waitFor({ state: "detached" });
+  assert.equal(
+    await admin.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
   assert.deepEqual(errors, []);
   console.log("관리자·모바일 통합 시나리오 통과");
 } finally {

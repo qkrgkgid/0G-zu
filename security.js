@@ -61,7 +61,7 @@ export function totp(seed, step = Math.floor(Date.now() / 30000)) {
     (mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000,
   ).padStart(6, "0");
 }
-function base32(hex) {
+export function base32(hex) {
   const bits = [...Buffer.from(hex, "hex")]
     .map((x) => x.toString(2).padStart(8, "0"))
     .join("");
@@ -152,7 +152,7 @@ export function vault(file, key) {
     Object.defineProperty(u, "original", { value: row.body });
     return u;
   }
-  function add(u) {
+  function add(u, actor = u.name) {
     roleOf(u);
     if (u.center && !read().centers.some((c) => c.id === u.center))
       throw Error("센터 ID를 확인하세요.");
@@ -160,9 +160,10 @@ export function vault(file, key) {
       u.name,
       seal("user:" + u.name, u),
     );
-    audit(u.name, "account-added", u.center, roleOf(u));
+    audit(actor, "account-added", u.center, { name: u.name, role: roleOf(u) });
   }
   function login(u, code) {
+    if (u.disabled) return false;
     const step = Math.floor(Date.now() / 30000);
     const used = [step, step - 1, step + 1].find(
       (n) => n > u.last && totp(u.seed, n) === code,
@@ -175,27 +176,59 @@ export function vault(file, key) {
         .run(seal("user:" + u.name, u), u.name, u.original).changes === 1
     );
   }
+  function change(u, patch, actor, event) {
+    const next = { ...u, ...patch, revision: (u.revision || 0) + 1 };
+    roleOf(next);
+    if (next.center && !read().centers.some((c) => c.id === next.center))
+      throw Error("센터를 확인하세요.");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (
+        db
+          .prepare("UPDATE accounts SET body=? WHERE name=? AND body=?")
+          .run(seal("user:" + u.name, next), u.name, u.original).changes !== 1
+      )
+        throw Error("계정 변경 충돌. 다시 시도하세요.");
+      audit(actor, event, next.center, {
+        name: u.name,
+        role: roleOf(next),
+        previous: roleOf(u),
+        previousCenter: u.center,
+      });
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
   function setRole(name, role) {
     const u = user(name);
     if (!u?.center || !role) throw Error("센터 계정과 직무를 지정하세요.");
-    u.role = roleOf({ ...u, role });
-    u.revision = (u.revision || 0) + 1;
-    if (
-      db
-        .prepare("UPDATE accounts SET body=? WHERE name=? AND body=?")
-        .run(seal("user:" + name, u), name, u.original).changes !== 1
-    )
-      throw Error("계정 변경 충돌. 다시 시도하세요.");
-    audit(name, "role-changed", u.center, role);
+    change(u, { role }, name, "role-changed");
+  }
+  function accounts() {
+    return db
+      .prepare("SELECT name FROM accounts ORDER BY name")
+      .all()
+      .map(({ name }) => {
+        const u = user(name);
+        return {
+          name,
+          role: roleOf(u),
+          center: u.center,
+          disabled: !!u.disabled,
+          revision: u.revision || 0,
+        };
+      });
   }
   function remove(name) {
     db.prepare("DELETE FROM accounts WHERE name=?").run(name);
     audit(name, "account-removed");
   }
-  const logs = () =>
+  const logs = (limit = 100) =>
     db
-      .prepare("SELECT body FROM audit ORDER BY id DESC LIMIT 100")
-      .all()
+      .prepare("SELECT body FROM audit ORDER BY id DESC LIMIT ?")
+      .all(limit)
       .map((row) => open("audit", row.body));
   function document(doc, source = db) {
     const row = source
@@ -297,6 +330,9 @@ export function vault(file, key) {
     user,
     login,
     setRole,
+    accounts,
+    change,
+    recover: (source, parent) => restore(source, parent, key),
     remove,
     audit,
     logs,

@@ -8,6 +8,8 @@ Group=daycenter
 WorkingDirectory=/opt/daycenter
 EnvironmentFile=/etc/daycenter.env
 Environment=DAY_DATA=/var/lib/daycenter HOST=127.0.0.1 PORT=3000 DAY_PROXY=loopback NODE_ENV=production
+Environment=DAY_BACKUP_DIR=/var/backups/daycenter
+ReadWritePaths=/var/backups/daycenter
 StateDirectory=daycenter
 StateDirectoryMode=0700
 ExecStart=/usr/bin/env node server.js

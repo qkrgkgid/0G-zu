@@ -1,3 +1,4 @@
+import { Security, Registration, ChangePassword } from "./management.jsx";
 import { MessagePanel, Templates, SurveyBatch } from "./messaging.jsx";
 import {
   Criteria,
@@ -22,6 +23,8 @@ import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LayoutDashboard,
+  ShieldCheck,
+  KeyRound,
   Building2,
   Users,
   CalendarDays,
@@ -46,6 +49,7 @@ const pages = [
   "문자 발송",
   "센터 설정",
   "전체 총괄",
+  "보안 관리",
 ];
 const icons = [
   CalendarDays,
@@ -54,6 +58,7 @@ const icons = [
   MessageSquareText,
   Settings2,
   LayoutDashboard,
+  ShieldCheck,
 ];
 const dateLabel = (d) =>
   new Date(d).toLocaleDateString("ko-KR", {
@@ -589,6 +594,7 @@ function Admin() {
               />
             </Form>
           )}
+          {!data && <Registration call={call} Field={Field} Form={Form} />}
         </section>
       </main>
     );
@@ -603,7 +609,7 @@ function Admin() {
     owner: "총괄 관리자",
   }[data.role];
   const visible = data.owner
-    ? [5, 0, 1, 2, 3, 4]
+    ? [5, 0, 1, 2, 3, 4, 6]
     : field || payroll
       ? [2]
       : dispatch
@@ -692,6 +698,17 @@ function Admin() {
     </div>
   );
   function renderPage() {
+    if (page === 6 && data.owner)
+      return (
+        <Security
+          data={data}
+          call={call}
+          Field={Field}
+          Form={Form}
+          Box={Box}
+          trial={trial}
+        />
+      );
     if (page === 5 && data.owner)
       return (
         <Overview
@@ -994,7 +1011,17 @@ function Admin() {
                   {!dispatch && (
                     <button
                       className="ghost"
-                      onClick={() => action("근무 정보", { worker: w.id })}
+                      onClick={async () => {
+                        try {
+                          await call("admin/inspect", {
+                            center: c.id,
+                            worker: w.id,
+                          });
+                          action("근무 정보", { worker: w.id });
+                        } catch (e) {
+                          alert(e.message);
+                        }
+                      }}
                     >
                       근무 정보
                     </button>
@@ -1542,10 +1569,14 @@ function Admin() {
         <Brand />
         <select
           aria-label="센터"
-          value={page === 5 ? "" : c.id}
+          value={page === 5 || page === 6 ? "" : c.id}
           onChange={(e) =>
             e.target.value
-              ? navigate(e.target.value, page === 5 ? 0 : page, monthly)
+              ? navigate(
+                  e.target.value,
+                  page === 5 || page === 6 ? 0 : page,
+                  monthly,
+                )
               : navigate(c.id, 5)
           }
         >
@@ -1573,6 +1604,16 @@ function Admin() {
             );
           })}
         </nav>
+        {!trial && (
+          <button
+            className="exit"
+            aria-label="비밀번호 변경"
+            onClick={() => action("비밀번호 변경")}
+          >
+            <KeyRound />
+            비밀번호 변경
+          </button>
+        )}
         <button className="exit" onClick={() => run("logout")}>
           <LogOut />
           로그아웃
@@ -1588,6 +1629,9 @@ function Admin() {
           }
           close={close}
         >
+          {modal.kind === "비밀번호 변경" && (
+            <ChangePassword call={call} Form={Form} Field={Field} />
+          )}
           {modal.kind === "근무 정보" && (
             <Profile c={c} w={w} run={run} Form={Form} Field={Field} />
           )}

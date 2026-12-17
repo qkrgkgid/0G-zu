@@ -1,0 +1,481 @@
+import React, { useEffect, useState } from "react";
+import { ShieldCheck } from "lucide-react";
+
+const roles = {
+  owner: "총괄 관리자",
+  manager: "센터장",
+  dispatch: "배정 담당",
+  field: "현장 담당",
+  payroll: "급여 담당",
+};
+const labels = {
+  invite: "센터 계정 초대",
+  withdraw: "초대 취소",
+  assign: "권한 변경",
+  disable: "사용 중지",
+  enable: "사용 재개",
+  revoke: "세션 종료",
+  snapshot: "백업 생성",
+  verify: "무결성 검사",
+  recover: "격리 복구",
+};
+const events = {
+  login: "로그인",
+  logout: "로그아웃",
+  "login-failed": "로그인 실패",
+  denied: "권한 거부",
+  "shift-denied": "근태 권한 거부",
+  "reauth-failed": "재인증 실패",
+  view: "세션 최초 자료 조회",
+  "profile-view": "근무 정보 열람",
+  profile: "근무 정보 변경",
+  editWorker: "구직자 수정",
+  document: "계약서 다운로드",
+  payslip: "급여명세서 조회",
+  export: "정산 내보내기",
+  "transfer-export": "이체 파일 생성",
+  "export-denied": "내보내기 거부",
+  "account-added": "계정 생성",
+  "role-changed": "권한 변경",
+  "session-revoked": "세션 종료",
+  "password-changed": "암호 변경",
+  invited: "초대 발급",
+  "invite-cancelled": "초대 취소",
+  enabled: "사용 재개",
+  disabled: "사용 중지",
+  paused: "발송 중지",
+  "backup-failed": "백업 작업 실패",
+  ...labels,
+};
+const stamp = (t) =>
+  new Date(t).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
+function NewPassword({ Field }) {
+  return (
+    <>
+      <Field
+        title="새 비밀번호 (12~256자)"
+        name="next"
+        type="password"
+        minLength={12}
+        maxLength={256}
+        autoComplete="new-password"
+      />
+      <Field
+        title="새 비밀번호 확인"
+        name="repeat"
+        type="password"
+        autoComplete="new-password"
+      />
+    </>
+  );
+}
+function check(v) {
+  if (v.next !== v.repeat) throw Error("두 비밀번호가 다릅니다.");
+}
+export function ChangePassword({ Form, Field, call }) {
+  return (
+    <Form
+      label="변경 후 로그아웃"
+      submit={async (v) => {
+        check(v);
+        await call("admin/password", { password: v.current, next: v.next });
+        location.reload();
+      }}
+    >
+      <Field
+        title="현재 비밀번호"
+        name="current"
+        type="password"
+        autoComplete="current-password"
+      />
+      <NewPassword Field={Field} />
+    </Form>
+  );
+}
+export function Registration({ call, Form, Field }) {
+  const [mode, set] = useState(null);
+  useEffect(() => {
+    if (!mode?.expires) return;
+    const timer = setTimeout(
+      () => set(null),
+      Math.max(0, mode.expires - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [mode]);
+  if (!mode)
+    return (
+      <button className="ghost" onClick={() => set({})}>
+        초대 코드로 계정 등록
+      </button>
+    );
+  return (
+    <section>
+      <h2>센터 계정 등록</h2>
+      {mode.secret ? (
+        <Form
+          key="finish"
+          label="등록 완료"
+          submit={async (v) => {
+            check(v);
+            await call("register/finish", {
+              token: mode.token,
+              next: v.next,
+              code: v.otp,
+            });
+            set(null);
+            alert("등록했습니다. 인증 앱의 다음 번호로 로그인하세요.");
+          }}
+        >
+          <strong>
+            {mode.name} · 등록 기한 {stamp(mode.expires)}
+          </strong>
+          <p>
+            인증 앱에 아래 비밀 키를 등록하세요. 시간 기반 SHA1, 6자리, 30초를
+            사용합니다. 키를 타인에게 보내지 마세요.
+          </p>
+          <pre>{mode.secret}</pre>
+          <NewPassword Field={Field} />
+          <Field
+            title="인증 앱 확인 번호"
+            name="otp"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+          />
+        </Form>
+      ) : (
+        <Form
+          key="start"
+          label="등록 시작"
+          submit={async (v) => set(await call("register/start", v))}
+        >
+          <Field
+            title="일회용 초대 코드"
+            name="token"
+            autoComplete="off"
+            maxLength={48}
+          />
+        </Form>
+      )}
+      <button className="ghost" onClick={() => set(null)}>
+        등록 닫기
+      </button>
+    </section>
+  );
+}
+
+export function Security({ data, call, Form, Field, Box, trial }) {
+  const [info, set] = useState(),
+    [task, open] = useState(),
+    [filter, choose] = useState("all"),
+    [error, fail] = useState("");
+  const center = (id) => data.centers.find((c) => c.id === id)?.name || "전체";
+  useEffect(() => {
+    let live = true;
+    call("admin/security")
+      .then((x) => {
+        if (live) {
+          set(x);
+          fail("");
+        }
+      })
+      .catch((e) => {
+        if (live) fail(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [data, task]);
+  useEffect(() => {
+    if (!task?.expires) return;
+    const timer = setTimeout(
+      () => open(null),
+      Math.max(0, task.expires - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [task]);
+  if (!info) return <main>{error || "보안 현황 확인 중…"}</main>;
+  const controls = (action, item = {}) => (
+    <button
+      className="ghost"
+      disabled={trial}
+      onClick={() => open({ action, item })}
+    >
+      {labels[action]}
+    </button>
+  );
+  const alerts = info.events.filter((e) => e.alert);
+  const active = info.accounts.filter((x) => x.until);
+  const last = info.files[0];
+  const item = task?.item || {};
+  async function submit(v) {
+    const { action } = task;
+    const r = await call("admin/control", {
+      ...v,
+      action,
+      name: v.name || item.name,
+      id: item.id,
+      revision: item.revision,
+      expires: item.expires,
+    });
+    open(r.code ? r : null);
+    if (r.output) alert(labels[action] + " 완료 · " + r.output);
+  }
+  return (
+    <main className="security">
+      <header>
+        <h1>
+          <ShieldCheck /> 보안 관리
+        </h1>
+        <span>{data.name} · 15초마다 갱신</span>
+      </header>
+      {trial && (
+        <p>
+          가상 자료 조회 전용입니다. 계정과 백업 변경은 운영 서버에서 사용할 수
+          있습니다.
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <div className="stats">
+        {[
+          ["등록 계정", info.accounts.length],
+          ["접속 중", active.length],
+          ["사용 중지", info.accounts.filter((x) => x.disabled).length],
+          ["주의 기록", alerts.length],
+        ].map(([k, n]) => (
+          <div key={k}>
+            {k}
+            <b>{n}건</b>
+          </div>
+        ))}
+      </div>
+      {alerts.length > 0 && (
+        <section role="alert">
+          <h2>확인할 보안 기록</h2>
+          <small>최근 200건 중 24시간 이내 · 한국 시간</small>
+          {alerts.slice(0, 5).map((e, i) => (
+            <p key={i}>
+              {stamp(e.time)} · {e.actor} · {events[e.event] || e.event}
+            </p>
+          ))}
+          <button
+            className="ghost"
+            onClick={() => {
+              choose("alerts");
+              document.getElementById("activity").scrollIntoView();
+            }}
+          >
+            주의 기록 모아보기
+          </button>
+        </section>
+      )}
+      <section>
+        <header>
+          <h2>계정 및 세션</h2>
+          {controls("invite")}
+        </header>
+        {info.pending.map((x) => (
+          <div key={x.name} className="line">
+            <span>
+              {x.name} · {center(x.center)} · {roles[x.role]}
+              <small>초대 만료 {stamp(x.expires)}</small>
+            </span>
+            {controls("withdraw", x)}
+          </div>
+        ))}
+        {info.accounts.map((x) => (
+          <div key={x.name} className="line">
+            <div>
+              <strong>
+                {x.name}
+                {data.name === x.name && " · 나"}
+              </strong>{" "}
+              · {roles[x.role]} · {center(x.center)}
+              <small>
+                {x.disabled
+                  ? "사용 중지"
+                  : x.until
+                    ? "접속 중 · 만료 " + stamp(x.until)
+                    : "로그아웃 상태"}
+              </small>
+            </div>
+            {data.name !== x.name && (
+              <div className="actions">
+                {x.center && (
+                  <>
+                    {controls("assign", x)}
+                    {controls(x.disabled ? "enable" : "disable", x)}
+                  </>
+                )}
+                {x.until && controls("revoke", x)}
+              </div>
+            )}
+          </div>
+        ))}
+      </section>
+      <section>
+        <header>
+          <h2>백업 및 복구</h2>
+          {info.configured &&
+            !info.unavailable &&
+            !info.busy &&
+            controls("snapshot")}
+        </header>
+        {!info.configured ? (
+          <p>
+            {trial
+              ? "체험판은 백업 파일을 만들지 않습니다."
+              : "서버에서 DAY_BACKUP_DIR을 설정하세요."}
+          </p>
+        ) : info.unavailable ? (
+          <p role="alert">백업 저장소를 확인하세요.</p>
+        ) : (
+          <>
+            {info.busy && <p>백업 작업 진행 중…</p>}
+            {(!last || Date.now() - last.at > 36 * 3600000) && (
+              <p role="alert">최근 36시간 내 백업이 없습니다.</p>
+            )}
+            <small>
+              최근 20개 · 격리 복구는 별도 디렉터리에 복구본을 생성합니다. 운영
+              DB는 유지됩니다.
+            </small>
+            {info.files.map((f) => (
+              <div className="line" key={f.id}>
+                <div>
+                  {stamp(f.at)}
+                  <small>
+                    {f.id} · {Math.ceil(f.size / 1024)} KB
+                  </small>
+                </div>
+                {!info.busy && (
+                  <div className="actions">
+                    {controls("verify", f)}
+                    {controls("recover", f)}
+                  </div>
+                )}
+              </div>
+            ))}
+          </>
+        )}
+      </section>
+      <section id="activity">
+        <h2>접근 및 변경 이력</h2>
+        <small>
+          최근 200건 · 세션 최초 자료 조회와 주요 업무 기록 · 한국 시간
+        </small>
+        <label>
+          기록 필터
+          <select value={filter} onChange={(e) => choose(e.target.value)}>
+            <option value="all">전체</option>
+            <option value="alerts">주의 기록</option>
+            <option value="login">로그인·로그아웃</option>
+            <option value="personal">개인정보 접근</option>
+          </select>
+        </label>
+        {info.events
+          .filter(
+            (x) =>
+              filter === "all" ||
+              (filter === "alerts" && x.alert) ||
+              (filter === "login" &&
+                ["login", "login-failed", "logout"].includes(x.event)) ||
+              (filter === "personal" &&
+                [
+                  "view",
+                  "profile-view",
+                  "document",
+                  "payslip",
+                  "export",
+                  "transfer-export",
+                  "editWorker",
+                  "profile",
+                ].includes(x.event)),
+          )
+          .map((x, i) => (
+            <div className="line" key={i}>
+              <div>
+                <strong>{events[x.event] || x.event}</strong> · {x.actor}{" "}
+                {x.subject && " → " + x.subject}
+                <small>
+                  {center(x.center)} · {stamp(x.time)}
+                </small>
+              </div>
+            </div>
+          ))}
+      </section>
+      {task && (
+        <Box
+          title={task.code ? "일회용 초대 코드" : labels[task.action]}
+          close={() => open(null)}
+        >
+          {task.code ? (
+            <>
+              <p>담당자에게 안전하게 전달하세요. 한 번만 사용할 수 있습니다.</p>
+              <pre>{task.code}</pre>
+              <small>만료 {stamp(task.expires)}</small>
+            </>
+          ) : (
+            <Form submit={submit} label={labels[task.action] + " 확인"}>
+              <strong>{item.name || item.id}</strong>
+              {task.action === "invite" && (
+                <Field
+                  name="name"
+                  title="계정명 (영숫자, 밑줄, 하이픈)"
+                  minLength={3}
+                  maxLength={40}
+                  autoComplete="off"
+                />
+              )}
+              {["invite", "assign"].includes(task.action) && (
+                <>
+                  <label>
+                    소속 센터
+                    <select
+                      required
+                      name="center"
+                      defaultValue={item.center || ""}
+                    >
+                      <option value="">선택</option>
+                      {data.centers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    직무
+                    <select required name="role" defaultValue={item.role || ""}>
+                      <option value="">선택</option>
+                      {Object.entries(roles)
+                        .filter(([k]) => k !== "owner")
+                        .map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                </>
+              )}
+              {["assign", "disable", "revoke"].includes(task.action) && (
+                <p>해당 계정의 로그인 세션이 종료됩니다.</p>
+              )}
+              {task.action === "recover" && (
+                <p>
+                  격리 복구본의 계정과 개인 링크를 폐기하고 문자 발송을
+                  중지합니다.
+                </p>
+              )}
+              <Field
+                title="내 비밀번호 재확인"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+              />
+            </Form>
+          )}
+        </Box>
+      )}
+    </main>
+  );
+}

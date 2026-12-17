@@ -331,7 +331,9 @@ export function demo(origin = "http://localhost:3000") {
         .json({ error: "체험이 종료되었습니다. 다시 시작하세요." });
     if (
       !/^\/(admin|portal)\/[a-zA-Z]+$/.test(req.path) ||
-      /^\/admin\/(manual|pair|block|disconnect|export)$/i.test(req.path)
+      /^\/admin\/(manual|pair|block|disconnect|export|control|password)$/i.test(
+        req.path,
+      )
     )
       return res
         .status(403)

@@ -24,6 +24,7 @@ const manager = [
   "importShifts",
   "editWorker",
   "profile",
+  "inspect",
   "criteria",
   "rate",
   "shift",
@@ -36,6 +37,8 @@ const permissions = {
   owner: [
     ...manager,
     "retention",
+    "security",
+    "control",
     "purge",
     "center",
     "pair",

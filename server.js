@@ -1,3 +1,4 @@
+import { mountSecurity } from "./management.js";
 import { kinds, renderNote } from "./messaging.js";
 import { saveProfile, setCriteria } from "./profiles.js";
 import { eligible } from "./suitability.js";
@@ -110,6 +111,7 @@ export function service(
   store,
   origin = "http://localhost:3000",
   clock = Date.now,
+  backupDir = null,
 ) {
   const codes = new Map();
   const { read, save, audit } = store;
@@ -213,6 +215,7 @@ export function service(
       user = x && store.user(x.name);
     if (
       !user ||
+      user.disabled ||
       user.salt !== x.salt ||
       user.revision !== x.revision ||
       x.expires <= Date.now() ||
@@ -237,6 +240,7 @@ export function service(
     const center = op === "export" ? req.path.split("/")[2] : req.body?.center;
     if (
       !(req.method === "GET" && req.path === "/state") &&
+      !(req.method === "POST" && req.path === "/password") &&
       !permitted(user, op, center)
     ) {
       audit(user.name, "denied", user.center);
@@ -244,6 +248,7 @@ export function service(
     }
     next();
   });
+  mountSecurity(app, { store, sessions, limit, backupDir, cookieName, cookie });
   function shiftEnd(s) {
     return (windowOf(s)[1] - 540) * minute;
   }
@@ -392,7 +397,11 @@ export function service(
     res.json(result);
   });
   app.get("/admin/state", (req, res) => {
-    res.json({ ...adminView(clean(), req.user), now: clock() });
+    res.json({
+      ...adminView(clean(), req.user),
+      name: req.user.name,
+      now: clock(),
+    });
   });
   function logEvent(a, type, doc, job) {
     a.events ??= [];
@@ -774,6 +783,11 @@ export function service(
             if (a.status === "확정")
               scheduleReminder(d, c, s, get(c.workers, a.id));
         break;
+      }
+      case "inspect": {
+        const w = person();
+        audit(req.user.name, "profile-view", c.id, w.id);
+        return res.json({});
       }
       case "profile": {
         saveProfile(d, c, person(), b, req.user.name);
@@ -1992,6 +2006,8 @@ if (import.meta.main) {
   service(
     localVault(),
     process.env.PUBLIC_URL || "http://localhost:" + port,
+    Date.now,
+    process.env.DAY_BACKUP_DIR || null,
   ).listen(port, process.env.HOST || "127.0.0.1", () =>
     console.log("일터 서버 실행 중", port),
   );

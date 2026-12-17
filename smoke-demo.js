@@ -161,6 +161,19 @@ try {
     ),
     true,
   );
+  await button("보안 관리");
+  await page.getByText("계정 및 세션").waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "센터 계정 초대" }).isDisabled(),
+    true,
+  );
+  for (const route of ["control", "password"])
+    assert.equal(
+      (
+        await page.request.post(root + "/admin/" + route, { data: {} })
+      ).status(),
+      403,
+    );
   await button("로그아웃");
   await page.getByRole("button", { name: "체험 시작" }).waitFor();
   assert.equal((await page.request.get(root + "/admin/state")).status(), 401);

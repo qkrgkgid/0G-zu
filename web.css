@@ -658,3 +658,37 @@ details summary {
     justify-content: flex-end;
   }
 }
+.security [role="alert"] {
+  background: #fffbeb;
+  border: 1px solid #eace85;
+  color: #713d0b;
+}
+.security .line,
+.security strong {
+  overflow-wrap: anywhere;
+}
+.security .line small {
+  display: block;
+}
+.security .stats b {
+  font-size: 22px;
+}
+.security .line button {
+  font-size: 14px;
+  padding: 9px 12px;
+}
+.security pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 900px) {
+  .owner-nav button {
+    font-size: clamp(9px, 2.6vw, 12px);
+  }
+  aside:has(.exit + .exit) select {
+    max-width: 35%;
+  }
+  .exit + .exit {
+    margin-left: 0;
+  }
+}
