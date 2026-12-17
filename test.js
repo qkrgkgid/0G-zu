@@ -1,3 +1,4 @@
+import { testPhone } from "./test-phone.js";
 import { execFileSync } from "node:child_process";
 import { sha256 } from "./contracts.js";
 import { account, vault, totp } from "./security.js";
@@ -59,7 +60,9 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
     center,
     link,
     session;
+  const envelope = testPhone();
   const api = async (path, data, status = 200) => {
+    if (path.startsWith("phone/")) data = envelope(path.slice(6), data, token);
     const r = await fetch(root + "/" + path, {
       method: data ? "POST" : "GET",
       headers: {
@@ -112,7 +115,11 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   assert.ok(!j.id || !k.id);
   const job = j.id ? j : k;
   link = job.body.split("#")[1];
-  await api("phone/report", { id: job.id, result: "sent" });
+  await api("phone/report", {
+    id: job.id,
+    attempt: job.attempt,
+    result: "sent",
+  });
   await portal("state", {}, 400);
   await portal("otp");
   assert.equal((await api("admin/state")).jobs[0].body, "");
@@ -444,6 +451,10 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       /01012345678|private|hidden|contract|history|signer|conditions/,
     );
     for (const op of [
+      "block",
+      "pause",
+      "resume",
+      "retry",
       "document",
       "amend",
       "reissue",
@@ -493,4 +504,116 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
     await api("state", 401);
   }
   assert.equal(db.logs().filter((x) => x.event === "role-changed").length, 3);
+});
+
+import { issue, quota } from "./phone.js";
+test("발송 한도는 저장된 시각을 기준으로 재시도까지 합산", () => {
+  const now = Date.now();
+  const jobs = Array.from({ length: 15 }, (_, i) => ({
+    phone: String(i),
+    at: now - 1000,
+  }));
+  const j = { phone: "second", kind: "일반", body: "test" };
+  assert.throws(() => issue({}, jobs, j, now), /센터 문자/);
+  assert.deepEqual(quota(jobs, now + 60000), { daily: 15, recent: 0 });
+  const daily = [{ phone: "other", attempts: Array(200).fill(now - 60001) }];
+  assert.throws(() => issue({}, daily, j, now), /센터 문자/);
+  assert.throws(
+    () =>
+      issue(
+        {},
+        [{ phone: "second", attempts: Array(12).fill(now - 60001) }],
+        j,
+        now,
+      ),
+    /동일 번호/,
+  );
+  issue({}, daily, j, now + 86400000);
+  assert.equal(j.status, "sending");
+});
+test("기기 서명 검증, 재사용 거부, 재시도와 발송 중지, 키 차단", async (t) => {
+  const store = vault(":memory:", randomBytes(32).toString("hex"));
+  const password = "test-password-only";
+  const admin = account("admin", password);
+  store.add(admin);
+  const server = service(store).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  t.after(() => {
+    server.close();
+    store.close();
+  });
+  const root = "http://127.0.0.1:" + server.address().port;
+  let cookie = "",
+    token = "";
+  async function post(path, data, status = 200) {
+    const res = await fetch(root + path, {
+      method: "POST",
+      headers: {
+        cookie,
+        "Content-Type": "application/json",
+        authorization: "Bearer " + token,
+      },
+      body: JSON.stringify(data),
+    });
+    if (res.headers.has("set-cookie"))
+      cookie = res.headers.get("set-cookie").split(";")[0];
+    assert.equal(res.status, status, path);
+    return res.json();
+  }
+  await post("/login", { password, name: "admin", code: totp(admin.seed) });
+  const center = (await post("/admin/center", { name: "테스트" })).key;
+  const manage = (op, args = {}, status) =>
+    post("/admin/" + op, { center, ...args }, status);
+  const sign = testPhone(),
+    second = testPhone();
+  const pair = await manage("pair");
+  const connected = await post("/phone/pair", sign("pair", pair));
+  token = connected.token;
+  const claim = (data = sign("claim", {}, token), status) =>
+    post("/phone/claim", data, status);
+  await claim({}, 400);
+  await claim(second("claim", {}, token), 400);
+  await claim(sign("claim", { time: Date.now() - 300000 }, token), 400);
+  const signed = sign("claim", {}, token);
+  await claim(signed);
+  await claim(signed, 400);
+  await manage("worker", {
+    name: "시험",
+    phone: "01000000000",
+    age: "",
+    gender: "",
+    license: "",
+    memo: "",
+  });
+  const worker = store.read().centers[0].workers[0].id;
+  await manage("survey", { worker });
+  const report = (j, result, status) =>
+    post(
+      "/phone/report",
+      sign("report", { id: j.id, attempt: j.attempt, result }, token),
+      status,
+    );
+  let previous;
+  for (let i = 0; i < 3; i++) {
+    const j = await claim();
+    if (previous) await report(previous, "sent", 400);
+    await report(j, "failed");
+    if (i < 2) {
+      await manage("retry", { job: j.id });
+      await manage("retry", { job: j.id }, 400);
+    }
+    previous = j;
+  }
+  assert.ok((await claim()).stop);
+  await manage("resume");
+  await manage("retry", { job: previous.id }, 400);
+  await manage("survey", { worker });
+  const another = await claim();
+  await report(another, "unknown");
+  await manage("retry", { job: another.id }, 400);
+  await manage("block", { fingerprint: connected.fingerprint });
+  await claim(sign("claim", {}, token), 400);
+  const fresh = await manage("pair");
+  await post("/phone/pair", sign("pair", fresh), 400);
+  assert.ok((await post("/phone/pair", second("pair", fresh))).token);
 });

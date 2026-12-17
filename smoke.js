@@ -1,3 +1,4 @@
+import { testPhone } from "./test-phone.js";
 import { account, vault, totp } from "./security.js";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
@@ -55,16 +56,27 @@ try {
   await button("센터 설정");
   await button("연결 코드 생성");
   const code = await admin.getByText(/^\d{10}$/).innerText();
+  const envelope = testPhone();
   let token = "";
   const phone = async (op, body = {}) =>
     (
       await admin.request.post(base + "/phone/" + op, {
-        data: body,
+        data: envelope(op, body, token),
         headers: { authorization: "Bearer " + token },
       })
     ).json();
   token = (await phone("pair", { code })).token;
   const job = await phone("claim");
+  await phone("report", { id: job.id, attempt: job.attempt, result: "sent" });
+  await admin.reload();
+  await button("문자 발송");
+  await admin.getByText(/최근 1분 1\/15/).waitFor();
+  await button("발송 긴급 중지");
+  await admin.getByText(/관리자 긴급 중지/).waitFor();
+  assert.ok((await phone("claim")).stop);
+  await button("발송 중지 해제");
+  await admin.getByRole("button", { name: "발송 긴급 중지" }).waitFor();
+  await phone("claim");
   await mobile.goto(base + "/#" + job.body.split("#")[1]);
   await click(mobile, "인증번호 받기");
   await mobile.locator("[name=code]").waitFor();

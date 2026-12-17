@@ -1,3 +1,4 @@
+import { authenticate, disconnect, issue, report, retryable } from "./phone.js";
 import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
 import { adminView, roleOf, permitted, fieldShift } from "./access.js";
 import express from "express";
@@ -178,10 +179,21 @@ export function service(store, origin = "http://localhost:3000") {
           if (a.status === "요청" && a.until <= now) a.status = "만료";
         }
     for (const j of d.jobs) {
+      if (
+        j.status === "queued" &&
+        j.attempts &&
+        !retryable(
+          d.centers.find((c) => c.id === j.center),
+          { ...j, status: "failed" },
+          now,
+        )
+      )
+        j.status = "expired";
       if (j.status === "queued" && j.until <= now) j.status = "expired";
       if (j.status === "sending" && j.at + 5 * minute < now)
         j.status = "unknown";
-      if (j.status !== "queued") j.body = "";
+      if (!["queued", "sending", "failed"].includes(j.status) || j.until <= now)
+        j.body = "";
     }
     return d;
   }
@@ -203,51 +215,35 @@ export function service(store, origin = "http://localhost:3000") {
     });
   }
   app.post("/phone/:op", (req, res) => {
-    const d = clean(),
-      b = req.body;
-    if (req.params.op === "pair") {
-      limit("pair" + req.ip, 8);
-      const c = d.centers.find(
-        (c) => c.pin === hash(String(b.code)) && c.expiry > Date.now(),
-      );
-      check(c, "연결 코드 오류");
-      delete c.pin;
-      const token = id();
-      c.device = hash(token);
-      c.deviceUntil = Date.now() + 12 * 60 * minute;
-      c.seen = Date.now();
-      audit("phone", "paired", c.id);
-      save(d);
-      return res.json({ token });
-    }
-    const c = d.centers.find(
-      (c) =>
-        c.device ===
-        hash((req.headers.authorization || "").replace(/^Bearer /, "")),
-    );
-    check(c && c.deviceUntil > Date.now(), "발송폰 인증 오류");
-    c.seen = Date.now();
+    const op = req.params.op;
+    if (op === "pair") limit("pair" + req.ip, 8);
+    else limit("phone" + req.ip, 240);
+    const d = clean();
+    const { c, b, token } = authenticate(d, op, req.headers, req.body);
     const jobs = d.jobs.filter((j) => j.center === c.id);
     let result = {};
-    if (req.params.op === "claim") {
+    if (op === "pair") {
+      audit("phone", "paired", c.id, c.gateway.fingerprint);
+      result = { token, fingerprint: c.gateway.fingerprint };
+    } else if (op === "claim") {
       const queue = jobs.filter((j) => j.status === "queued").reverse();
       const j = queue.find((j) => j.kind === "인증") || queue[0];
-      if (j) {
-        check(
-          jobs.filter((q) => q.at > Date.now() - 86400000).length < 200,
-          "일일 발송 한도",
-        );
-        limit("send" + c.id, 15);
-        audit("phone", "claim", c.id, j.id);
-        j.status = "sending";
-        j.at = Date.now();
-        result = { id: j.id, phone: j.phone, body: j.body };
-        j.body = "";
+      if (c.paused) result = { stop: c.paused };
+      else if (j) {
+        try {
+          result = issue(c, jobs, j);
+          delete c.warning;
+        } catch (e) {
+          c.warning = { message: e.message, at: Date.now() };
+          audit("phone", "throttled", c.id, j.id);
+          result = { stop: e.message };
+        }
+        if (result.id) audit("phone", "claim", c.id, j.id);
       }
     } else {
-      const j = get(jobs, b.id);
-      check(j.status === "sending" || j.status === "unknown");
-      j.status = z.enum(["sent", "failed", "unknown"]).parse(b.result);
+      report(c, get(jobs, b.id), b);
+      audit("phone", "report-" + b.result, c.id, b.id);
+      if (c.paused) audit("phone", "paused", c.id);
     }
     save(d);
     res.json(result);
@@ -377,11 +373,35 @@ export function service(store, origin = "http://localhost:3000") {
         response = { code };
         break;
       }
-      case "disconnect":
-        delete c.pin;
-        delete c.device;
-        delete c.seen;
+      case "block":
+        check(
+          c.gateway && b.fingerprint === c.gateway.fingerprint,
+          "현재 기기를 확인하세요.",
+        );
+        d.blocked ??= [];
+        d.blocked.push(c.gateway.fingerprint);
+        disconnect(c);
         break;
+      case "disconnect":
+        disconnect(c);
+        break;
+      case "pause":
+        c.paused = "관리자 긴급 중지";
+        break;
+      case "resume":
+        delete c.warning;
+        delete c.paused;
+        c.failures = 0;
+        break;
+      case "retry": {
+        const j = get(
+          d.jobs.filter((j) => j.center === c.id),
+          b.job,
+        );
+        check(retryable(c, j) && !c.paused, "재시도할 수 없는 문자입니다.");
+        j.status = "queued";
+        break;
+      }
       case "rate":
         c.rate = rates.parse(b);
         break;
@@ -520,7 +540,14 @@ export function service(store, origin = "http://localhost:3000") {
         );
         check(j.kind !== "인증", "인증 문자는 발송폰 전용입니다.");
         check(j.status === "queued", "대기 중인 문자만 처리할 수 있습니다.");
-        if (op === "manual") response = { phone: j.phone, body: j.body };
+        if (op === "manual") {
+          issue(
+            c,
+            d.jobs.filter((q) => q.center === c.id),
+            j,
+          );
+          response = { phone: j.phone, body: j.body };
+        }
         j.body = "";
         j.status = op === "manual" ? "unknown" : "cancelled";
         break;
@@ -569,7 +596,10 @@ export function service(store, origin = "http://localhost:3000") {
     }
     if (op === "otp") {
       check(
-        c.device && c.deviceUntil > Date.now() && Date.now() - c.seen < 30000,
+        c.gateway &&
+          !c.paused &&
+          c.deviceUntil > Date.now() &&
+          Date.now() - c.seen < 30000,
         "센터 발송폰이 오프라인입니다. 담당자에게 문의하세요.",
       );
       limit(digest, 1);

@@ -1,0 +1,173 @@
+import { createPublicKey, createHash, verify, randomBytes } from "node:crypto";
+import { z } from "zod";
+
+const minute = 60000;
+const hash = (x) => createHash("sha256").update(x).digest("hex");
+const stamp = { time: z.number().int(), nonce: z.string().uuid() };
+const formats = {
+  pair: z
+    .object({
+      ...stamp,
+      code: z.string().regex(/^\d{10}$/),
+      key: z.string().max(256),
+    })
+    .strict(),
+  claim: z.object(stamp).strict(),
+  report: z
+    .object({
+      ...stamp,
+      id: z.string().length(48),
+      attempt: z.string().length(32),
+      result: z.enum(["sent", "failed", "unknown"]),
+    })
+    .strict(),
+};
+function reject() {
+  throw Error("기기 인증을 확인하세요.");
+}
+function validate(key, op, token, payload, signature) {
+  try {
+    const pub = createPublicKey({
+      key: Buffer.from(key, "base64"),
+      type: "spki",
+      format: "der",
+    });
+    if (
+      pub.asymmetricKeyType !== "ec" ||
+      pub.asymmetricKeyDetails.namedCurve !== "prime256v1"
+    )
+      reject();
+    const message = Buffer.from(
+      ["daycenter-v1", op, token, payload].join("\n"),
+    );
+    if (!verify("sha256", message, pub, Buffer.from(signature, "base64")))
+      reject();
+    return hash(pub.export({ type: "spki", format: "der" }));
+  } catch {
+    reject();
+  }
+}
+
+export function disconnect(c) {
+  for (const prop of [
+    "device",
+    "deviceUntil",
+    "seen",
+    "pin",
+    "expiry",
+    "gateway",
+  ])
+    delete c[prop];
+}
+
+// Signed payload is transported as a string so the server verifies the exact UTF-8 bytes.
+export function authenticate(d, op, headers, body, now = Date.now()) {
+  const { payload, signature } = body;
+  if (
+    !Object.hasOwn(formats, op) ||
+    typeof payload !== "string" ||
+    payload.length > 1024 ||
+    typeof signature !== "string" ||
+    signature.length > 120
+  )
+    reject();
+  const b = formats[op].parse(JSON.parse(payload));
+  if (Math.abs(b.time - now) > 2 * minute) reject();
+  if (op === "pair") {
+    const c = d.centers.find((x) => x.pin === hash(b.code) && x.expiry > now);
+    if (!c) reject();
+    const fingerprint = validate(b.key, op, "", payload, signature);
+    if (d.blocked?.includes(fingerprint)) reject();
+    if (
+      d.centers.some(
+        (x) =>
+          x !== c &&
+          x.gateway?.fingerprint === fingerprint &&
+          x.deviceUntil > now,
+      )
+    )
+      throw Error("다른 센터에 연결된 기기입니다.");
+    disconnect(c);
+    const token = randomBytes(24).toString("hex");
+    c.gateway = { key: b.key, fingerprint, nonces: [] };
+    c.device = hash(token);
+    c.deviceUntil = now + 720 * minute;
+    return { c, b, token };
+  }
+  const token = headers.authorization?.match(/^Bearer ([a-f0-9]{48})$/)?.[1];
+  if (!token) reject();
+  const c = d.centers.find((x) => x.device === hash(token));
+  if (!c?.gateway || !(c.deviceUntil > now)) reject();
+  validate(c.gateway.key, op, token, payload, signature);
+  const seen = c.gateway.nonces.filter((x) => x.until >= now);
+  if (seen.some((x) => x.nonce === b.nonce) || seen.length >= 500) reject();
+  c.gateway.nonces = [...seen, { nonce: b.nonce, until: b.time + 2 * minute }];
+  c.seen = now;
+  return { c, b };
+}
+
+function attempts(j) {
+  return j.attempts ?? (j.at ? [j.at] : []);
+}
+export function quota(jobs, now = Date.now()) {
+  const times = jobs.flatMap(attempts).filter((t) => t > now - 1440 * minute);
+  return {
+    daily: times.length,
+    recent: times.filter((t) => t > now - minute).length,
+  };
+}
+export function issue(c, jobs, j, now = Date.now()) {
+  if (c.paused) throw Error("센터 발송이 중지되었습니다.");
+  const { daily, recent } = quota(jobs, now);
+  if (daily >= 200 || recent >= 15)
+    throw Error("센터 문자 발송 한도에 도달했습니다.");
+  if (
+    jobs
+      .filter((q) => q.phone === j.phone)
+      .flatMap(attempts)
+      .filter((t) => t > now - 10 * minute).length >= 12
+  )
+    throw Error("동일 번호 발송이 집중되어 일시 중단했습니다.");
+  j.attempts = [...attempts(j), now];
+  j.at = now;
+  j.status = "sending";
+  j.attempt = randomBytes(16).toString("hex");
+  j.assigned = c.device;
+  const result = { id: j.id, attempt: j.attempt, phone: j.phone, body: j.body };
+  if (j.kind === "인증") j.body = "";
+  return result;
+}
+
+export function report(c, j, b) {
+  if (
+    !j ||
+    j.status !== "sending" ||
+    j.assigned !== c.device ||
+    j.attempt !== b.attempt
+  )
+    throw Error("발송 시도가 일치하지 않습니다.");
+  j.status = b.result;
+  if (j.status !== "failed" || j.attempts.length >= 3) j.body = "";
+  c.failures = j.status === "sent" ? 0 : (c.failures || 0) + 1;
+  if (c.failures >= 3) c.paused = "연속 실패 또는 결과 불명 3건";
+}
+export function retryable(c, j, now = Date.now()) {
+  if (
+    j.status !== "failed" ||
+    !j.body ||
+    j.kind === "인증" ||
+    j.until <= now ||
+    j.attempts?.length >= 3
+  )
+    return false;
+  const w = c.workers.find((x) => x.phone === j.phone);
+  const digest = hash(j.body.split("/#").at(-1));
+  return Object.entries(w?.links || {}).some(([scope, link]) => {
+    if (link.digest !== digest || link.expires <= now) return false;
+    if (scope === "survey") return true;
+    const a = c.shifts
+      .find((s) => s.id === scope)
+      ?.people.find((a) => a.id === w.id);
+    return a?.status === (j.kind === "출근 요청" ? "요청" : "확정");
+  });
+}

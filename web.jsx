@@ -286,7 +286,7 @@ function Admin() {
         show("");
       }
       if (r.code) show(r.code);
-      if (op === "disconnect") show("");
+      if (op === "disconnect" || op === "block") show("");
       open(null);
       await refresh();
       if (message) alert(message);
@@ -738,8 +738,76 @@ function Admin() {
           <section>
             <h2>문자 내역 · 대기 {pending.length}건</h2>
             <p>
-              발송 처리 여부와 수신 여부는 다릅니다. 수동 발송은 결과 불명으로
-              남습니다.
+              최근 24시간에 등록한 문자 기준 ·{" "}
+              {online ? "발송폰 연결됨" : "발송폰 오프라인"}
+            </p>
+            <div className="stats">
+              {Object.entries({
+                sent: "발송 처리",
+                sending: "처리 중",
+                failed: "실패",
+                unknown: "결과 불명",
+              }).map(([status, label]) => (
+                <div key={status}>
+                  {label}
+                  <b>
+                    {
+                      jobs.filter(
+                        (j) =>
+                          j.created > Date.now() - 86400000 &&
+                          j.status === status,
+                      ).length
+                    }
+                    <em>건</em>
+                  </b>
+                </div>
+              ))}
+            </div>
+            {c.quota && (
+              <p>
+                발송 요청 횟수 · 최근 1분 {c.quota.recent}/15 · 최근 24시간{" "}
+                {c.quota.daily}/200
+              </p>
+            )}
+            {c.warning && (
+              <p role="alert">
+                {new Date(c.warning.at).toLocaleString("ko-KR")} ·{" "}
+                {c.warning.message} 한도 회복 후 발송폰에서 시작하세요.
+              </p>
+            )}
+            {data.owner && !c.paused && (
+              <button
+                className="ghost"
+                onClick={() =>
+                  confirm(
+                    "이미 인계된 문자는 취소할 수 없습니다. 새 발송 요청을 중지할까요?",
+                  ) && run("pause")
+                }
+              >
+                발송 긴급 중지
+              </button>
+            )}
+            {c.paused && (
+              <div role="alert">
+                <strong>{c.paused} · 발송 중지</strong>
+                <p>
+                  단말과 통신 상태를 확인하세요. 중지 해제 후 앱에서 다시
+                  시작하세요.
+                </p>
+                {data.owner && (
+                  <button
+                    onClick={() =>
+                      confirm("발송폰 상태를 점검했습니까?") && run("resume")
+                    }
+                  >
+                    발송 중지 해제
+                  </button>
+                )}
+              </div>
+            )}
+            <p>
+              발송 처리는 수신 확인과 다릅니다. 결과 불명은 단말에서 확인하세요.
+              실패가 확인된 일반 문자만 최초 포함 3회까지 요청할 수 있습니다.
             </p>
             {jobs.map((j) =>
               line(
@@ -758,37 +826,48 @@ function Admin() {
                   }{" "}
                   · {new Date(j.created).toLocaleString("ko-KR")}
                   <br />
-                  {j.body}
+                  {j.attempts > 0 && "발송 요청 " + j.attempts + "회"}
                 </>,
-                data.owner && j.status === "queued" && j.kind !== "인증" && (
-                  <>
-                    <button
-                      className="ghost"
-                      onClick={() => run("cancel", { job: j.id })}
-                    >
-                      취소
-                    </button>
-                    <button
-                      onClick={async () => {
-                        try {
-                          const msg = await call("admin/manual", {
-                            center: c.id,
-                            job: j.id,
-                          });
-                          location.href =
-                            "sms:" +
-                            msg.phone +
-                            "?body=" +
-                            encodeURIComponent(msg.body);
-                          refresh();
-                        } catch (err) {
-                          alert(err.message);
-                        }
-                      }}
-                    >
-                      문자 앱 열기
-                    </button>
-                  </>
+                j.retryable && !c.paused ? (
+                  <button
+                    onClick={() =>
+                      confirm("단말에서 미발송을 확인했습니까?") &&
+                      run("retry", { job: j.id })
+                    }
+                  >
+                    다시 대기열에 넣기
+                  </button>
+                ) : (
+                  data.owner && j.status === "queued" && j.kind !== "인증" && (
+                    <>
+                      <button
+                        className="ghost"
+                        onClick={() => run("cancel", { job: j.id })}
+                      >
+                        취소
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try {
+                            const msg = await call("admin/manual", {
+                              center: c.id,
+                              job: j.id,
+                            });
+                            location.href =
+                              "sms:" +
+                              msg.phone +
+                              "?body=" +
+                              encodeURIComponent(msg.body);
+                            refresh();
+                          } catch (err) {
+                            alert(err.message);
+                          }
+                        }}
+                      >
+                        문자 앱 열기
+                      </button>
+                    </>
+                  )
                 ),
                 j.id,
               ),
@@ -811,6 +890,25 @@ function Admin() {
                   {online ? "연결됨" : "오프라인"} · 코드는 5분간 한 번 사용
                   가능합니다.
                 </p>
+                {c.fingerprint && (
+                  <>
+                    <p>
+                      등록 키 · {c.fingerprint.slice(0, 16)}
+                      <br />
+                      만료 · {new Date(c.deviceUntil).toLocaleString("ko-KR")}
+                    </p>
+                    <button
+                      className="ghost"
+                      onClick={() =>
+                        confirm(
+                          "이 설치 키를 모든 센터에서 차단합니다. 현재 전송 중인 문자는 취소되지 않습니다. 진행할까요?",
+                        ) && run("block", { fingerprint: c.fingerprint })
+                      }
+                    >
+                      분실 기기 키 차단
+                    </button>
+                  </>
+                )}
                 {pin && <h2>{pin}</h2>}
                 <div className="actions">
                   <button onClick={() => run("pair")}>연결 코드 생성</button>

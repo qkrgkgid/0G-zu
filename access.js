@@ -1,3 +1,4 @@
+import { quota, retryable } from "./phone.js";
 import { day } from "./domain.js";
 
 const dispatch = ["worker", "survey", "availability", "invite"];
@@ -15,7 +16,18 @@ const manager = [
   "reissue",
 ];
 const permissions = {
-  owner: [...manager, "center", "pair", "disconnect", "manual", "export"],
+  owner: [
+    ...manager,
+    "center",
+    "pair",
+    "disconnect",
+    "manual",
+    "export",
+    "retry",
+    "pause",
+    "resume",
+    "block",
+  ],
   manager,
   dispatch,
   field,
@@ -101,7 +113,12 @@ function operationalView(c, role) {
     name: c.name,
     workers,
     shifts,
-    ...(roster ? { seen: c.seen } : {}),
+    ...(roster
+      ? {
+          seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null,
+          paused: c.paused,
+        }
+      : {}),
   };
 }
 
@@ -115,7 +132,11 @@ export function adminView(data, user) {
     .map((c) => {
       if (!full) return operationalView(c, role);
       return {
-        ...pick(c, ["id", "name", "shifts", "rate", "seen"]),
+        ...pick(c, ["id", "name", "shifts", "rate", "paused", "warning"]),
+        seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null,
+        fingerprint: c.gateway?.fingerprint,
+        deviceUntil: c.gateway ? c.deviceUntil : null,
+        quota: quota(data.jobs.filter((j) => j.center === c.id)),
         workers: c.workers.map((w) => ({
           ...pick(w, [
             "id",
@@ -139,6 +160,13 @@ export function adminView(data, user) {
     )
     .map((j) => ({
       ...pick(j, ["id", "kind", "center", "created", "status"]),
+      retryable:
+        owner &&
+        retryable(
+          data.centers.find((c) => c.id === j.center),
+          j,
+        ),
+      attempts: j.attempts?.length || 0,
       phone: mask(j.phone),
       body: "",
     }));

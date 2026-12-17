@@ -1,6 +1,15 @@
 package kr.daycenter.sms;
 
 import android.app.*;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
+import java.nio.charset.StandardCharsets;
+import android.util.Base64;
 import android.os.*;
 import android.content.*;
 import android.content.pm.PackageManager;
@@ -22,6 +31,39 @@ public class Gateway extends Activity {
     volatile boolean active;
     Thread worker;
     String origin, token;
+    static final String ALIAS = "kr.daycenter.sms.v1";
+    String fingerprint;
+    KeyStore keys;
+
+    void loadKey() throws Exception {
+        keys = KeyStore.getInstance("AndroidKeyStore");
+        keys.load(null);
+        if (keys.containsAlias(ALIAS)) return;
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
+        generator.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+            .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .build());
+        generator.generateKeyPair();
+    }
+
+    byte[] envelope(String path, JSONObject body) throws Exception {
+        if (path.equals("pair")) {
+            byte[] key = keys.getCertificate(ALIAS).getPublicKey().getEncoded();
+            body.put("key", Base64.encodeToString(key, Base64.NO_WRAP));
+        }
+        body.put("nonce", UUID.randomUUID().toString());
+        body.put("time", System.currentTimeMillis());
+        String payload = body.toString();
+        String message = "daycenter-v1\n" + path + "\n" + (token == null ? "" : token) + "\n" + payload;
+        Signature signer = Signature.getInstance("SHA256withECDSA");
+        signer.initSign((PrivateKey)keys.getKey(ALIAS,null));
+        signer.update(message.getBytes(StandardCharsets.UTF_8));
+        return new JSONObject().put("payload", payload)
+            .put("signature", Base64.encodeToString(signer.sign(), Base64.NO_WRAP))
+            .toString().getBytes(StandardCharsets.UTF_8);
+    }
 
     public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -69,20 +111,24 @@ public class Gateway extends Activity {
         worker = new Thread(() -> {
             try {
                 if (token==null) {
-                    token=post("pair",new JSONObject().put("code",pin)).getString("token");
+                    loadKey();
+                    JSONObject pair = post("pair",new JSONObject().put("code",pin));
+                    token = pair.getString("token");
+                    fingerprint = pair.getString("fingerprint").substring(0,16);
                     ui.post(() -> {code.setText("");host.setEnabled(false);code.setEnabled(false);});
                 }
                 while (active) {
                     JSONObject job=post("claim",new JSONObject());
+                    if (job.has("stop")) { show(job.getString("stop")); return; }
                     if (job.has("id")) {
                         String result=active ? send(job) : "failed";
-                        post("report",new JSONObject().put("id",job.getString("id")).put("result",result));
+                        post("report",new JSONObject().put("id",job.getString("id")).put("attempt",job.getString("attempt")).put("result",result));
                         if (!result.equals("sent")) {
                             show("발송 실패 또는 결과 불명 · 웹에서 확인하세요.");
                             return;
                         }
                         show("발송 처리 완료 · 다음 문자 대기 중");
-                    } else show("연결됨 · 문자 대기 중");
+                    } else show("연결됨 · 문자 대기 중 · 키 "+fingerprint);
                     Thread.sleep(4000);
                 }
                 show("발송 중지됨");
@@ -112,7 +158,10 @@ public class Gateway extends Activity {
         c.setRequestProperty("Content-Type","application/json");
         if(token!=null)c.setRequestProperty("Authorization","Bearer "+token);
         try {
-            try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes("UTF-8"));}
+            byte[] request = envelope(path, body);
+            c.setFixedLengthStreamingMode(request.length);
+            try(OutputStream out=c.getOutputStream()){out.write(request);}
+            if(c.getResponseCode()!=200)throw new IOException("Request refused");
             try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
                 return new JSONObject(r.readLine());
             }
@@ -120,7 +169,9 @@ public class Gateway extends Activity {
     }
 
     String send(JSONObject job) throws Exception {
-        SmsManager sms=SmsManager.getDefault();
+        if(!job.getString("phone").matches("010[0-9]{8}") ||
+           job.getString("body").length()>1600)return "failed";
+        SmsManager sms= Build.VERSION.SDK_INT>=31 ? getSystemService(SmsManager.class) : SmsManager.getDefault();
         ArrayList<String> parts=sms.divideMessage(job.getString("body"));
         String action=getPackageName()+"."+UUID.randomUUID();
         ArrayList<PendingIntent> callbacks=new ArrayList<>();
