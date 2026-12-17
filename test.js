@@ -17,7 +17,7 @@ import { account, vault, totp } from "./security.js";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pay, day } from "./domain.js";
+import { pay, day, terms } from "./domain.js";
 import { service } from "./server.js";
 import Excel from "exceljs";
 const s = {
@@ -233,8 +233,13 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   }
   const args = { worker, shift, current: first.digest };
   await admin("reissue", args);
+  const queued = store.read().jobs[0];
+  await admin("reissue", args, 400);
+  assert.equal(store.read().jobs[0].id, queued.id);
   assert.equal((await renew()).entry.contract.id, first.id);
   assert.deepEqual(await download(first), original);
+  await admin("reissue", args, 400);
+  assert.equal((await portal("state")).shifts[0].entry.contract.id, first.id);
   await admin("amend", {
     ...args,
     conditions: "변경된 집합 장소",
@@ -463,7 +468,7 @@ test("v1 이전, 백업 복구, 키 오류와 무결성 검사", async () => {
   corrupt.close();
 });
 
-import { roleOf } from "./access.js";
+import { roleOf, adminView } from "./access.js";
 test("기존 계정 호환 및 잘못된 직무 거부", () => {
   assert.equal(roleOf({ center: null }), "owner");
   assert.equal(roleOf({ center: "A" }), "manager");
@@ -676,7 +681,13 @@ test("발송 한도는 저장된 시각을 기준으로 재시도까지 합산",
     phone: String(i),
     at: now - 1000,
   }));
-  const j = { phone: "second", kind: "일반", body: "test" };
+  const j = {
+    phone: "second",
+    kind: "일반",
+    body: "test",
+    status: "queued",
+    until: now + 2 * 86400000,
+  };
   assert.throws(() => issue({}, jobs, j, now), /센터 문자/);
   assert.deepEqual(quota(jobs, now + 60000), { daily: 15, recent: 0 });
   const daily = [{ phone: "other", attempts: Array(200).fill(now - 60001) }];
@@ -1950,4 +1961,99 @@ test("총괄 보안 요약은 검토한 기록만 제외하고 이후 알림과 
   assert.equal(after.filter((x) => x.event === "review-alerts").length, 1);
   await control({ action: "snapshot" });
   assert.equal((await summary()).backup, "recent");
+});
+
+test("역할별 연락처와 발송 대기 데이터 보호, 구형 번호 형식은 비공개", () => {
+  const workers = ["01012345678", "010-9876-7654", "이전 연락처", null].map(
+    (phone, i) => ({
+      id: String(i),
+      name: "가명",
+      phone,
+      links: { survey: { digest: "secret" } },
+    }),
+  );
+  const data = {
+    centers: [
+      { id: "A", workers, shifts: [] },
+      { id: "B", name: "타센터", workers: [], shifts: [] },
+    ],
+    jobs: workers.map((w) => ({
+      id: w.id,
+      phone: w.phone,
+      kind: "희망일",
+      center: "A",
+      status: "queued",
+      body: "secret",
+    })),
+  };
+  for (const role of ["manager", "dispatch", "field", "payroll"]) {
+    const view = adminView(data, { center: "A", role });
+    assert.doesNotMatch(
+      JSON.stringify(view),
+      /secret|타센터|9876|이전 연락처|01012345678/,
+    );
+    if (role === "manager" || role === "dispatch") {
+      assert.equal(view.centers[0].workers[0].phone, "010****5678");
+      assert.equal(view.jobs[1].phone, "번호 비공개");
+    } else assert.equal(view.jobs.length, 0);
+  }
+});
+test("근로조건의 수당 안내와 자정 경계의 분 단위 일급 검산", () => {
+  const rate = {
+    ...s,
+    hourly: 12000,
+    meal: 6000,
+    holiday: true,
+    transport: 3000,
+    allowance: 2000,
+    fixed: 10000,
+    start: "21:59",
+    end: "06:01",
+    breaks: "23:59-00:01",
+  };
+  const p = settle(rate, rate);
+  assert.deepEqual(
+    [p.work, p.night, p.overtime, p.base, p.dark, p.holiday, p.total],
+    [480, 478, 0, 96000, 47800, 48000, 202800],
+  );
+  const text = terms(rate);
+  for (const part of [
+    "교통비 3,000원",
+    "기타수당 2,000원",
+    "휴일 근무",
+    "50% 추가",
+    "예상 일급 202,800원",
+  ])
+    assert.ok(text.includes(part));
+  const extra = settle({ ...rate, fixed: 50000 }, { ...rate, end: "06:02" });
+  assert.equal(extra.extra, 300);
+  assert.equal(extra.total, 205400);
+  assert.equal(settle({ ...rate, premium: false }, rate).total, 117000);
+});
+test("문자 인계는 유효한 대기 건만 한 번 허용하고 만료·결과 불명은 거절", () => {
+  const now = Date.now(),
+    j = {
+      id: "one",
+      phone: "01012345678",
+      kind: "일반",
+      status: "queued",
+      body: "test",
+      until: now + 1,
+    };
+  const jobs = [j];
+  assert.throws(() => issue({}, jobs, j, now + 1));
+  const first = issue({}, jobs, j, now);
+  for (const status of [
+    "sending",
+    "sent",
+    "unknown",
+    "cancelled",
+    "failed",
+    "expired",
+  ]) {
+    j.status = status;
+    assert.throws(() => issue({}, jobs, j, now));
+    assert.equal(j.attempt, first.attempt);
+    assert.deepEqual(j.attempts, [now]);
+  }
 });

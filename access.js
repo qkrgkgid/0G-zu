@@ -90,7 +90,11 @@ export function fieldShift(s) {
   return s.date === day() || (s.date === day(-1) && s.end < s.start);
 }
 
-const mask = (phone) => phone.replace(/^(...)(....)/, "$1****");
+// Older imports may not use the current 11-digit format. Never return raw fallback text.
+const mask = (phone) =>
+  typeof phone === "string" && /^010[0-9]{8}$/.test(phone)
+    ? "010****" + phone.slice(-4)
+    : "번호 비공개";
 const pick = (source, fields) =>
   Object.fromEntries(
     fields.filter((k) => Object.hasOwn(source, k)).map((k) => [k, source[k]]),

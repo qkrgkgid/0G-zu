@@ -72,7 +72,24 @@ export const terms = (s) =>
       won(s.meal) +
       " · 고정 야간수당 " +
       won(s.fixed),
-    s.premium ? "일 8시간 초과 및 야간 각각 50% 가산" : "추가 가산 없음",
+    ...(s.transport || s.allowance
+      ? [
+          "교통비 " +
+            won(s.transport || 0) +
+            " · 기타수당 " +
+            won(s.allowance || 0),
+        ]
+      : []),
+    s.premium
+      ? "일 8시간 초과 50% 가산 · 야간(22~06시) 50%와 고정 야간수당 중 큰 금액 지급"
+      : "추가 가산 없음",
+    ...(s.holiday
+      ? [
+          s.premium
+            ? "휴일 근무 · 실근무 전체 50% 추가 가산"
+            : "휴일 근무 · 가산 미적용",
+        ]
+      : []),
     "예상 일급 " + won(pay(s, s).total),
     s.employer + " / " + s.signer,
     s.conditions,

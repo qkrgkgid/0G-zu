@@ -648,6 +648,30 @@ export function service(
             at: Date.now(),
           };
         }
+        if (op === "reissue") {
+          const attempts = new Set(
+            (a.events || [])
+              .filter(
+                (e) =>
+                  e.type === "계약서 재교부 문자 등록" &&
+                  e.version === (a.contract.version || 1),
+              )
+              .map((e) => e.job),
+          );
+          const cutoff = Date.now() - 10 * minute;
+          check(
+            !d.jobs.some(
+              (j) =>
+                attempts.has(j.id) &&
+                j.center === c.id &&
+                j.phone === w.phone &&
+                (["queued", "sending"].includes(j.status) ||
+                  (["sent", "unknown"].includes(j.status) &&
+                    (j.at || j.created) > cutoff)),
+            ),
+            "재교부 문자가 대기·발송 중이거나 최근 10분 이내에 인계되었습니다.",
+          );
+        }
         const oldDigest = w.links?.[s.id]?.digest;
         for (const j of d.jobs) {
           if (j.center !== c.id || j.phone !== w.phone || j.status !== "queued")

@@ -11,7 +11,8 @@
     "demo": "node demo.js",
     "check:demo": "node smoke-demo.js",
     "test": "node --test test.js",
-    "check": "node smoke.js"
+    "check": "node smoke.js",
+    "check:release": "pnpm build && pnpm test && pnpm run check && pnpm run check:demo && pnpm audit --prod && bash android/verify.sh"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

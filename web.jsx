@@ -2116,7 +2116,11 @@ function Admin() {
                 path="admin"
                 params={{ center: c.id, worker: w.id, shift: s.id }}
               />
-              <p>재교부 시 이전 문자 링크와 인증 세션이 만료됩니다.</p>
+              <p>
+                재교부 시 이전 문자 링크와 인증 세션이 만료됩니다. 대기·발송
+                중이거나 발송 후 10분 이내에는 같은 계약을 다시 요청할 수
+                없습니다.
+              </p>
               <button
                 onClick={() =>
                   confirm("새 링크를 문자 대기열에 추가할까요?") &&

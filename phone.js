@@ -127,6 +127,8 @@ export function activateSurvey(c, j, now = Date.now()) {
   delete j.surveyDigest;
 }
 export function issue(c, jobs, j, now = Date.now()) {
+  if (j.status !== "queued" || !j.body || !(j.until > now))
+    throw Error("유효한 대기 문자만 인계할 수 있습니다.");
   if (j.sendAt && now < j.sendAt) throw Error("예약 시각 전입니다.");
   if (c.paused) throw Error("센터 발송이 중지되었습니다.");
   const { daily, recent } = quota(jobs, now);
