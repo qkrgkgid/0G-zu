@@ -60,7 +60,7 @@ export function signedDocument(s, a, w, access) {
 }
 
 // Insert the contract only as text. The renderer never navigates to a user URL.
-export async function renderPdf(doc) {
+export async function renderPdf(doc, title = "일용 근로계약서") {
   let browser;
   try {
     browser = await chromium.launch({
@@ -75,14 +75,18 @@ export async function renderPdf(doc) {
  pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
  footer{border-top:1px solid #ccd6de;padding-top:10px;overflow-wrap:anywhere;font-size:9pt}
  </style><h1>일용 근로계약서</h1><pre></pre><footer></footer></html>`);
-    await page.evaluate(({ text, digest }) => {
-      document.querySelector("pre").textContent = text;
-      document.querySelector("footer").textContent =
-        "본문 SHA-256 · " + digest + "\n";
-    }, doc);
+    await page.evaluate(
+      ({ text, digest, title }) => {
+        document.querySelector("h1").textContent = title;
+        document.querySelector("pre").textContent = text;
+        document.querySelector("footer").textContent =
+          "본문 SHA-256 · " + digest + "\n";
+      },
+      { ...doc, title },
+    );
     return await page.pdf({ preferCSSPageSize: true, printBackground: true });
   } catch {
-    throw Error("계약서 PDF 생성 실패 · 서명은 저장되지 않았습니다.");
+    throw Error("PDF 생성 실패 · 서버 설정을 확인하세요.");
   } finally {
     await browser?.close();
   }

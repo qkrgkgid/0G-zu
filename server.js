@@ -1,3 +1,4 @@
+import { settle, weekInfo, breakdown, summary } from "./payroll.js";
 import { authenticate, disconnect, issue, report, retryable } from "./phone.js";
 import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
 import { adminView, roleOf, permitted, fieldShift } from "./access.js";
@@ -20,11 +21,14 @@ const hours = z.object({ start: time, end: time, breaks: note });
 const rates = z.object({
   hourly: cash.positive(),
   meal: cash,
+  transport: cash.default(0),
+  allowance: cash.default(0),
   fixed: cash,
   premium: z.boolean(),
 });
 const shift = hours.merge(rates).extend({
   site: str,
+  holiday: z.boolean().default(false),
   date: z.iso.date(),
   count: z.number().int().min(1).max(500),
   employer: str,
@@ -273,6 +277,33 @@ export function service(store, origin = "http://localhost:3000") {
       .type("application/pdf")
       .send(bytes);
   }
+  async function payslip(res, actor, c, s, w, a) {
+    check(a.closed && a.pay, "마감된 급여만 조회할 수 있습니다.");
+    limit("pdf" + actor, 5);
+    const text = [
+      c.name + " · " + s.employer,
+      s.date + " · " + s.site,
+      w.name + " · 근로자 번호 " + w.id.slice(-8),
+      "실제 근무 " +
+        a.actual.start +
+        " ~ " +
+        a.actual.end +
+        " · 무급 휴게 " +
+        (a.actual.breaks || "없음"),
+      breakdown(s, a),
+      a.paid ? "지급일 " + a.paid.date : "미지급 · 지급일 미등록",
+      "정산 번호 " + s.id.slice(-12) + " · 내부 정산용",
+    ].join("\n");
+    const bytes = await renderPdf(
+      { text, digest: sha256(text) },
+      "일급 급여명세서",
+    );
+    audit(actor, "payslip", c.id, s.id + " / " + w.id);
+    res
+      .attachment("pay-" + s.date + ".pdf")
+      .type("application/pdf")
+      .send(bytes);
+  }
   app.post("/admin/:op", (req, res) => {
     const d = clean(),
       b = req.body,
@@ -403,6 +434,12 @@ export function service(store, origin = "http://localhost:3000") {
         break;
       }
       case "rate":
+        c.rateHistory ??= [];
+        c.rateHistory.unshift({
+          rate: c.rate,
+          at: Date.now(),
+          actor: req.user.name,
+        });
         c.rate = rates.parse(b);
         break;
       case "worker": {
@@ -519,19 +556,103 @@ export function service(store, origin = "http://localhost:3000") {
           "확정 상태와 마감 여부를 확인하세요.",
         );
         const actual = hours.parse(b);
-        a.pay = pay(s, actual);
+        const previous = a.pay;
+        const reason = previous ? str.parse(b.reason) : "최초 근태 입력";
+        if (a.review) a.needsReview = true;
+        a.pay = settle(s, actual, a.review);
         a.actual = actual;
         a.checkin = actual.start;
         a.history ??= [];
         a.history.push({ actual, at: Date.now(), actor: req.user.name });
+        a.changes ??= [];
+        a.changes.push({
+          reason,
+          at: Date.now(),
+          actor: req.user.name,
+          before: previous,
+          after: a.pay,
+          actual,
+        });
+        break;
+      }
+      case "adjust": {
+        const a = entry(),
+          s = schedule();
+        check(
+          a.pay && !a.closed && b.revision === (a.changes?.length || 0),
+          "변경된 정산입니다. 다시 확인하세요.",
+        );
+        const review = z
+          .object({
+            average: z.number().int().min(0).max(10080),
+            eligible: z.boolean(),
+            adjustment: z.number().int().min(-10000000).max(10000000),
+            deduction: cash,
+            detail: note,
+            reason: str,
+          })
+          .parse(b);
+        check(
+          !review.deduction || review.detail,
+          "공제 항목과 금액을 입력하세요.",
+        );
+        if (review.eligible) {
+          check(review.average >= 900, "주 평균 15시간 기준을 확인하세요.");
+          const info = weekInfo(c, s, a.id);
+          check(!info.assigned, "이번 주 주휴수당이 이미 반영되었습니다.");
+          check(!info.missing, "이번 주의 확정된 근태를 먼저 입력하세요.");
+        }
+        const next = settle(s, a.actual, review);
+        a.changes ??= [];
+        a.changes.push({
+          at: Date.now(),
+          actor: req.user.name,
+          reason: review.reason,
+          before: a.pay,
+          after: next,
+          review,
+        });
+        delete a.needsReview;
+        a.review = review;
+        a.pay = next;
         break;
       }
       case "close": {
         const a = entry();
-        check(a.pay && !a.closed);
+        check(
+          a.pay &&
+            !a.closed &&
+            !a.needsReview &&
+            b.revision === (a.changes?.length || 0),
+          "정산 상태를 다시 확인하세요.",
+        );
+        if (a.pay.weekly) {
+          const info = weekInfo(c, schedule(), a.id);
+          check(!info.missing && !info.assigned, "주휴수당을 다시 확인하세요.");
+        }
         a.closed = Date.now();
+        a.closedBy = req.user.name;
         break;
       }
+      case "paid": {
+        const a = entry();
+        check(a.closed && !a.paid && a.pay, "마감 및 지급 상태를 확인하세요.");
+        const date = z.iso.date().parse(b.date);
+        check(date <= day(), "미래 날짜로 지급 완료 처리할 수 없습니다.");
+        check(
+          b.amount === (a.pay.net ?? a.pay.total),
+          "실제 지급 금액을 확인하세요.",
+        );
+        a.paid = {
+          date,
+          amount: b.amount,
+          actor: req.user.name,
+          at: Date.now(),
+        };
+        break;
+      }
+      case "payslip":
+        return payslip(res, req.user.name, c, schedule(), person(), entry());
       case "manual":
       case "cancel": {
         const j = get(
@@ -658,6 +779,10 @@ export function service(store, origin = "http://localhost:3000") {
         (scope === "survey" ? op === "availability" : b.shift === scope),
       "링크의 권한을 확인하세요.",
     );
+    if (op === "payslip") {
+      const s = get(c.shifts, scope);
+      return payslip(res, w.id, c, s, w, get(s.people, w.id));
+    }
     if (op === "view") {
       const a = get(get(c.shifts, scope).people, w.id);
       check(a.contract?.id && b.document === a.contract.id);
@@ -780,7 +905,7 @@ export function service(store, origin = "http://localhost:3000") {
             id: s.id,
             text: proposal?.text || contract?.text || terms(s),
             proposal,
-            entry: { status, contract, previous },
+            entry: { status, contract, previous, closed: !!a.closed },
           };
         }),
     });
@@ -793,6 +918,14 @@ export function service(store, origin = "http://localhost:3000") {
     }
     audit(req.user.name, "export", req.params.center);
     const c = get(read().centers, req.params.center);
+    const period = z
+      .union([
+        z.iso.date(),
+        z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+        z.literal(""),
+      ])
+      .parse(req.body.period ?? "");
+    const selected = c.shifts.filter((s) => s.date.startsWith(period));
     const book = new Excel.Workbook(),
       sheet = book.addWorksheet("일급 정산");
     sheet.addRow([
@@ -811,8 +944,21 @@ export function service(store, origin = "http://localhost:3000") {
       "야간수당",
       "공제 전 합계",
       "마감",
+      "교통비",
+      "기타수당",
+      "휴일 추가",
+      "주휴수당",
+      "조정",
+      "공제",
+      "공제 내역",
+      "지급액",
+      "지급 상태",
+      "지급일",
+      "시급",
+      "사업주",
+      "근로자 번호",
     ]);
-    for (const s of c.shifts)
+    for (const s of selected)
       for (const a of s.people) {
         if (!a.pay) continue;
         const p = a.pay;
@@ -832,8 +978,50 @@ export function service(store, origin = "http://localhost:3000") {
           Math.max(p.dark, s.fixed),
           p.total,
           a.closed ? "마감" : "검토",
+          s.transport || 0,
+          s.allowance || 0,
+          p.holiday || 0,
+          p.weekly || 0,
+          p.adjustment || 0,
+          p.deduction || 0,
+          a.review?.detail || "",
+          p.net ?? p.total,
+          a.paid ? "지급 완료" : a.closed ? "미지급" : "검토",
+          a.paid?.date || "",
+          s.hourly,
+          s.employer,
+          a.id.slice(-8),
         ]);
       }
+    for (const [name, size] of [
+      ["일별", 10],
+      ["월별", 7],
+    ]) {
+      const totals = book.addWorksheet(name);
+      totals.addRow([
+        "기간",
+        "근무 건수",
+        "공제 전",
+        "공제 후",
+        "검토 중",
+        "미지급",
+        "지급 완료",
+      ]);
+      const grouped = Map.groupBy(selected, (s) => s.date.slice(0, size));
+      for (const key of [...grouped.keys()].sort()) {
+        const x = summary(grouped.get(key));
+        totals.addRow([
+          key,
+          x.count,
+          x.gross,
+          x.net,
+          x.draft,
+          x.unpaid,
+          x.paid,
+        ]);
+      }
+      totals.columns.forEach((col) => (col.width = 18));
+    }
     sheet.columns.forEach((col) => (col.width = 18));
     res
       .attachment("payroll.xlsx")

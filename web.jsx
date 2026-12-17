@@ -1,3 +1,4 @@
+import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -162,6 +163,8 @@ function Rates({ r }) {
         {Object.entries({
           hourly: "기준 시급",
           meal: "식대",
+          transport: "교통비",
+          allowance: "기타수당",
           fixed: "고정 야간수당",
         }).map(([name, title]) => (
           <Field
@@ -170,7 +173,7 @@ function Rates({ r }) {
             min={name === "hourly" ? 1 : 0}
             title={title + " (원)"}
             name={name}
-            value={r[name]}
+            value={r[name] ?? 0}
           />
         ))}
       </div>
@@ -185,9 +188,182 @@ const asRates = (b) => ({
   ...b,
   hourly: +b.hourly,
   meal: +b.meal,
+  transport: +b.transport,
+  allowance: +b.allowance,
+  holiday: !!b.holiday,
   fixed: +b.fixed,
   premium: !!b.premium,
 });
+function RatePicker({ center }) {
+  const [index, select] = state(0);
+  const options = [{ rate: center.rate }, ...(center.rateHistory || [])];
+  return (
+    <>
+      <label>
+        단가표
+        <select value={index} onChange={(e) => select(+e.target.value)}>
+          {options.map(({ rate, at }, i) => (
+            <option key={i} value={i}>
+              {i
+                ? new Date(at).toLocaleString("ko-KR") + " 이전"
+                : "현재 기본 단가"}{" "}
+              · {won(rate.hourly)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Rates key={index} r={options[index].rate} />
+      <label>
+        <input type="checkbox" name="holiday" />
+        휴일 근무조 · 가산 적용 시 8시간 이내 50%, 초과분 100%
+      </label>
+    </>
+  );
+}
+
+function PayButton({ path = "admin", params }) {
+  return (
+    <button
+      className="ghost"
+      onClick={async () => {
+        try {
+          const r = await fetch("/" + path + "/payslip", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(params),
+          });
+          if (!r.ok) throw Error((await r.json()).error);
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(await r.blob());
+          a.download = "pay-" + params.shift.slice(-8) + ".pdf";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        } catch (e) {
+          alert(e.message);
+        }
+      }}
+    >
+      <Download />
+      급여명세서 PDF
+    </button>
+  );
+}
+
+function PayReview({ c, s, a, run }) {
+  const week = weekInfo(c, s, a.id);
+  const previous = a.review || {};
+  const params = {
+    shift: s.id,
+    worker: a.id,
+    revision: a.changes?.length || 0,
+  };
+  return (
+    <>
+      <pre>{breakdown(s, a)}</pre>
+      <p>
+        {week.start} 시작 주 · 배정 기준 {week.scheduled}분 · 실제 {week.actual}
+        분 · 미입력 {week.missing}건
+      </p>
+      {a.needsReview && (
+        <p role="alert">
+          정산 검토 후 근태가 수정되었습니다. 다시 확인해 저장하세요.
+        </p>
+      )}
+      {week.assigned ? (
+        <strong>다른 근무에 주휴 반영됨</strong>
+      ) : (
+        <strong>
+          {week.scheduled >= 900
+            ? "주휴 우선 검토"
+            : "주 평균 15시간 충족 여부 별도 확인"}
+        </strong>
+      )}
+      {!a.closed && (
+        <Form
+          label="정산 수정 저장"
+          submit={(v) =>
+            run("adjust", {
+              ...params,
+              ...v,
+              eligible: !!v.eligible,
+              average: +v.average,
+              adjustment: +v.adjustment,
+              deduction: +v.deduction,
+            })
+          }
+        >
+          <small>
+            주 5일제 기준 추정입니다. 같은 사업주의 다른 센터 근무와 근로관계
+            지속 여부도 확인하세요.
+          </small>
+          <Field
+            type="number"
+            title="최근 4주 또는 근무기간의 주 평균 소정근로시간 (분)"
+            name="average"
+            min="0"
+            max="10080"
+            value={previous.average ?? 0}
+          />
+          <label>
+            <input
+              type="checkbox"
+              name="eligible"
+              disabled={week.assigned || !!week.missing}
+              defaultChecked={previous.eligible}
+            />
+            개근 및 대상 요건 확인 후 주휴 반영
+          </label>
+          <div className="two">
+            <Field
+              name="adjustment"
+              title="조정액 (±원)"
+              type="number"
+              value={previous.adjustment ?? 0}
+            />
+            <Field
+              name="deduction"
+              title="공제액 (원)"
+              min="0"
+              type="number"
+              value={previous.deduction ?? 0}
+            />
+          </div>
+          <Field
+            title="공제 항목별 금액"
+            name="detail"
+            optional
+            value={previous.detail || ""}
+          />
+          <Field title="수정 사유" name="reason" maxLength={100} />
+        </Form>
+      )}
+      <h3>정산 이력</h3>
+      {a.changes?.map((item, i) => (
+        <p key={i}>
+          {new Date(item.at).toLocaleString("ko-KR")} · {item.actor} ·{" "}
+          {item.reason}
+          {item.actual &&
+            " · " +
+              item.actual.start +
+              "~" +
+              item.actual.end +
+              " 휴게 " +
+              (item.actual.breaks || "없음")}
+          <br />
+          {won(item.before?.net ?? item.before?.total ?? 0)} →{" "}
+          {won(item.after.net)}
+        </p>
+      ))}
+      {a.closed && <PayButton params={{ center: c.id, ...params }} />}
+      {a.paid && (
+        <p>
+          {a.paid.date} · {a.paid.actor} 지급 확인
+        </p>
+      )}
+    </>
+  );
+}
+
 function PdfButton({ doc, path, params, after }) {
   if (!doc.id) return <small>이전 버전의 서명 기록 · PDF 원본 없음</small>;
   return (
@@ -254,6 +430,7 @@ function Archive({ entry, ...props }) {
 }
 
 function Admin() {
+  const [monthly, monthMode] = state(false);
   const [data, set] = state(),
     [selected, go] = state(0),
     [center, choose] = state(""),
@@ -352,7 +529,16 @@ function Admin() {
         : pages[i];
   const jobs = data.jobs.filter((j) => j.center === c.id);
   const pending = jobs.filter((j) => j.status === "queued");
-  const shifts = c.shifts.filter((s) => s.date === date);
+  const period = monthly && !field && page === 2 ? date.slice(0, 7) : date;
+  const shifts = c.shifts.filter((s) => s.date.startsWith(period));
+  const totals = summary(shifts);
+  const lookup = page === 2 && !field ? indexWeeks(c.shifts) : null;
+  function weeklyLabel(s, a) {
+    if (!lookup || !a.pay || a.closed) return;
+    if (a.pay.weekly) return "주휴 반영";
+    const info = lookup(s, a.id);
+    return info.scheduled >= 900 && !info.assigned ? "주휴 검토" : null;
+  }
   const total = shifts.reduce((n, s) => n + s.count, 0);
   const people = shifts.flatMap((s) => s.people);
   const confirmed = people.filter((a) => a.status === "확정");
@@ -453,7 +639,7 @@ function Admin() {
           ) : page === 2 && data.owner ? (
             <button onClick={() => action("엑셀 다운로드")}>
               <Download />
-              전체 엑셀
+              엑셀
             </button>
           ) : page === 4 && data.owner ? (
             <button onClick={() => action("센터 추가")}>센터 추가</button>
@@ -461,7 +647,7 @@ function Admin() {
         </header>
         {(page === 0 || page === 2) && (
           <header>
-            <h2>{dateLabel(date)}</h2>
+            <h2>{period.length === 7 ? period : dateLabel(date)}</h2>
             {field ? (
               <div className="actions">
                 <button className="ghost" onClick={() => pick(day(-1))}>
@@ -643,10 +829,39 @@ function Admin() {
         {page === 2 && (
           <>
             {!field && (
-              <p>
-                일 단위 공제 전 추정액입니다. 주 단위 연장·휴일·주휴 및 공제는
-                별도 검토하세요.
-              </p>
+              <>
+                <div className="actions">
+                  <button
+                    className={monthly ? "ghost" : ""}
+                    onClick={() => monthMode(false)}
+                  >
+                    일별
+                  </button>
+                  <button
+                    className={monthly ? "" : "ghost"}
+                    onClick={() => monthMode(true)}
+                  >
+                    월별
+                  </button>
+                </div>
+                <p>
+                  근무 시작일 기준 · 공제 후 지급액입니다. 주 연장과 주휴 자격은
+                  별도 검토하세요.
+                </p>
+                <div className="stats">
+                  {[
+                    ["공제 전", totals.gross],
+                    ["검토 중", totals.draft],
+                    ["미지급", totals.unpaid],
+                    ["지급 완료", totals.paid],
+                  ].map(([key, value]) => (
+                    <div key={key}>
+                      {key}
+                      <h3>{won(value)}</h3>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
             <section>
               {field ? (
@@ -666,7 +881,10 @@ function Admin() {
                   .filter((a) => a.status === "확정")
                   .map((a) =>
                     line(
-                      person(a.id).name + " · " + s.site,
+                      (monthly && !field ? s.date + " · " : "") +
+                        person(a.id).name +
+                        " · " +
+                        s.site,
                       [
                         !field &&
                           !payroll &&
@@ -680,8 +898,12 @@ function Admin() {
                           : a.checkin
                             ? "출근 " + a.checkin
                             : "근태 미입력",
-                        a.pay && won(a.pay.total),
-                        a.closed && "마감",
+                        a.needsReview && "재검토 필요",
+                        a.pay && "지급액 " + won(a.pay.net ?? a.pay.total),
+                        weeklyLabel(s, a),
+                        a.paid
+                          ? "지급 완료"
+                          : a.closed && (field ? "마감" : "마감 · 미지급"),
                       ]
                         .filter(Boolean)
                         .join(" · "),
@@ -715,12 +937,36 @@ function Admin() {
                             {a.closed || payroll ? "상세 보기" : "근태 입력"}
                           </button>
                         )}
-                        {a.pay && !a.closed && (
+                        {a.pay && (
+                          <button
+                            className="ghost"
+                            onClick={() =>
+                              action("급여 검토", { worker: a.id, shift: s.id })
+                            }
+                          >
+                            급여 검토
+                          </button>
+                        )}
+                        {a.pay && a.closed && !a.paid && (
+                          <button
+                            onClick={() =>
+                              action("지급 확인", { worker: a.id, shift: s.id })
+                            }
+                          >
+                            지급 확인
+                          </button>
+                        )}
+                        {a.pay && !a.closed && !a.needsReview && (
                           <button
                             onClick={() =>
                               confirm(
                                 "정산을 마감하면 수정할 수 없습니다. 계속할까요?",
-                              ) && run("close", { worker: a.id, shift: s.id })
+                              ) &&
+                              run("close", {
+                                worker: a.id,
+                                shift: s.id,
+                                revision: a.changes?.length || 0,
+                              })
                             }
                           >
                             마감
@@ -879,6 +1125,18 @@ function Admin() {
             <section>
               <h2>센터 기본 단가</h2>
               <p>새로 등록하는 근무조부터 적용합니다.</p>
+              <details>
+                <summary>단가 변경 이력 ({c.rateHistory?.length || 0})</summary>
+                {c.rateHistory?.map(({ actor, at, rate }, i) => (
+                  <p key={i}>
+                    {new Date(at).toLocaleString("ko-KR")} · {actor} 변경 전
+                    <br />
+                    시급 {won(rate.hourly)} · 식대 {won(rate.meal)} · 교통비{" "}
+                    {won(rate.transport || 0)} · 기타 {won(rate.allowance || 0)}{" "}
+                    · 고정 야간 {won(rate.fixed)}
+                  </p>
+                ))}
+              </details>
               <Form submit={(v) => run("rate", asRates(v), "저장했습니다.")}>
                 <Rates r={c.rate} />
               </Form>
@@ -931,6 +1189,40 @@ function Admin() {
           close={close}
         >
           {modal.kind === "센터 추가" && add}
+          {modal.kind === "급여 검토" && a?.pay && (
+            <PayReview key={a.changes?.length} c={c} s={s} a={a} run={run} />
+          )}
+          {modal.kind === "지급 확인" && a?.closed && (
+            <Form
+              label="지급 완료 기록"
+              submit={(v) =>
+                run("paid", {
+                  ...v,
+                  amount: +v.amount,
+                  worker: w.id,
+                  shift: s.id,
+                })
+              }
+            >
+              <p>
+                {w.name} · {s.date} · {won(a.pay.net ?? a.pay.total)} 실제
+                지급을 마친 경우에만 등록하세요. 이체는 실행하지 않습니다.
+              </p>
+              <Field
+                type="date"
+                name="date"
+                title="실제 지급일"
+                max={day()}
+                value={day()}
+              />
+              <Field
+                type="number"
+                name="amount"
+                title="실제 지급액 (원)"
+                min="0"
+              />
+            </Form>
+          )}
           {modal.kind === "엑셀 다운로드" && (
             <Form
               label="재인증 후 다운로드"
@@ -949,7 +1241,15 @@ function Admin() {
                 close();
               }}
             >
-              <p>센터의 전체 정산 내역입니다. 다운로드 기록이 남습니다.</p>
+              <p>다운로드 기록이 남습니다.</p>
+              <label>
+                근무 기간
+                <select name="period" defaultValue={period}>
+                  <option value={date}>{date}</option>
+                  <option value={date.slice(0, 7)}>{date.slice(0, 7)}</option>
+                  <option value="">전체</option>
+                </select>
+              </label>
               <Field title="관리자 비밀번호" name="password" type="password" />
             </Form>
           )}
@@ -997,7 +1297,7 @@ function Admin() {
                 value={1}
               />
               <Hours />
-              <Rates r={c.rate} />
+              <RatePicker center={c} />
               <Field name="employer" title="실제 고용 사업주" />
               <Field name="signer" title="승인 권한자 성명" />
               <label>
@@ -1085,6 +1385,7 @@ function Admin() {
                   }
                   label={field ? "근태 저장" : "근태 저장 및 계산"}
                 >
+                  {a.actual && <Field name="reason" title="근태 수정 사유" />}
                   <p>실제 퇴근 시각과 무급 휴게 구간을 확인하세요.</p>
                   <Hours
                     s={a.actual || { ...s, start: a.checkin || s.start }}
@@ -1098,15 +1399,8 @@ function Admin() {
               {a.pay && (
                 <pre>
                   {a.actual.start} ~ {a.actual.end} · 휴게 {a.actual.breaks}
-                  <br />
-                  실근무 {a.pay.work}분 · 연장 {a.pay.overtime}분 · 야간{" "}
-                  {a.pay.night}분<br />
-                  기본급 {won(a.pay.base)} · 식대 {won(s.meal)}
-                  <br />
-                  연장 {won(a.pay.extra)} · 야간{" "}
-                  {won(Math.max(a.pay.dark, s.fixed))}
-                  <br />
-                  합계 {won(a.pay.total)}
+                  {"\n"}
+                  {breakdown(s, a)}
                 </pre>
               )}
             </>
@@ -1275,6 +1569,12 @@ function Portal() {
           {info.shifts.map(({ id, text, proposal, entry: a }) => (
             <section key={id}>
               <h3>근무 안내 · {a.status}</h3>
+              {a.closed && (
+                <PayButton
+                  path="portal"
+                  params={{ shift: id, session, link }}
+                />
+              )}
               {proposal?.reason && (
                 <>
                   <h2>변경계약 · 제{proposal.version}판</h2>

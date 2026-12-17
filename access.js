@@ -3,7 +3,7 @@ import { day } from "./domain.js";
 
 const dispatch = ["worker", "survey", "availability", "invite"];
 const field = ["checkin", "attend"];
-const payroll = ["close"];
+const payroll = ["close", "adjust", "paid", "payslip"];
 const manager = [
   ...dispatch,
   ...field,
@@ -81,7 +81,11 @@ function operationalView(c, role) {
       const person = pick(a, ["id", "status"]);
       if (!roster)
         Object.assign(person, pick(a, ["actual", "closed", "checkin"]));
-      if (role === "payroll") Object.assign(person, pick(a, ["pay"]));
+      if (role === "payroll")
+        Object.assign(
+          person,
+          pick(a, ["pay", "paid", "review", "changes", "needsReview"]),
+        );
       people.push(person);
     }
     if (!roster && !people.length) continue;
@@ -95,7 +99,19 @@ function operationalView(c, role) {
       "count",
     ]);
     if (role === "payroll")
-      Object.assign(shift, pick(s, ["meal", "fixed", "hourly", "premium"]));
+      Object.assign(
+        shift,
+        pick(s, [
+          "meal",
+          "fixed",
+          "hourly",
+          "premium",
+          "transport",
+          "allowance",
+          "holiday",
+          "employer",
+        ]),
+      );
     shifts.push({ ...shift, people });
   }
   const workers = c.workers
@@ -132,7 +148,15 @@ export function adminView(data, user) {
     .map((c) => {
       if (!full) return operationalView(c, role);
       return {
-        ...pick(c, ["id", "name", "shifts", "rate", "paused", "warning"]),
+        ...pick(c, [
+          "id",
+          "name",
+          "shifts",
+          "rate",
+          "rateHistory",
+          "paused",
+          "warning",
+        ]),
         seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null,
         fingerprint: c.gateway?.fingerprint,
         deviceUntil: c.gateway ? c.deviceUntil : null,

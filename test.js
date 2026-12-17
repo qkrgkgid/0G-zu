@@ -1,3 +1,4 @@
+import { settle, summary, weekInfo } from "./payroll.js";
 import { testPhone } from "./test-phone.js";
 import { execFileSync } from "node:child_process";
 import { sha256 } from "./contracts.js";
@@ -28,6 +29,7 @@ test("자정 통과 및 연장·야간 중첩", () => {
     base: 104000,
     extra: 39000,
     dark: 26000,
+    holiday: 0,
     total: 179000,
     work: 600,
     overtime: 120,
@@ -245,7 +247,7 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   ])
     assert.ok(events.some((e) => e.type === type));
   await admin("attend", { ...s, worker, shift });
-  await admin("close", { worker, shift });
+  await admin("close", { worker, shift, revision: 1 });
   await admin("attend", { ...s, worker, shift }, 400);
   const book = new Excel.Workbook();
   await book.xlsx.load(
@@ -258,6 +260,28 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
     ).arrayBuffer(),
   );
   assert.equal(book.worksheets[0].getCell("N2").value, 179000);
+  assert.equal(book.worksheets[1].getCell("C2").value, 179000);
+  assert.equal(book.worksheets[2].getCell("F2").value, 179000);
+  await admin("adjust", { worker, shift }, 400);
+  await admin("paid", { worker, shift, date: day(), amount: 179001 }, 400);
+  await admin("paid", { worker, shift, date: day(), amount: 179000 });
+  await admin("paid", { worker, shift, date: day(), amount: 179000 }, 400);
+  const pdf = await fetch(root + "/portal/payslip", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ link, session, shift }),
+  });
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  const content = execFileSync("pdftotext", ["-", "-"], {
+    input: Buffer.from(await pdf.arrayBuffer()),
+  })
+    .toString()
+    .replace(/\s/g, "");
+  assert.ok(
+    content.includes("일급급여명세서") &&
+      content.includes("지급액179,000원") &&
+      content.includes("김일터"),
+  );
   await admin("disconnect");
   await api("phone/claim", {}, 400);
   assert.ok(store.logs().some((e) => e.event === "export"));
@@ -477,6 +501,9 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
         /"(pay|meal|hourly|fixed|premium)"/,
       );
       await api("close", 403);
+      await api("adjust", 403);
+      await api("paid", 403);
+      await api("payslip", 403);
     }
     if (role === "dispatch") {
       assert.equal(c.workers[0].phone, "010****5678");
@@ -498,7 +525,23 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       assert.equal(c.shifts[0].people[0].pay.total, 179000);
       await api("attend", 403);
       await api("close", 403, { center: "B" });
-      await api("close");
+      const edit = {
+        revision: 1,
+        average: 1200,
+        eligible: false,
+        adjustment: 3000,
+        deduction: 2000,
+        detail: "소득세 2,000원",
+        reason: "식대 정정",
+      };
+      await api("adjust", 400, { ...edit, detail: "" });
+      await api("adjust", 200, edit);
+      await api("adjust", 400, edit);
+      await api("close", 400, { revision: 1 });
+      await api("close", 200, { revision: 2 });
+      const updated = (await api("state")).centers[0].shifts[0].people[0];
+      assert.equal(updated.pay.net, 180000);
+      assert.equal(updated.changes[1].before.total, 179000);
     }
     db.setRole(role, "manager");
     await api("state", 401);
@@ -616,4 +659,58 @@ test("기기 서명 검증, 재사용 거부, 재시도와 발송 중지, 키 �
   const fresh = await manage("pair");
   await post("/phone/pair", sign("pair", fresh), 400);
   assert.ok((await post("/phone/pair", second("pair", fresh))).token);
+});
+
+test("휴일 연장과 야간 중첩, 교통비 및 고정 수당", () => {
+  const rate = { ...s, holiday: true, transport: 3000, allowance: 2000 };
+  const p = settle(rate, s);
+  assert.equal(p.holiday, 65000);
+  assert.equal(p.extra, 39000);
+  assert.equal(p.dark, 26000);
+  assert.equal(p.total, 249000);
+  assert.equal(settle({ ...rate, premium: false }, s).total, 145000);
+  assert.throws(() => settle(rate, s, { deduction: 250000 }));
+});
+test("주휴 추정 상한, 주 경계 및 마감 상태별 집계", () => {
+  const p = settle(s, s, {
+    average: 1200,
+    eligible: true,
+    adjustment: 1000,
+    deduction: 2000,
+  });
+  assert.equal(p.weekly, 52000);
+  assert.equal(p.net, 230000);
+  assert.equal(settle(s, s, { average: 899, eligible: true }).weekly, 0);
+  assert.equal(settle(s, s, { average: 3000, eligible: true }).weekly, 104000);
+  const entry = { id: "person", status: "확정", actual: s, pay: p };
+  const shift = { ...s, id: "s1", date: "2026-08-10", people: [entry] };
+  const other = {
+    ...shift,
+    id: "s2",
+    date: "2026-08-16",
+    people: [{ ...entry, closed: 1, pay: settle(s, s) }],
+  };
+  const third = {
+    ...shift,
+    id: "s3",
+    date: "2026-08-17",
+    people: [{ ...entry, closed: 1, paid: { date: "2026-08-20" } }],
+  };
+  const c = { shifts: [shift, other, third] };
+  assert.deepEqual(weekInfo(c, other, "person"), {
+    start: "2026-08-10",
+    scheduled: 960,
+    actual: 1200,
+    missing: 0,
+    assigned: true,
+  });
+  assert.equal(weekInfo(c, third, "person").assigned, false);
+  assert.deepEqual(summary(c.shifts), {
+    count: 3,
+    gross: 643000,
+    net: 639000,
+    draft: 230000,
+    unpaid: 179000,
+    paid: 230000,
+  });
 });

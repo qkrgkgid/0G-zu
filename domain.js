@@ -44,8 +44,18 @@ export function pay(rate, actual) {
     (rate.hourly * overtime * (rate.premium ? 1.5 : 1)) / 60,
   );
   const dark = rate.premium ? Math.round((rate.hourly * night) / 120) : 0;
-  const total = base + rate.meal + extra + Math.max(rate.fixed, dark);
-  return { work, night, overtime, base, extra, dark, total };
+  // The overtime component already includes 50% after 8 hours.
+  const holiday =
+    rate.premium && rate.holiday ? Math.round((rate.hourly * work) / 120) : 0;
+  const total =
+    base +
+    rate.meal +
+    extra +
+    Math.max(rate.fixed, dark) +
+    holiday +
+    (rate.transport || 0) +
+    (rate.allowance || 0);
+  return { work, night, overtime, base, extra, dark, holiday, total };
 }
 export const day = (offset = 0) =>
   new Date(Date.now() + 32400000 + offset * 86400000)

@@ -188,6 +188,28 @@ try {
     );
     await page.close();
   }
+  await button("근태·정산");
+  await button("월별");
+  await button("급여 검토");
+  await fill(admin, {
+    average: "1200",
+    adjustment: "1000",
+    deduction: "2000",
+    detail: "소득세 2000원",
+    reason: "추가 작업",
+  });
+  await admin.getByRole("dialog").locator("input[name=eligible]").check();
+  await button("정산 수정 저장");
+  await admin.getByText("예상 합계 232,000원").waitFor();
+  await button("마감");
+  await button("지급 확인");
+  await fill(admin, { amount: "230000" });
+  await button("지급 완료 기록");
+  await admin.getByText(/230,000원 · 지급 완료/).waitFor();
+  await button("급여 검토");
+  const payslip = admin.waitForEvent("download");
+  await button("급여명세서 PDF");
+  assert.equal(await (await payslip).failure(), null);
   assert.deepEqual(errors, []);
   console.log("관리자·모바일 통합 시나리오 통과");
 } finally {
