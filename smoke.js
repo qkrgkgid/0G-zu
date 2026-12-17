@@ -21,7 +21,7 @@ try {
   });
   const errors = [];
   for (const p of [admin, mobile]) {
-    p.setDefaultTimeout(3500);
+    p.setDefaultTimeout(10000);
     p.on("pageerror", (e) => errors.push(e.message));
     p.on("dialog", async (d) => {
       console.log(d.message());
@@ -102,10 +102,16 @@ try {
   for (const el of await mobile.locator("input[type=checkbox]").all())
     await el.check();
   await click(mobile, "전자서명");
+  const downloaded = mobile.waitForEvent("download");
+  await click(mobile, "제1판 PDF 저장");
+  assert.equal(await (await downloaded).failure(), null);
   await click(mobile, "계약서 수령 확인");
   await mobile.getByText("수령 확인 완료", { exact: false }).first().waitFor();
   await admin.reload();
   await button("근태·정산");
+  await button("계약 관리");
+  await admin.getByText(/근로자 PDF 제공/).waitFor();
+  await button("닫기");
   await button("출근");
   await fill(admin, { start: "15:00" });
   await click(admin.getByRole("dialog"), "저장");

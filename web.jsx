@@ -188,6 +188,71 @@ const asRates = (b) => ({
   fixed: +b.fixed,
   premium: !!b.premium,
 });
+function PdfButton({ doc, path, params, after }) {
+  if (!doc.id) return <small>이전 버전의 서명 기록 · PDF 원본 없음</small>;
+  return (
+    <button
+      className="ghost"
+      onClick={async () => {
+        try {
+          const r = await fetch("/" + path + "/document", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...params, document: doc.id }),
+          });
+          if (!r.ok) throw Error((await r.json()).error);
+          const file = await r.blob();
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(file);
+          a.download = "contract-" + doc.id + ".pdf";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+          if (after) await after();
+        } catch (err) {
+          alert(err.message);
+        }
+      }}
+    >
+      <Download />제{doc.version}판 PDF 저장
+    </button>
+  );
+}
+
+function ContractRecord({ doc, ...props }) {
+  return (
+    <article>
+      <h3>서명본 · 제{doc.version || 1}판</h3>
+      <pre>{doc.text}</pre>
+      {doc.pdfHash && (
+        <details>
+          <summary>검증 정보</summary>
+          <pre>
+            본문 SHA-256 {doc.digest}
+            {"\n"}PDF SHA-256 {doc.pdfHash}
+          </pre>
+        </details>
+      )}
+      <PdfButton doc={doc} {...props} />
+      {doc.received && (
+        <p>수령 확인 완료 · {new Date(doc.received).toLocaleString("ko-KR")}</p>
+      )}
+    </article>
+  );
+}
+function Archive({ entry, ...props }) {
+  return (
+    <>
+      <ContractRecord doc={entry.contract} {...props} />
+      {entry.previous?.map((doc) => (
+        <details key={doc.digest}>
+          <summary>이전 계약 · 제{doc.version || 1}판</summary>
+          <ContractRecord doc={doc} {...props} />
+        </details>
+      ))}
+    </>
+  );
+}
+
 function Admin() {
   const [data, set] = state(),
     [selected, go] = state(0),
@@ -621,6 +686,16 @@ function Admin() {
                         .filter(Boolean)
                         .join(" · "),
                       <>
+                        {!field && !payroll && a.contract && (
+                          <button
+                            className="ghost"
+                            onClick={() =>
+                              action("계약 관리", { worker: a.id, shift: s.id })
+                            }
+                          >
+                            {a.change ? "재서명 대기" : "계약 관리"}
+                          </button>
+                        )}
                         {!payroll && !a.checkin && (
                           <button
                             onClick={() =>
@@ -936,12 +1011,99 @@ function Admin() {
                   합계 {won(a.pay.total)}
                 </pre>
               )}
-              {a.contract && (
+            </>
+          )}
+          {modal.kind === "계약 관리" && a?.contract && (
+            <>
+              <h3>
+                {w.name} · {s.site}
+              </h3>
+              <Archive
+                entry={a}
+                path="admin"
+                params={{ center: c.id, worker: w.id, shift: s.id }}
+              />
+              <p>재교부 시 이전 문자 링크와 인증 세션이 만료됩니다.</p>
+              <button
+                onClick={() =>
+                  confirm("새 링크를 문자 대기열에 추가할까요?") &&
+                  run(
+                    "reissue",
+                    { worker: w.id, shift: s.id, current: a.contract.digest },
+                    "재교부 문자를 등록했습니다.",
+                  )
+                }
+              >
+                재교부 문자 요청
+              </button>
+              <h3>계약 이력</h3>
+              {(a.events || []).map((event, i) => {
+                const status = jobs.find((j) => j.id === event.job)?.status;
+                return (
+                  <p key={i}>
+                    {new Date(event.at).toLocaleString("ko-KR")} · 제
+                    {event.version}판 · {event.type}{" "}
+                    {status &&
+                      " / " +
+                        {
+                          sent: "발송 처리",
+                          queued: "대기",
+                          sending: "처리 중",
+                          failed: "실패",
+                          cancelled: "취소",
+                          expired: "만료",
+                          unknown: "결과 불명",
+                        }[status]}
+                  </p>
+                );
+              })}
+              {a.change ? (
                 <pre>
-                  {a.contract.text}
-                  <br />
-                  {a.contract.digest}
+                  재서명 대기 · {a.change.reason}
+                  {"\n"}
+                  {a.change.conditions}
                 </pre>
+              ) : (
+                !a.closed && (
+                  <details>
+                    <summary>변경계약 작성</summary>
+                    <Form
+                      label="변경 승인 및 재서명 요청"
+                      submit={(v) =>
+                        run(
+                          "amend",
+                          {
+                            ...v,
+                            approved: true,
+                            worker: w.id,
+                            shift: s.id,
+                            current: a.contract.digest,
+                          },
+                          "변경계약 안내 문자를 등록했습니다.",
+                        )
+                      }
+                    >
+                      <p>
+                        이 근로자의 조건 문구만 변경합니다. 단가, 근무일,
+                        근무시간은 바뀌지 않습니다. 이전 링크는 만료됩니다.
+                      </p>
+                      <Field title="변경 사유" name="reason" maxLength={100} />
+                      <label>
+                        변경 후 조건 전문
+                        <textarea
+                          name="conditions"
+                          required
+                          maxLength={1000}
+                          defaultValue={a.contract.conditions ?? s.conditions}
+                        />
+                      </label>
+                      <label>
+                        <input required type="checkbox" />
+                        권한자로서 변경 조건을 승인합니다.
+                      </label>
+                    </Form>
+                  </details>
+                )
               )}
             </>
           )}
@@ -967,6 +1129,19 @@ function Portal() {
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
   }, [session]);
+  const visible = info?.shifts[0];
+  const documentId = visible?.entry.contract?.id;
+  effect(() => {
+    if (session && documentId)
+      call("portal/view", {
+        link,
+        session,
+        shift: visible.id,
+        document: documentId,
+      }).catch(() =>
+        alert("열람 기록을 저장하지 못했습니다. 링크를 다시 열어 주세요."),
+      );
+  }, [session, documentId]);
   async function act(op, b = {}) {
     const result = await call("portal/" + op, { ...b, link, session });
     if (op === "otp") mark(true);
@@ -999,10 +1174,20 @@ function Portal() {
           <h2>
             {info.center} · {info.name}님
           </h2>
-          {info.shifts.map(({ id, text, entry: a }) => (
+          {info.shifts.map(({ id, text, proposal, entry: a }) => (
             <section key={id}>
               <h3>근무 안내 · {a.status}</h3>
-              <pre>{text}</pre>
+              {proposal?.reason && (
+                <>
+                  <h2>변경계약 · 제{proposal.version}판</h2>
+                  <p>변경 사유 · {proposal.reason}</p>
+                  <p>
+                    아래에 기존 서명본이 있습니다. 변경에 동의하지 않으면 서명
+                    전에 담당자에게 문의하세요.
+                  </p>
+                </>
+              )}
+              {(!a.contract || proposal) && <pre>{text}</pre>}
               {a.status === "요청" && (
                 <div className="actions">
                   {["accept", "decline"].map((op) => (
@@ -1017,12 +1202,19 @@ function Portal() {
                   ))}
                 </div>
               )}
-              {a.status === "확정" && !a.contract && (
+              {proposal && (
                 <Form
                   submit={(v) =>
-                    act("sign", { shift: id, name: v.name, agree: true })
+                    act("sign", {
+                      shift: id,
+                      name: v.name,
+                      agree: true,
+                      electronic: true,
+                      proposal: proposal.digest,
+                    })
                   }
-                  label="전자서명"
+                  key={proposal.digest}
+                  label={a.contract ? "변경계약 전자서명" : "전자서명"}
                 >
                   <Field name="name" title="본인 성명 입력" />
                   <label>
@@ -1036,37 +1228,29 @@ function Portal() {
               )}
               {a.contract && (
                 <>
-                  <article>
-                    <h2>일용 근로계약서</h2>
-                    <pre>
-                      {a.contract.text}
-                      <br />
-                      SHA-256 {a.contract.digest}
-                    </pre>
-                  </article>
-                  <button
-                    className="ghost"
-                    onClick={(e) => {
-                      const el = e.currentTarget.parentNode;
-                      el.classList.add("print");
-                      window.print();
-                      el.classList.remove("print");
-                    }}
-                  >
-                    인쇄 / PDF 저장
-                  </button>
-                  {a.contract.received ? (
-                    " 수령 확인 완료"
-                  ) : (
-                    <button
-                      onClick={() =>
-                        act("receive", { shift: id }).catch((e) =>
-                          alert(e.message),
-                        )
-                      }
-                    >
-                      계약서 수령 확인
-                    </button>
+                  <Archive
+                    entry={a}
+                    path="portal"
+                    params={{ link, session, shift: id }}
+                    after={() => act("state")}
+                  />
+                  {!a.contract.received && (
+                    <>
+                      <p>
+                        서명본을 저장하고 내용을 확인한 뒤 수령을 확인하세요.
+                      </p>
+                      <button
+                        disabled={!!a.contract.id && !a.contract.opened}
+                        onClick={() =>
+                          act("receive", {
+                            shift: id,
+                            document: a.contract.id,
+                          }).catch((e) => alert(e.message))
+                        }
+                      >
+                        계약서 수령 확인
+                      </button>
+                    </>
                   )}
                 </>
               )}

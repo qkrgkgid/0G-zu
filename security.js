@@ -1,3 +1,4 @@
+import { sha256 } from "./contracts.js";
 import { roleOf } from "./access.js";
 import { DatabaseSync, backup } from "node:sqlite";
 import {
@@ -99,6 +100,9 @@ export function vault(file, key) {
   db.exec(`PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS lock_document_update BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT,'immutable document'); END;
+ CREATE TRIGGER IF NOT EXISTS lock_document_delete BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT,'immutable document'); END;
  CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,body TEXT NOT NULL)`);
   const raw = () => db.prepare("SELECT body FROM state WHERE k=1").get()?.body;
   const save = (d) =>
@@ -191,6 +195,36 @@ export function vault(file, key) {
       .prepare("SELECT body FROM audit ORDER BY id DESC LIMIT 100")
       .all()
       .map((row) => open("audit", row.body));
+  function document(doc, source = db) {
+    const row = source
+      .prepare("SELECT body FROM documents WHERE id=?")
+      .get(doc.id);
+    if (!row || sha256(doc.text) !== doc.digest)
+      throw Error("계약서 본문 검증 실패");
+    const record = open("pdf:" + doc.id, row.body);
+    const bytes = Buffer.from(record.pdf, "base64");
+    if (record.digest !== doc.digest || sha256(bytes) !== doc.pdfHash)
+      throw Error("계약서 원본 검증 실패");
+    return bytes;
+  }
+  function commitDocument(d, c, w, doc, bytes) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.prepare("INSERT INTO documents(id,body) VALUES(?,?)").run(
+        doc.id,
+        seal("pdf:" + doc.id, {
+          digest: doc.digest,
+          pdf: bytes.toString("base64"),
+        }),
+      );
+      save(d);
+      audit(w.id, "sign", c.id, doc.id);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
   async function snapshot(parent) {
     read();
     const path = mkdtempSync(parent + "/day-") + "/day.db";
@@ -199,10 +233,15 @@ export function vault(file, key) {
     try {
       if (copy.prepare("PRAGMA integrity_check").get().integrity_check !== "ok")
         throw Error("백업 검사 실패");
-      open(
+      const snapshotState = open(
         "state",
         copy.prepare("SELECT body FROM state WHERE k=1").get().body,
       );
+      for (const c of snapshotState.centers)
+        for (const s of c.shifts)
+          for (const a of s.people)
+            for (const doc of [...(a.previous || []), a.contract])
+              if (doc?.id) document(doc, copy);
       for (const row of copy
         .prepare("SELECT name,body FROM accounts")
         .iterate())
@@ -225,6 +264,8 @@ export function vault(file, key) {
     audit,
     logs,
     migrate,
+    document,
+    commitDocument,
     snapshot,
     close: () => db.close(),
   };

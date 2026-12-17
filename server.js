@@ -1,3 +1,4 @@
+import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
 import { adminView, roleOf, permitted, fieldShift } from "./access.js";
 import express from "express";
 import { localVault, matches } from "./security.js";
@@ -254,6 +255,28 @@ export function service(store, origin = "http://localhost:3000") {
   app.get("/admin/state", (req, res) => {
     res.json(adminView(clean(), req.user));
   });
+  function logEvent(a, type, doc, job) {
+    a.events ??= [];
+    a.events.push({ type, at: Date.now(), version: doc?.version || 1, job });
+  }
+  function serveDocument(d, c, a, b, res, actor, worker = false) {
+    check(typeof b.document === "string");
+    const doc = get(
+      [...(a.previous || []), a.contract].filter(Boolean),
+      b.document,
+    );
+    const bytes = store.document(doc);
+    if (worker) {
+      doc.opened ??= Date.now();
+      logEvent(a, "근로자 PDF 제공", doc);
+      save(d);
+    }
+    audit(actor, "document", c.id, doc.id);
+    return res
+      .attachment("contract-" + doc.id + ".pdf")
+      .type("application/pdf")
+      .send(bytes);
+  }
   app.post("/admin/:op", (req, res) => {
     const d = clean(),
       b = req.body,
@@ -292,6 +315,61 @@ export function service(store, origin = "http://localhost:3000") {
     }
     let response = {};
     switch (op) {
+      case "document":
+        return serveDocument(d, c, entry(), b, res, req.user.name);
+      case "reissue":
+      case "amend": {
+        const s = schedule(),
+          w = person(),
+          a = entry();
+        check(
+          a.status === "확정" && a.contract && a.contract.digest === b.current,
+          "현재 계약을 다시 확인하세요.",
+        );
+        if (op === "amend") {
+          check(
+            !a.change && !a.closed && b.approved === true,
+            "진행 중인 변경계약 또는 마감 여부를 확인하세요.",
+          );
+          const conditions = note.min(1).parse(b.conditions);
+          check(
+            conditions !== (a.contract.conditions ?? s.conditions),
+            "변경할 내용을 입력하세요.",
+          );
+          a.change = {
+            conditions,
+            reason: str.parse(b.reason),
+            by: req.user.name,
+            at: Date.now(),
+          };
+        }
+        const oldDigest = w.links?.[s.id]?.digest;
+        for (const j of d.jobs) {
+          if (j.center !== c.id || j.phone !== w.phone || j.status !== "queued")
+            continue;
+          const token = j.body.split("/#").at(-1);
+          if (hash(token) === oldDigest) {
+            j.status = "cancelled";
+            j.body = "";
+          }
+        }
+        const url = link(w, s.id);
+        const label = op === "amend" ? "변경계약 서명 요청" : "계약서 재교부";
+        enqueue(
+          d,
+          c,
+          w,
+          label,
+          "[" + c.name + "] " + label + " · 본인 인증 후 확인하세요. " + url,
+        );
+        logEvent(
+          a,
+          label + " 문자 등록",
+          op === "amend" ? draft(s, a) : a.contract,
+          d.jobs[0].id,
+        );
+        break;
+      }
       case "pair": {
         const code = String(randomInt(1000000000, 10000000000));
         c.pin = hash(code);
@@ -343,7 +421,12 @@ export function service(store, origin = "http://localhost:3000") {
       case "shift": {
         const s = shift.parse(b);
         pay(s, s);
-        c.shifts.unshift({ ...s, id: id(), people: [] });
+        c.shifts.unshift({
+          ...s,
+          approval: { by: req.user.name, at: Date.now() },
+          id: id(),
+          people: [],
+        });
         break;
       }
       case "invite": {
@@ -463,7 +546,9 @@ export function service(store, origin = "http://localhost:3000") {
       ),
     };
   }
-  app.post("/portal/:op", (req, res) => {
+  const rendering = new Set();
+  app.post("/portal/:op", (req, res) => portal(req, res));
+  async function portal(req, res, rendered) {
     const d = clean(),
       b = req.body,
       op = req.params.op;
@@ -487,7 +572,7 @@ export function service(store, origin = "http://localhost:3000") {
         c.device && c.deviceUntil > Date.now() && Date.now() - c.seen < 30000,
         "센터 발송폰이 오프라인입니다. 담당자에게 문의하세요.",
       );
-      limit(w.id + scope, 1);
+      limit(digest, 1);
       limit(w.id, 4);
       limit("otp" + req.ip, 30);
       const pin = String(randomInt(100000, 1000000));
@@ -526,6 +611,8 @@ export function service(store, origin = "http://localhost:3000") {
       check(hash(String(b.code)) === x.value, "인증번호가 맞지 않습니다.");
       delete access.otp;
       const session = id();
+      delete access.viewed;
+      access.verified = Date.now();
       access.session = hash(session);
       access.sessionEnd = Date.now() + 15 * minute;
       save(d);
@@ -541,25 +628,58 @@ export function service(store, origin = "http://localhost:3000") {
         (scope === "survey" ? op === "availability" : b.shift === scope),
       "링크의 권한을 확인하세요.",
     );
+    if (op === "view") {
+      const a = get(get(c.shifts, scope).people, w.id);
+      check(a.contract?.id && b.document === a.contract.id);
+      if (access.viewed !== b.document) {
+        access.viewed = b.document;
+        logEvent(a, "근로자 화면 열람", a.contract);
+        audit(w.id, "view-contract", c.id, b.document);
+        save(d);
+      }
+      return res.json({});
+    }
     if (op === "availability") w.days = parseDays(b.days, w.days);
-    if (["accept", "decline", "sign", "receive"].includes(op)) {
+    if (["accept", "decline", "sign", "receive", "document"].includes(op)) {
       const s = get(c.shifts, b.shift),
         a = get(s.people, w.id);
+      if (op === "document") return serveDocument(d, c, a, b, res, w.id, true);
       if (op === "sign") {
+        const expected = draft(s, a);
         check(
           a.status === "확정" &&
-            !a.contract &&
+            (!a.contract || a.change) &&
+            access.verified &&
+            b.proposal === expected.digest &&
             b.name === w.name &&
-            b.agree === true,
-          "이름과 동의를 확인하세요.",
+            b.agree === true &&
+            b.electronic === true,
+          "서명 대상과 동의를 다시 확인하세요.",
         );
-        const text =
-          terms(s) +
-          "\n근로자 전자서명 " +
-          w.name +
-          "\n" +
-          new Date().toISOString();
-        a.contract = { text, digest: hash(text), signed: Date.now() };
+        if (!rendered) {
+          check(
+            rendering.size < 2 && !rendering.has(digest),
+            "서명을 처리 중입니다. 잠시 후 확인하세요.",
+          );
+          const doc = signedDocument(s, a, w, access);
+          rendering.add(digest);
+          try {
+            const bytes = await renderPdf(doc);
+            // Re-read state and repeat authentication after the asynchronous render.
+            return await portal(req, res, { doc, bytes });
+          } finally {
+            rendering.delete(digest);
+          }
+        }
+        const { doc, bytes } = rendered;
+        doc.pdfHash = sha256(bytes);
+        if (a.contract) {
+          a.previous ??= [];
+          a.previous.push(a.contract);
+        }
+        a.contract = doc;
+        delete a.change;
+        logEvent(a, "전자서명 완료", doc);
         enqueue(
           d,
           c,
@@ -567,14 +687,24 @@ export function service(store, origin = "http://localhost:3000") {
           "계약",
           "[" +
             c.name +
-            "] 서명한 계약서를 열고 PDF로 저장한 후 수령을 확인해 주세요. " +
+            "] 서명한 계약서를 열고 PDF를 저장한 후 수령을 확인해 주세요. " +
             origin +
             "/#" +
             b.link,
         );
+        logEvent(a, "교부 문자 등록", doc, d.jobs[0].id);
+        store.commitDocument(d, c, w, doc, bytes);
       } else if (op === "receive") {
-        check(a.contract);
-        a.contract.received ??= Date.now();
+        check(
+          a.contract &&
+            (!a.contract.id ||
+              (b.document === a.contract.id && a.contract.opened)),
+          "현재 계약서 PDF를 먼저 열어 주세요.",
+        );
+        if (!a.contract.received) {
+          a.contract.received = Date.now();
+          logEvent(a, "근로자 수령 확인", a.contract);
+        }
       } else {
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
         a.status = op === "accept" ? "확정" : "거절";
@@ -599,9 +729,10 @@ export function service(store, origin = "http://localhost:3000") {
           );
       }
     }
-    if (["sign", "receive", "accept", "decline", "availability"].includes(op))
+    if (["receive", "accept", "decline", "availability"].includes(op)) {
       audit(w.id, op, c.id, scope);
-    save(d);
+      save(d);
+    }
     res.json({
       name: w.name,
       center: c.name,
@@ -609,11 +740,21 @@ export function service(store, origin = "http://localhost:3000") {
       shifts: c.shifts
         .filter((s) => s.id === scope && s.people.some((a) => a.id === w.id))
         .map((s) => {
-          const { status, contract } = get(s.people, w.id);
-          return { id: s.id, text: terms(s), entry: { status, contract } };
+          const a = get(s.people, w.id);
+          const { status, contract, previous } = a;
+          const proposal =
+            status === "확정" && (!contract || a.change)
+              ? draft(s, a)
+              : undefined;
+          return {
+            id: s.id,
+            text: proposal?.text || contract?.text || terms(s),
+            proposal,
+            entry: { status, contract, previous },
+          };
         }),
     });
-  });
+  }
   app.post("/admin/export/:center", async (req, res) => {
     limit("export" + req.user.name, 5);
     if (!matches(req.user, req.body.password)) {

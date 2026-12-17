@@ -3,7 +3,17 @@ import { day } from "./domain.js";
 const dispatch = ["worker", "survey", "availability", "invite"];
 const field = ["checkin", "attend"];
 const payroll = ["close"];
-const manager = [...dispatch, ...field, ...payroll, "rate", "shift", "cancel"];
+const manager = [
+  ...dispatch,
+  ...field,
+  ...payroll,
+  "rate",
+  "shift",
+  "cancel",
+  "document",
+  "amend",
+  "reissue",
+];
 const permissions = {
   owner: [...manager, "center", "pair", "disconnect", "manual", "export"],
   manager,

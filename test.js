@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { sha256 } from "./contracts.js";
 import { account, vault, totp } from "./security.js";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
@@ -43,7 +45,8 @@ test("중복 휴게와 근무 밖 시간 거부", () => {
 });
 test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async (t) => {
   const password = "only_for_unit_tests";
-  const store = vault(":memory:", randomBytes(32).toString("hex"));
+  const dbKey = randomBytes(32).toString("hex");
+  const store = vault(":memory:", dbKey);
   const owner = account("admin", password);
   store.add(owner);
   const credentials = { name: owner.name, password, code: totp(owner.seed) };
@@ -135,10 +138,105 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   await portal("availability", { days }, 400);
   await portal("accept", { shift });
   await portal("decline", { shift }, 400);
-  const sign = { shift, name: "김일터", agree: true };
-  await portal("sign", sign);
+  const proposal = (await portal("state")).shifts[0].proposal.digest;
+  const sign = {
+    shift,
+    name: "김일터",
+    agree: true,
+    electronic: true,
+    proposal,
+  };
+  await portal("sign", { ...sign, electronic: false }, 400);
+  await portal("sign", { ...sign, proposal: "stale" }, 400);
+  const first = (await portal("sign", sign)).shifts[0].entry.contract;
   await portal("sign", sign, 400);
-  await portal("receive", { shift });
+  await portal("view", { shift, document: first.id });
+  await portal("receive", { shift, document: first.id }, 400);
+  async function download(doc, admin = false) {
+    const path = admin ? "/admin/document" : "/portal/document";
+    const r = await fetch(root + path, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        center,
+        worker,
+        shift,
+        link,
+        session,
+        document: doc.id,
+      }),
+    });
+    assert.equal(r.headers.get("content-type"), "application/pdf");
+    const bytes = Buffer.from(await r.arrayBuffer());
+    assert.equal(sha256(bytes), doc.pdfHash);
+    return bytes;
+  }
+  const original = await download(first);
+  const text = execFileSync("pdftotext", ["-", "-"], { input: original })
+    .toString()
+    .replace(/\s/g, "");
+  assert.ok(
+    text.includes("김일터") &&
+      text.includes("일용근로계약서") &&
+      text.includes("179,000원"),
+  );
+  assert.throws(() => store.document({ ...first, text: "changed" }));
+  assert.throws(() => store.document({ ...first, pdfHash: "changed" }));
+  await portal("receive", { shift, document: first.id });
+  assert.deepEqual(await download(first, true), original);
+  await api("phone/claim", {}); // previously queued acceptance notice
+  async function renew() {
+    await portal("state", {}, 400);
+    link = (await api("phone/claim", {})).body.split("#")[1];
+    await portal("otp");
+    session = (
+      await portal("verify", {
+        code: (await api("phone/claim", {})).body.match(/\d{6}/)[0],
+      })
+    ).session;
+    return (await portal("state")).shifts[0];
+  }
+  const args = { worker, shift, current: first.digest };
+  await admin("reissue", args);
+  assert.equal((await renew()).entry.contract.id, first.id);
+  assert.deepEqual(await download(first), original);
+  await admin("amend", {
+    ...args,
+    conditions: "변경된 집합 장소",
+    reason: "현장 변경",
+    approved: true,
+  });
+  const next = await renew();
+  assert.equal(next.entry.contract.id, first.id);
+  await portal("sign", sign, 400);
+  const changed = (
+    await portal("sign", { ...sign, proposal: next.proposal.digest })
+  ).shifts[0].entry;
+  assert.equal(changed.contract.version, 2);
+  assert.equal(changed.contract.previous, first.digest);
+  assert.ok(changed.previous[0].received);
+  assert.ok(!changed.contract.received);
+  assert.deepEqual(await download(first), original);
+  await portal("view", { shift, document: first.id }, 400);
+  await portal("view", { shift, document: changed.contract.id });
+  await portal("receive", { shift, document: first.id }, 400);
+  await download(changed.contract);
+  await portal("receive", { shift, document: changed.contract.id });
+  const restored = vault(await store.snapshot(tmpdir()), dbKey);
+  assert.deepEqual(restored.document(first), original);
+  assert.equal(
+    sha256(restored.document(changed.contract)),
+    changed.contract.pdfHash,
+  );
+  restored.close();
+  const events = (await current()).shifts[0].people[0].events;
+  for (const type of [
+    "근로자 화면 열람",
+    "근로자 수령 확인",
+    "근로자 PDF 제공",
+    "계약서 재교부 문자 등록",
+  ])
+    assert.ok(events.some((e) => e.type === type));
   await admin("attend", { ...s, worker, shift });
   await admin("close", { worker, shift });
   await admin("attend", { ...s, worker, shift }, 400);
@@ -345,7 +443,17 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       JSON.stringify(view),
       /01012345678|private|hidden|contract|history|signer|conditions/,
     );
-    for (const op of ["center", "rate", "pair", "shift", "manual", "export/A"])
+    for (const op of [
+      "document",
+      "amend",
+      "reissue",
+      "center",
+      "rate",
+      "pair",
+      "shift",
+      "manual",
+      "export/A",
+    ])
       await api(op, 403);
     if (role !== "dispatch") {
       assert.deepEqual(c.workers, [{ id: "w", name: "홍길동" }]);
