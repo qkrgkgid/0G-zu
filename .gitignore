@@ -4,3 +4,9 @@ data/
 .env*
 *.apk
 *.idsig
+
+*.jks
+*.p12
+*.keystore
+daycenter.env
+daycenter.caddy

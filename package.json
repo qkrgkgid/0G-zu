@@ -12,6 +12,7 @@
     "check:demo": "node smoke-demo.js",
     "test": "node --test test.js",
     "check": "node smoke.js",
+    "check:deploy": "pnpm build && node deploy/rehearse.js",
     "check:release": "pnpm build && pnpm test && pnpm run check && pnpm run check:demo && pnpm audit --prod && bash android/verify.sh"
   },
   "dependencies": {

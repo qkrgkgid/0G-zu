@@ -12,6 +12,7 @@ Environment=DAY_BACKUP_DIR=/var/backups/daycenter
 ReadWritePaths=/var/backups/daycenter
 StateDirectory=daycenter
 StateDirectoryMode=0700
+ExecStartPre=/usr/bin/env node deploy/setup.js check
 ExecStart=/usr/bin/env node server.js
 Restart=on-failure
 RestartSec=5

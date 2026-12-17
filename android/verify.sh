@@ -3,7 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 tools=${TOOLS:-$ANDROID_HOME/build-tools/35.0.0}
 file=${1:-daycenter-v0.6.apk}
-"$tools/apksigner" verify --verbose --print-certs "$file"
+certs=$("$tools/apksigner" verify --verbose --print-certs "$file")
+printf '%s\n' "$certs"
+if [[ $# -ge 2 ]]; then
+  expected=$2
+  digest=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<<"$certs")
+  if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "${digest,,}" != "${expected,,}" ]]; then
+    echo "서명 인증서 SHA-256 불일치" >&2
+    exit 1
+  fi
+fi
 "$tools/zipalign" -c 4 "$file"
 info=$("$tools/aapt" dump badging "$file")
 grep -Fq "package: name='kr.daycenter.sms' versionCode='6' versionName='0.6'" <<<"$info"
