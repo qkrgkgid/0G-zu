@@ -1,3 +1,4 @@
+import { kinds, renderNote } from "./messaging.js";
 import { saveProfile, setCriteria } from "./profiles.js";
 import { eligible } from "./suitability.js";
 import {
@@ -290,7 +291,17 @@ export function service(
     }
     return d;
   }
-  function enqueue(d, c, w, kind, body, until = Date.now() + 1440 * minute) {
+  function enqueue(
+    d,
+    c,
+    w,
+    kind,
+    body,
+    until = Date.now() + 1440 * minute,
+    shift,
+  ) {
+    const template = c.templates?.[kind];
+    body = renderNote(kind, template?.value, c.name, shift) + body;
     check(
       !/(https?:\/\/|www\.)/i.test(body.replace(origin + "/#", "")),
       "추가 URL은 문자에 포함할 수 없습니다.",
@@ -301,6 +312,7 @@ export function service(
       center: c.id,
       phone: w.phone,
       kind,
+      templateVersion: template?.version,
       body,
       until,
       status: "queued",
@@ -332,6 +344,7 @@ export function service(
         s.site +
         " 출근 예정입니다. 변경 사항은 센터로 연락해 주세요.",
       until,
+      s,
     );
     Object.assign(d.jobs[0], meta);
   }
@@ -365,10 +378,15 @@ export function service(
         }
         if (result.id) audit("phone", "claim", c.id, j.id);
       }
+      result.pending = queue.length - (result.id ? 1 : 0);
+      result.scheduled = jobs.filter(
+        (x) => x.status === "queued" && x.sendAt > Date.now(),
+      ).length;
     } else {
-      report(c, get(jobs, b.id), b);
-      audit("phone", "report-" + b.result, c.id, b.id);
-      if (c.paused) audit("phone", "paused", c.id);
+      if (report(c, get(jobs, b.id), b)) {
+        audit("phone", "report-" + b.result, c.id, b.id);
+        if (c.paused) audit("phone", "paused", c.id);
+      }
     }
     save(d);
     res.json(result);
@@ -673,6 +691,17 @@ export function service(
           b.job,
         );
         check(retryable(c, j) && !c.paused, "재시도할 수 없는 문자입니다.");
+        if (j.kind === "희망일")
+          check(
+            !d.jobs.some(
+              (q) =>
+                q.center === c.id &&
+                q.phone === j.phone &&
+                q.kind === j.kind &&
+                ["queued", "sending"].includes(q.status),
+            ),
+            "이미 대기하거나 발송 중인 조사입니다.",
+          );
         j.status = "queued";
         break;
       }
@@ -835,25 +864,127 @@ export function service(
       case "availability":
         person().days = parseDays(b.days, person().days);
         break;
-      case "survey": {
-        const w = person();
+      case "template": {
+        const kind = z.enum(kinds).parse(b.kind);
+        const value = z.string().trim().max(120).parse(b.value);
+        renderNote(kind, value, c.name, {
+          date: day(),
+          start: "09:00",
+          site: "현장",
+        });
+        c.templates ??= {};
         check(
-          !d.jobs.some(
-            (j) =>
-              j.center === c.id &&
-              j.phone === w.phone &&
-              j.kind === "희망일" &&
-              j.status === "queued",
-          ),
-          "이미 대기 중입니다.",
+          (c.templates[kind]?.version || 0) === b.version,
+          "문구가 변경되었습니다. 다시 확인하세요.",
         );
-        enqueue(
-          d,
-          c,
-          w,
-          "희망일",
-          "[" + c.name + "] 향후 14일 출근 가능일을 입력해 주세요. " + link(w),
+        c.templates[kind] = {
+          value,
+          version: b.version + 1,
+          by: req.user.name,
+          at: Date.now(),
+        };
+        response.id = kind;
+        break;
+      }
+      case "cancelBatch": {
+        const jobs = d.jobs.filter(
+          (j) =>
+            j.center === c.id &&
+            j.batch &&
+            j.batch === b.batch &&
+            j.status === "queued",
         );
+        check(jobs.length, "취소할 대기 문자가 없습니다.");
+        for (const j of jobs) {
+          j.status = "cancelled";
+          j.body = "";
+          delete j.surveyDigest;
+        }
+        response = { id: b.batch, count: jobs.length };
+        break;
+      }
+      case "survey":
+      case "surveyBatch": {
+        const bulk = op === "surveyBatch";
+        const ids = z
+          .array(str)
+          .min(1)
+          .max(100)
+          .parse(bulk ? b.workers : [b.worker]);
+        check(ids.length === new Set(ids).size, "명단이 중복됩니다.");
+        const now = Date.now();
+        const at =
+          bulk && b.at !== null
+            ? Date.parse(
+                z.iso.datetime({ local: true, precision: -1 }).parse(b.at) +
+                  ":00+09:00",
+              )
+            : null;
+        if (at !== null)
+          check(
+            at > now && at <= now + 7 * 86400000,
+            "7일 이내 미래 시각으로 예약하세요.",
+          );
+        const batch = bulk ? id() : undefined;
+        const revisions = bulk
+          ? z
+              .array(z.number().int().nonnegative())
+              .length(ids.length)
+              .parse(b.revisions)
+          : [];
+        if (bulk)
+          check(
+            (c.templates?.["희망일"]?.version || 0) === b.version,
+            "희망일 문구가 변경되었습니다. 다시 확인하세요.",
+          );
+        const seen = new Set(
+          d.jobs
+            .filter(
+              (j) =>
+                j.center === c.id &&
+                j.kind === "희망일" &&
+                (["queued", "sending"].includes(j.status) ||
+                  (["sent", "unknown"].includes(j.status) &&
+                    (j.at || j.created) > now - 600000)),
+            )
+            .map((j) => j.phone),
+        );
+        for (const [index, key] of ids.entries()) {
+          const w = get(c.workers, key);
+          if (bulk)
+            check(
+              revisions[index] === (w.revision || 0),
+              "대상자 정보가 변경되었습니다. 명단을 다시 확인하세요.",
+            );
+          check(
+            !seen.has(w.phone),
+            "대기·처리 중이거나 최근 10분 내 발송한 조사 대상이 있습니다.",
+          );
+          seen.add(w.phone);
+          if (bulk)
+            check(
+              w.preference !== "비희망",
+              "재근무 비희망 대상은 제외하세요.",
+            );
+          const token = bulk ? id() : null;
+          const url = bulk ? origin + "/#" + token : link(w);
+          enqueue(
+            d,
+            c,
+            w,
+            "희망일",
+            "[" + c.name + "] 향후 14일 출근 가능일을 입력해 주세요. " + url,
+            (at || now) + 86400000,
+          );
+          if (bulk)
+            Object.assign(d.jobs[0], {
+              worker: key,
+              batch,
+              sendAt: at,
+              surveyDigest: hash(token),
+            });
+        }
+        if (bulk) response = { id: batch, count: ids.length };
         break;
       }
       case "shift": {
@@ -1091,6 +1222,7 @@ export function service(
               "\n근무 종료 전 최대 2시간 내 수락 후 계약 내용을 확인하고 서명해 주세요. " +
               link(w, s.id),
             until,
+            s,
           );
         }
         response = { count: ids.length };
@@ -1629,6 +1761,8 @@ export function service(
               origin +
               "/#" +
               b.link,
+            undefined,
+            s,
           );
         if (op === "accept") scheduleReminder(d, c, s, w);
       }

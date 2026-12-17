@@ -30,6 +30,7 @@ public class Gateway extends Activity {
     Handler ui = new Handler(Looper.getMainLooper());
     volatile boolean active;
     Thread worker;
+    int sent;
     String origin, token;
     static final String ALIAS = "kr.daycenter.sms.v1";
     String fingerprint;
@@ -90,7 +91,9 @@ public class Gateway extends Activity {
         status = new TextView(this);
         status.setText("기본 문자 SIM을 확인하세요. 발송 시 요금이 발생할 수 있습니다. 화면을 벗어나면 새 발송을 멈춥니다.");
         box.addView(status);
-        setContentView(box);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        setContentView(scroll);
     }
 
     void startOrStop() {
@@ -105,6 +108,7 @@ public class Gateway extends Activity {
             status.setText("HTTPS 서버 주소와 코드 10자리를 확인하세요.");
             return;
         }
+        if(worker!=null && worker.isAlive())return;
         active=true;
         toggle.setText("발송 중지");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -122,13 +126,15 @@ public class Gateway extends Activity {
                     if (job.has("stop")) { show(job.getString("stop")); return; }
                     if (job.has("id")) {
                         String result=active ? send(job) : "failed";
-                        post("report",new JSONObject().put("id",job.getString("id")).put("attempt",job.getString("attempt")).put("result",result));
+                        reportResult(job,result);
                         if (!result.equals("sent")) {
                             show("발송 실패 또는 결과 불명 · 웹에서 확인하세요.");
                             return;
                         }
-                        show("발송 처리 완료 · 다음 문자 대기 중");
-                    } else show("연결됨 · 문자 대기 중 · 키 "+fingerprint);
+                        sent++;
+                    }
+                    show("연결됨 · 키 "+fingerprint+"\n앱 발송 처리 "+sent+"건 · 대기 "
+                        +job.optInt("pending")+"건 · 예약 "+job.optInt("scheduled")+"건");
                     Thread.sleep(4000);
                 }
                 show("발송 중지됨");
@@ -168,6 +174,21 @@ public class Gateway extends Activity {
         } finally { c.disconnect(); }
     }
 
+    // Retry only the acknowledgement. Never submit a second SMS on network failure.
+    void reportResult(JSONObject job, String result) throws Exception {
+        for (int i=0; i<3; i++) {
+            try {
+                post("report",new JSONObject().put("id",job.getString("id"))
+                    .put("attempt",job.getString("attempt")).put("result",result));
+                return;
+            } catch (IOException error) {
+                if (i==2) throw error;
+                show("결과 보고 재시도 중 · 문자는 다시 보내지 않습니다.");
+                Thread.sleep(1500L*(i+1));
+            }
+        }
+    }
+
     String send(JSONObject job) throws Exception {
         if(!job.getString("phone").matches("010[0-9]{8}") ||
            job.getString("body").length()>1600)return "failed";
@@ -187,9 +208,10 @@ public class Gateway extends Activity {
                     PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT));
             if(!active)return "failed";
             sms.sendMultipartTextMessage(job.getString("phone"),null,parts,callbacks,null);
+            long deadline=SystemClock.elapsedRealtime()+60000;
             int success=0;
             for(int i=0;i<parts.size();i++){
-                Integer r=results.poll(60,TimeUnit.SECONDS);
+                Integer r=results.poll(Math.max(0L,deadline-SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS);
                 if(r==null)return "unknown";
                 if(r==RESULT_OK)success++;
             }

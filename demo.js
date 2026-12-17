@@ -1,3 +1,5 @@
+import { activateSurvey } from "./phone.js";
+import { reminderEligible } from "./operations.js";
 // Separate entry point. Never mount this application inside the production service.
 import express from "express";
 import { readFileSync } from "node:fs";
@@ -198,6 +200,15 @@ function session(origin) {
         continue;
       const c = d.centers.find((c) => c.id === j.center);
       if (!c || c.paused) continue;
+      if (
+        j.until <= Date.now() ||
+        (j.kind === "출근 알림" && !reminderEligible(c, j))
+      ) {
+        j.status = "expired";
+        j.body = "";
+        continue;
+      }
+      activateSurvey(c, j);
       const w = c.workers.find((w) => w.phone === j.phone);
       const token = j.body.match(/\/#([a-f0-9]{48})$/)?.[1];
       const code = j.kind === "인증" ? j.body.match(/\d{6}/)?.[0] : undefined;
@@ -222,7 +233,12 @@ function session(origin) {
     expires: Date.now() + ttl,
     close: db.close,
     credentials: { name: user.name, password, code: totp(user.seed) },
-    state: () => ({ links, inbox: inbox.filter((x) => x.until > Date.now()) }),
+    state: () => {
+      const d = read();
+      if (d.jobs.some((j) => j.status === "queued" && j.sendAt <= Date.now()))
+        save(d);
+      return { links, inbox: inbox.filter((x) => x.until > Date.now()) };
+    },
   };
 }
 

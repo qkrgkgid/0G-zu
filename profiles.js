@@ -77,6 +77,19 @@ export function saveProfile(d, c, w, b, actor, self = false) {
   });
   w.profile = next;
   w.preference = preference;
+  if (preference === "비희망")
+    for (const j of d.jobs) {
+      if (
+        j.center === c.id &&
+        j.batch &&
+        j.worker === w.id &&
+        ["queued", "failed"].includes(j.status)
+      ) {
+        j.status = "cancelled";
+        j.body = "";
+        delete j.surveyDigest;
+      }
+    }
   expirePending(d, c, w, actor);
 }
 

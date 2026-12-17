@@ -2,11 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 tools=${TOOLS:-$ANDROID_HOME/build-tools/35.0.0}
-file=${1:-daycenter-v0.5.apk}
+file=${1:-daycenter-v0.6.apk}
 "$tools/apksigner" verify --verbose --print-certs "$file"
 "$tools/zipalign" -c 4 "$file"
 info=$("$tools/aapt" dump badging "$file")
-grep -Fq "package: name='kr.daycenter.sms' versionCode='5' versionName='0.5'" <<<"$info"
+grep -Fq "package: name='kr.daycenter.sms' versionCode='6' versionName='0.6'" <<<"$info"
 grep -Fq "sdkVersion:'28'" <<<"$info"
 grep -Fq "targetSdkVersion:'35'" <<<"$info"
 grep -Fq "launchable-activity: name='kr.daycenter.sms.Gateway'" <<<"$info"

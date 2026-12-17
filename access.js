@@ -17,6 +17,9 @@ const manager = [
   ...field,
   ...payroll,
   "reminder",
+  "template",
+  "surveyBatch",
+  "cancelBatch",
   "revise",
   "importShifts",
   "editWorker",
@@ -185,6 +188,7 @@ export function adminView(data, user) {
           "rateHistory",
           "paused",
           "warning",
+          "templates",
         ]),
         ...(owner
           ? {
@@ -224,7 +228,16 @@ export function adminView(data, user) {
           (role === "dispatch" && ["희망일", "출근 요청"].includes(j.kind))),
     )
     .map((j) => ({
-      ...pick(j, ["id", "kind", "center", "created", "status", "sendAt"]),
+      ...pick(j, [
+        "id",
+        "kind",
+        "center",
+        "created",
+        "status",
+        "sendAt",
+        "batch",
+        "templateVersion",
+      ]),
       retryable:
         owner &&
         retryable(

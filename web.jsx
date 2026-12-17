@@ -1,3 +1,4 @@
+import { MessagePanel, Templates, SurveyBatch } from "./messaging.jsx";
 import {
   Criteria,
   CriteriaSummary,
@@ -502,7 +503,8 @@ function Admin() {
     [modal, open] = state(),
     [date, pick] = state(day()),
     [query, search] = state(""),
-    [pin, show] = state("");
+    [pin, show] = state(""),
+    [filterSms, filterMessages] = state("all");
   async function refresh() {
     try {
       set(await call("admin/state"));
@@ -1293,6 +1295,15 @@ function Admin() {
         {page === 3 && (
           <section>
             <h2>문자 내역 · 대기 {pending.length}건</h2>
+            <MessagePanel
+              data={data}
+              c={c}
+              jobs={jobs}
+              action={action}
+              run={run}
+              dispatch={dispatch}
+              refresh={refresh}
+            />
             <p>
               최근 24시간에 등록한 문자 기준 ·{" "}
               {online ? "발송폰 연결됨" : "발송폰 오프라인"}
@@ -1365,77 +1376,103 @@ function Admin() {
               발송 처리는 수신 확인과 다릅니다. 결과 불명은 단말에서 확인하세요.
               실패가 확인된 일반 문자만 최초 포함 3회까지 요청할 수 있습니다.
             </p>
-            {jobs.map((j) =>
-              line(
-                j.kind + " · " + j.phone,
-                <>
-                  {
+            <label>
+              발송 상태
+              <select
+                value={filterSms}
+                onChange={(e) => filterMessages(e.target.value)}
+              >
+                <option value="all">전체</option>
+                <option value="queued">대기</option>
+                <option value="reserved">예약</option>
+                <option value="failed">실패</option>
+                <option value="unknown">결과 불명</option>
+                <option value="sent">발송 처리</option>
+                <option value="expired">만료</option>
+                <option value="cancelled">취소</option>
+                <option value="sending">처리 중</option>
+              </select>
+            </label>
+            {jobs
+              .filter(
+                (j) =>
+                  filterSms === "all" ||
+                  (j.status === "queued" && j.sendAt > Date.now()
+                    ? "reserved"
+                    : j.status) === filterSms,
+              )
+              .map((j) =>
+                line(
+                  j.kind + " · " + j.phone,
+                  <>
                     {
-                      queued: "대기",
-                      sent: "발송 처리",
-                      failed: "실패",
-                      unknown: "결과 불명",
-                      sending: "처리 중",
-                      expired: "만료",
-                      cancelled: "취소",
-                    }[j.status]
-                  }{" "}
-                  ·{" "}
-                  {j.sendAt
-                    ? "예약 " + kst(j.sendAt).replace("T", " ") + " KST"
-                    : new Date(j.created).toLocaleString("ko-KR")}
-                  <br />
-                  {j.attempts > 0 && "발송 요청 " + j.attempts + "회"}
-                </>,
-                j.retryable && !c.paused ? (
-                  <button
-                    onClick={() =>
-                      confirm("단말에서 미발송을 확인했습니까?") &&
-                      run("retry", { job: j.id })
-                    }
-                  >
-                    다시 대기열에 넣기
-                  </button>
-                ) : (
-                  (data.owner || (!dispatch && j.kind === "출근 알림")) &&
-                    j.status === "queued" &&
-                    j.kind !== "인증" && (
-                      <>
-                        <button
-                          className="ghost"
-                          onClick={() => run("cancel", { job: j.id })}
-                        >
-                          취소
-                        </button>
-                        {data.owner && !trial && (
+                      {
+                        queued: "대기",
+                        sent: "발송 처리",
+                        failed: "실패",
+                        unknown: "결과 불명",
+                        sending: "처리 중",
+                        expired: "만료",
+                        cancelled: "취소",
+                      }[j.status]
+                    }{" "}
+                    ·{" "}
+                    {j.sendAt
+                      ? "예약 " + kst(j.sendAt).replace("T", " ") + " KST"
+                      : new Date(j.created).toLocaleString("ko-KR")}
+                    <br />
+                    {j.attempts > 0 && "발송 요청 " + j.attempts + "회"}
+                    {j.templateVersion && " · 문구 " + j.templateVersion + "판"}
+                  </>,
+                  j.retryable && !c.paused ? (
+                    <button
+                      onClick={() =>
+                        confirm("단말에서 미발송을 확인했습니까?") &&
+                        run("retry", { job: j.id })
+                      }
+                    >
+                      다시 대기열에 넣기
+                    </button>
+                  ) : (
+                    (data.owner || (!dispatch && j.kind === "출근 알림")) &&
+                      j.status === "queued" &&
+                      j.kind !== "인증" && (
+                        <>
                           <button
-                            disabled={j.sendAt > Date.now()}
-                            onClick={async () => {
-                              try {
-                                const msg = await call("admin/manual", {
-                                  center: c.id,
-                                  job: j.id,
-                                });
-                                location.href =
-                                  "sms:" +
-                                  msg.phone +
-                                  "?body=" +
-                                  encodeURIComponent(msg.body);
-                                refresh();
-                              } catch (err) {
-                                alert(err.message);
-                              }
-                            }}
+                            className="ghost"
+                            onClick={() => run("cancel", { job: j.id })}
                           >
-                            문자 앱 열기
+                            취소
                           </button>
-                        )}
-                      </>
-                    )
+                          {data.owner && !trial && (
+                            <button
+                              disabled={j.sendAt > Date.now()}
+                              onClick={async () => {
+                                try {
+                                  const msg = await call("admin/manual", {
+                                    center: c.id,
+                                    job: j.id,
+                                  });
+                                  location.href =
+                                    "sms:" +
+                                    msg.phone +
+                                    "?body=" +
+                                    encodeURIComponent(msg.body);
+                                  refresh();
+                                } catch (err) {
+                                  alert(err.message);
+                                }
+                              }}
+                            >
+                              문자 앱 열기
+                            </button>
+                          )}
+                        </>
+                      )
+                  ),
+                  j.id,
                 ),
-                j.id,
-              ),
-            )}
+              )}
           </section>
         )}
         {page === 4 && (
@@ -1556,6 +1593,12 @@ function Admin() {
           )}
           {modal.kind === "배정 요건" && (
             <Criteria c={c} s={s} run={run} Form={Form} Field={Field} />
+          )}
+          {modal.kind === "문자 템플릿" && (
+            <Templates c={c} run={run} Form={Form} />
+          )}
+          {modal.kind === "희망일 일괄 조사" && (
+            <SurveyBatch c={c} jobs={jobs} run={run} Form={Form} />
           )}
           {modal.mode && (
             <Display call={call} center={c.id} shift={s} mode={modal.mode} />

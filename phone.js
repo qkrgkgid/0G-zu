@@ -1,3 +1,4 @@
+import { reminderEligible } from "./operations.js";
 import { createPublicKey, createHash, verify, randomBytes } from "node:crypto";
 import { z } from "zod";
 
@@ -116,6 +117,15 @@ export function quota(jobs, now = Date.now()) {
     recent: times.filter((t) => t > now - minute).length,
   };
 }
+// A scheduled survey must not invalidate an existing link before dispatch.
+export function activateSurvey(c, j, now = Date.now()) {
+  if (!j.surveyDigest) return;
+  const w = c.workers.find((w) => w.phone === j.phone && w.id === j.worker);
+  if (!w || w.preference === "비희망") throw Error("조사 대상을 확인하세요.");
+  w.links ??= {};
+  w.links.survey = { digest: j.surveyDigest, expires: now + 14 * 86400000 };
+  delete j.surveyDigest;
+}
 export function issue(c, jobs, j, now = Date.now()) {
   if (j.sendAt && now < j.sendAt) throw Error("예약 시각 전입니다.");
   if (c.paused) throw Error("센터 발송이 중지되었습니다.");
@@ -129,6 +139,7 @@ export function issue(c, jobs, j, now = Date.now()) {
       .filter((t) => t > now - 10 * minute).length >= 12
   )
     throw Error("동일 번호 발송이 집중되어 일시 중단했습니다.");
+  activateSurvey(c, j, now);
   j.attempts = [...attempts(j), now];
   j.at = now;
   j.status = "sending";
@@ -140,6 +151,15 @@ export function issue(c, jobs, j, now = Date.now()) {
 }
 
 export function report(c, j, b) {
+  // A lost HTTP response can cause a fresh signed report for the same attempt.
+  if (
+    j &&
+    j.assigned === c.device &&
+    j.attempt === b.attempt &&
+    j.status === b.result &&
+    j.reported === b.attempt
+  )
+    return false;
   if (
     !j ||
     j.status !== "sending" ||
@@ -147,10 +167,12 @@ export function report(c, j, b) {
     j.attempt !== b.attempt
   )
     throw Error("발송 시도가 일치하지 않습니다.");
+  j.reported = b.attempt;
   j.status = b.result;
   if (j.status !== "failed" || j.attempts.length >= 3) j.body = "";
   c.failures = j.status === "sent" ? 0 : (c.failures || 0) + 1;
   if (c.failures >= 3) c.paused = "연속 실패 또는 결과 불명 3건";
+  return true;
 }
 export function retryable(c, j, now = Date.now()) {
   if (
@@ -161,7 +183,9 @@ export function retryable(c, j, now = Date.now()) {
     j.attempts?.length >= 3
   )
     return false;
+  if (j.kind === "출근 알림") return reminderEligible(c, j);
   const w = c.workers.find((x) => x.phone === j.phone);
+  if (j.batch && w?.preference === "비희망") return false;
   const digest = hash(j.body.split("/#").at(-1));
   return Object.entries(w?.links || {}).some(([scope, link]) => {
     if (link.digest !== digest || link.expires <= now) return false;

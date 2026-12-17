@@ -15,5 +15,5 @@ fi
 (cd "$dir" && "$tools/aapt" add app.apk classes.dex)
 "$tools/zipalign" 4 "$dir/app.apk" "$dir/aligned.apk"
 keytool -genkeypair -keystore "$dir/test.jks" -storepass android -alias debug -keyalg RSA -dname CN=Test -validity 365
-"$tools/apksigner" sign --ks "$dir/test.jks" --ks-pass pass:android --out daycenter-v0.5.apk "$dir/aligned.apk"
+"$tools/apksigner" sign --ks "$dir/test.jks" --ks-pass pass:android --out daycenter-v0.6.apk "$dir/aligned.apk"
 TOOLS="$tools" bash verify.sh

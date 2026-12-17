@@ -1,3 +1,4 @@
+import { messageCounts, renderNote, batches } from "./messaging.js";
 import { invoiceLines, sales, outstanding, balance } from "./sales.js";
 import { dailyTax, margins, payouts } from "./finance.js";
 import { transferBook } from "./transfer.js";
@@ -566,6 +567,9 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       /01012345678|private|hidden|contract|history|signer|conditions/,
     );
     for (const op of [
+      "surveyBatch",
+      "cancelBatch",
+      "template",
       "profile",
       "criteria",
       "billing",
@@ -757,6 +761,9 @@ test("기기 서명 검증, 재사용 거부, 재시도와 발송 중지, 키 �
     const j = await claim();
     if (previous) await report(previous, "sent", 400);
     await report(j, "failed");
+    await report(j, "failed");
+    await report(j, "sent", 400);
+    assert.equal(store.read().centers[0].failures, i + 1);
     if (i < 2) {
       await manage("retry", { job: j.id });
       await manage("retry", { job: j.id }, 400);
@@ -787,7 +794,14 @@ test("기기 서명 검증, 재사용 거부, 재시도와 발송 중지, 키 �
   const message = await claim();
   assert.match(message.body, /출근 예정/);
   assert.equal((await claim()).id, undefined);
-  await report(message, "sent");
+  await report(message, "failed");
+  await manage("retry", { job: message.id });
+  const resent = await claim();
+  assert.equal(resent.id, message.id);
+  assert.notEqual(resent.attempt, message.attempt);
+  await report(resent, "sent");
+  await report(resent, "sent");
+  assert.equal((await claim()).id, undefined);
   await manage(
     "reminder",
     { shift, at: s.date + "T13:00", previous: due.jobs[0].sendAt },
@@ -1671,5 +1685,80 @@ test("야간 자격 기한과 숙련도, 배정 제한을 계획·예비·일괄
   assert.equal(
     store.read().jobs.filter((j) => j.status === "queued").length,
     0,
+  );
+});
+
+test("센터 문구·예약 묶음과 취소, 중복 차단 및 인계 시점 링크 교체", async (t) => {
+  const { store, manage } = await adminFixture(t);
+  const d = store.read();
+  const c = d.centers[0];
+  c.workers = ["a", "b", "c"].map((id, i) => ({
+    id,
+    name: id,
+    phone: "0100000000" + i,
+    links: { survey: { digest: "before" } },
+    days: {},
+    preference: i === 2 ? "비희망" : "희망",
+  }));
+  store.save(d);
+  const template = { kind: "희망일", version: 0, value: "{센터} 일정 확인" };
+  await manage("template", { ...template, kind: "인증" }, 400);
+  await manage("template", { ...template, value: "{현장}" }, 400);
+  await manage("template", { ...template, value: "https://example.org" }, 400);
+  await manage("template", template);
+  await manage("template", template, 400);
+  const request = {
+    version: 1,
+    revisions: [0, 0],
+    workers: ["a", "b"],
+    at: day(1) + "T09:00",
+  };
+  for (const bad of [
+    { revisions: [0, 1] },
+    { at: false },
+    { workers: ["a", "a"] },
+    { workers: ["a", "c"] },
+    { version: 0 },
+    { at: day(-1) + "T09:00" },
+    { at: day(8) + "T09:00" },
+  ])
+    await manage("surveyBatch", { ...request, ...bad }, 400);
+  assert.equal(store.read().jobs.length, 0);
+  const batch = await manage("surveyBatch", request);
+  const jobs = store.read().jobs;
+  assert.equal(batches(jobs, Date.now())[0].pending, 2);
+  assert.equal(messageCounts(jobs, Date.now()).scheduled, 2);
+  assert.equal(jobs[0].sendAt, Date.parse(day(1) + "T09:00:00+09:00"));
+  assert.match(jobs[0].body, /테스트 일정 확인/);
+  await manage("manual", { job: jobs[0].id }, 400);
+  await manage("survey", { worker: "a" }, 400);
+  await manage("surveyBatch", request, 400);
+  await manage("cancelBatch", { batch: batch.id });
+  assert.ok(
+    store.read().jobs.every((j) => !j.body && j.status === "cancelled"),
+  );
+  assert.equal(
+    store.read().centers[0].workers[0].links.survey.digest,
+    "before",
+  );
+  const now = await manage("surveyBatch", { ...request, at: null });
+  const job = store
+    .read()
+    .jobs.find((j) => j.worker === "a" && j.batch === now.id);
+  const sms = await manage("manual", { job: job.id });
+  assert.equal(
+    store.read().centers[0].workers[0].links.survey.digest,
+    sha256(sms.body.split("/#").at(-1)),
+  );
+  await manage("cancelBatch", { batch: now.id });
+  assert.equal(
+    store.read().jobs.find((j) => j.id === job.id).status,
+    "unknown",
+  );
+  await manage("surveyBatch", { ...request, at: null }, 400);
+  await manage("retry", { job: job.id }, 400);
+  assert.equal(
+    renderNote("출근 요청", "{센터} {현장} {근무일} {시작}", c.name, s),
+    c.name + " " + s.site + " " + s.date + " " + s.start + "\n",
   );
 });

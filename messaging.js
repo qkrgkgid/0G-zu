@@ -1,0 +1,62 @@
+export const kinds = ["희망일", "출근 요청", "출근 확정", "출근 알림"];
+export function renderNote(kind, value, center, shift) {
+  if (!value || !kinds.includes(kind)) return "";
+  const variables = { 센터: center };
+  if (kind !== "희망일" && shift)
+    Object.assign(variables, {
+      근무일: shift.date,
+      시작: shift.start,
+      현장: shift.site,
+    });
+  if (
+    value.length > 120 ||
+    /[\u0000-\u0009\u000b-\u001f\u202a-\u202e\u2066-\u2069]|:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,}/i.test(
+      value,
+    )
+  )
+    throw Error("추가 문구는 링크 없이 120자까지 가능합니다.");
+  const result = value.replace(/\{([^{}]+)\}/g, (match, key) =>
+    Object.hasOwn(variables, key) ? variables[key] : match,
+  );
+  if (/[{}]/.test(result))
+    throw Error("사용할 수 있는 치환 항목을 확인하세요.");
+  return result + "\n";
+}
+
+export function messageCounts(jobs, now) {
+  const counts = {
+    sent: 0,
+    failed: 0,
+    unknown: 0,
+    sending: 0,
+    waiting: 0,
+    scheduled: 0,
+    expired: 0,
+    cancelled: 0,
+  };
+  for (const j of jobs) {
+    if (j.status === "queued")
+      counts[j.sendAt > now ? "scheduled" : "waiting"]++;
+    else if (j.created > now - 86400000 && Object.hasOwn(counts, j.status))
+      counts[j.status]++;
+  }
+  return counts;
+}
+
+export function batches(jobs, now) {
+  const groups = new Map();
+  for (const j of jobs) {
+    if (!j.batch) continue;
+    if (!groups.has(j.batch)) groups.set(j.batch, []);
+    groups.get(j.batch).push(j);
+  }
+  return [...groups].map(([id, items]) => ({
+    id,
+    at: items[0].sendAt || items[0].created,
+    count: items.length,
+    pending: items.filter((j) => j.status === "queued").length,
+    scheduled: items[0].sendAt > now,
+    failed: items.filter((j) => j.status === "failed" || j.status === "unknown")
+      .length,
+  }));
+}
