@@ -1,13 +1,22 @@
 import { quota, retryable } from "./phone.js";
 import { day } from "./domain.js";
 
-const dispatch = ["worker", "survey", "availability", "invite"];
-const field = ["checkin", "attend"];
+const dispatch = [
+  "worker",
+  "survey",
+  "availability",
+  "invite",
+  "candidates",
+  "importWorkers",
+];
+const field = ["checkin", "attend", "absence"];
 const payroll = ["close", "adjust", "paid", "payslip"];
 const manager = [
   ...dispatch,
   ...field,
   ...payroll,
+  "importShifts",
+  "editWorker",
   "rate",
   "shift",
   "cancel",
@@ -78,7 +87,7 @@ function operationalView(c, role) {
     for (const a of s.people) {
       if (!roster && a.status !== "확정") continue;
       workerIds.add(a.id);
-      const person = pick(a, ["id", "status"]);
+      const person = pick(a, ["id", "status", "absent"]);
       if (!roster)
         Object.assign(person, pick(a, ["actual", "closed", "checkin"]));
       if (role === "payroll")
@@ -93,6 +102,7 @@ function operationalView(c, role) {
       "id",
       "date",
       "site",
+      "operator",
       "start",
       "end",
       "breaks",
@@ -169,6 +179,7 @@ export function adminView(data, user) {
             "license",
             "memo",
             "age",
+            "revision",
             "gender",
           ]),
           phone: owner ? w.phone : mask(w.phone),

@@ -1,3 +1,4 @@
+import { stats } from "./staffing.js";
 import { settle, summary, weekInfo } from "./payroll.js";
 import { testPhone } from "./test-phone.js";
 import { execFileSync } from "node:child_process";
@@ -484,6 +485,8 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       "reissue",
       "center",
       "rate",
+      "importShifts",
+      "editWorker",
       "pair",
       "shift",
       "manual",
@@ -494,7 +497,10 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       assert.deepEqual(c.workers, [{ id: "w", name: "홍길동" }]);
       assert.deepEqual(view.jobs, []);
       await api("invite", 403);
+      await api("candidates", 403);
+      await api("importWorkers", 403);
     }
+    if (role !== "field") await api("absence", 403);
     if (role !== "payroll") {
       assert.doesNotMatch(
         JSON.stringify(view),
@@ -712,5 +718,160 @@ test("주휴 추정 상한, 주 경계 및 마감 상태별 집계", () => {
     draft: 230000,
     unpaid: 179000,
     paid: 230000,
+  });
+});
+
+test("일괄 등록 검증, 연락처 수정, 결원 보충 및 센터 간 중복 배정 차단", async (t) => {
+  const store = vault(":memory:", randomBytes(32).toString("hex"));
+  const password = "test-password-only";
+  const admin = account("admin", password);
+  store.add(admin);
+  const server = service(store).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  t.after(() => {
+    server.close();
+    store.close();
+  });
+  const root = "http://127.0.0.1:" + server.address().port;
+  let cookie = "",
+    token = "";
+  async function post(path, data, status = 200) {
+    const res = await fetch(root + path, {
+      method: "POST",
+      headers: {
+        cookie,
+        "Content-Type": "application/json",
+        authorization: "Bearer " + token,
+      },
+      body: JSON.stringify(data),
+    });
+    if (res.headers.has("set-cookie"))
+      cookie = res.headers.get("set-cookie").split(";")[0];
+    assert.equal(res.status, status, path);
+    return res.json();
+  }
+  await post("/login", { password, name: "admin", code: totp(admin.seed) });
+  const center = (await post("/admin/center", { name: "테스트" })).key;
+  const manage = (op, args = {}, status) =>
+    post("/admin/" + op, { center, ...args }, status);
+
+  const rows = ["01", "02", "03", "04"].map((n) => ({
+    name: "테스트" + n,
+    phone: "010-0000-00" + n,
+    age: "",
+    license: "",
+    gender: "",
+    memo: "",
+  }));
+  const repeated = await manage("importWorkers", { rows: [...rows, rows[0]] });
+  assert.equal(repeated.errors[0].row, 6);
+  await manage(
+    "importWorkers",
+    { rows: [...rows, rows[0]], commit: repeated.digest, approved: true },
+    400,
+  );
+  assert.equal(store.read().centers[0].workers.length, 0);
+  const preview = await manage("importWorkers", { rows });
+  await manage("importWorkers", {
+    rows,
+    commit: preview.digest,
+    approved: true,
+  });
+  await manage(
+    "importWorkers",
+    { rows, commit: preview.digest, approved: true },
+    400,
+  );
+  const [first, second, third, fourth] = store.read().centers[0].workers;
+  const edit = {
+    ...first,
+    worker: first.id,
+    revision: 0,
+    phone: "01000009999",
+  };
+  await manage("editWorker", edit, 400);
+  await manage("editWorker", { ...edit, verified: true });
+  await manage("editWorker", { ...edit, verified: true }, 400);
+  const local = new Date(Date.now() + 9 * 3600000 - 60000).toISOString();
+  const date = local.slice(0, 10);
+  const end = new Date(Date.now() + 10 * 3600000).toISOString().slice(11, 16);
+  const shifts = [
+    {
+      operator: "운영",
+      site: "현장",
+      start: local.slice(11, 16),
+      end,
+      breaks: "",
+      holiday: "아니오",
+      date,
+      count: "2",
+      employer: "고용",
+      signer: "대표",
+      conditions: "금요일 지급",
+    },
+  ];
+  const result = await manage("importShifts", { rows: shifts });
+  assert.deepEqual(result.errors, []);
+  await manage("importShifts", {
+    rows: shifts,
+    approved: true,
+    commit: result.digest,
+  });
+  const d = store.read(),
+    c = d.centers[0],
+    shift = c.shifts[0].id;
+  assert.equal(c.shifts[0].hourly, c.rate.hourly);
+  for (const w of c.workers) w.days[date] = "가능";
+  c.shifts[0].people.push({
+    id: first.id,
+    status: "확정",
+    contract: { digest: "saved" },
+  });
+  d.centers.push({
+    id: "B",
+    name: "다른 센터",
+    workers: [fourth],
+    shifts: [
+      {
+        ...c.shifts[0],
+        id: "other",
+        people: [{ id: fourth.id, status: "확정" }],
+      },
+    ],
+  });
+  store.save(d);
+  const args = { shift, worker: first.id, absent: true, reason: "연락 확인" };
+  await manage("absence", args);
+  await manage("checkin", { shift, worker: first.id, start: "09:01" }, 400);
+  assert.deepEqual(
+    (await manage("candidates", { shift })).candidates.map((x) => x.id),
+    [second.id, third.id],
+  );
+  await manage("invite", { shift, workers: [second.id, fourth.id] }, 400);
+  assert.equal(store.read().jobs.length, 0);
+  await manage("invite", { shift, workers: [second.id, third.id] });
+  assert.equal(store.read().jobs.length, 2);
+  await manage("absence", { ...args, absent: false }, 400);
+  assert.equal(
+    store.read().centers[0].shifts[0].people[0].contract.digest,
+    "saved",
+  );
+});
+
+test("야간 지각과 조퇴 동시 판정 및 결근·미입력 구분", () => {
+  const people = [
+    { actual: { start: "00:10", end: "05:30" }, pay: { work: 320 } },
+    { absent: true },
+    {},
+    { status: "거절" },
+  ].map((a, i) => ({ status: "확정", id: String(i), ...a }));
+  const { all } = stats([{ start: "23:50", end: "06:00", people }]);
+  assert.deepEqual(all, {
+    total: 3,
+    present: 1,
+    absent: 1,
+    late: 1,
+    early: 1,
+    minutes: 320,
   });
 });

@@ -1,3 +1,4 @@
+import Excel from "exceljs";
 import { testPhone } from "./test-phone.js";
 import { account, vault, totp } from "./security.js";
 import { randomBytes } from "node:crypto";
@@ -21,12 +22,14 @@ try {
     viewport: { width: 375, height: 820 },
   });
   const errors = [];
+  const imported = Promise.withResolvers();
   for (const p of [admin, mobile]) {
     p.setDefaultTimeout(10000);
     p.on("pageerror", (e) => errors.push(e.message));
     p.on("dialog", async (d) => {
       console.log(d.message());
       await d.accept();
+      if (p === admin && d.message() === "1건 등록 완료") imported.resolve();
     });
   }
   const click = (p, name) =>
@@ -210,6 +213,28 @@ try {
   const payslip = admin.waitForEvent("download");
   await button("급여명세서 PDF");
   assert.equal(await (await payslip).failure(), null);
+  await button("닫기");
+  await button("구직자");
+  await button("구직자 엑셀");
+  const save = admin.waitForEvent("download");
+  await button("엑셀 양식 받기");
+  const book = new Excel.Workbook();
+  await book.xlsx.readFile(await (await save).path());
+  book.worksheets[0].addRow(["엑셀등록", "01012349998", "", "", "", ""]);
+  await admin.locator("input[type=file]").setInputFiles({
+    name: "workers.xlsx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  await admin.getByRole("dialog").locator("input[type=checkbox]").check();
+  await button("일괄 등록");
+  const timeout = setTimeout(
+    () => imported.reject(Error("등록 완료 알림 대기 시간 초과")),
+    10000,
+  );
+  await imported.promise.finally(() => clearTimeout(timeout));
+  await admin.locator("strong", { hasText: "엑셀등록" }).first().waitFor();
   assert.deepEqual(errors, []);
   console.log("관리자·모바일 통합 시나리오 통과");
 } finally {

@@ -1,3 +1,4 @@
+import { available, reserved, vacancies } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
 import { authenticate, disconnect, issue, report, retryable } from "./phone.js";
 import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
@@ -28,6 +29,7 @@ const rates = z.object({
 });
 const shift = hours.merge(rates).extend({
   site: str,
+  operator: str.optional(),
   holiday: z.boolean().default(false),
   date: z.iso.date(),
   count: z.number().int().min(1).max(500),
@@ -91,6 +93,10 @@ export function service(store, origin = "http://localhost:3000") {
       return res.sendStatus(403);
     next();
   });
+  app.use(
+    ["/admin/importWorkers", "/admin/importShifts"],
+    express.json({ limit: "512kb" }),
+  );
   app.use(express.json({ limit: "64kb" }));
   app.use(express.static("public"));
   app.get("/", (_, res) => res.sendFile("index.html", { root: process.cwd() }));
@@ -340,6 +346,116 @@ export function service(store, origin = "http://localhost:3000") {
       };
       return origin + "/#" + key;
     }
+    function shiftEnd(s) {
+      return (windowOf(s)[1] - 540) * minute;
+    }
+    function blockedPhones(s) {
+      const busy = new Set();
+      for (const center of d.centers) {
+        const phones = new Map(center.workers.map((w) => [w.id, w.phone]));
+        for (const other of center.shifts)
+          if (overlap(s, other)) {
+            for (const a of other.people)
+              if (reserved(a)) busy.add(phones.get(a.id));
+          }
+      }
+      return busy;
+    }
+    function importRows(isWorker) {
+      const rows = z
+        .array(z.record(z.string(), z.string()))
+        .min(1)
+        .max(200)
+        .parse(b.rows);
+      const signature = (x) =>
+        JSON.stringify([
+          x.operator || x.employer,
+          x.site,
+          x.date,
+          x.start,
+          x.end,
+        ]);
+      const existing = new Set(
+        isWorker ? c.workers.map((w) => w.phone) : c.shifts.map(signature),
+      );
+      const items = [],
+        errors = [];
+      for (const [index, row] of rows.entries()) {
+        try {
+          const x = isWorker
+            ? worker.parse({
+                ...row,
+                phone: row.phone
+                  ?.replace(/[- ]/g, "")
+                  .replace(/^10(\d{8})$/, "010$1"),
+              })
+            : shift.parse({
+                ...c.rate,
+                ...{
+                  operator: row.operator,
+                  site: row.site,
+                  date: row.date,
+                  start: row.start,
+                  end: row.end,
+                  breaks: row.breaks,
+                  count: Number(row.count),
+                  employer: row.employer,
+                  signer: row.signer,
+                  conditions: row.conditions,
+                  holiday: row.holiday === "예",
+                },
+              });
+          if (!isWorker) {
+            check(
+              ["", "예", "아니오"].includes(row.holiday),
+              "휴일은 예 또는 아니오로 입력하세요.",
+            );
+            pay(x, x);
+          }
+          const key = isWorker ? x.phone : signature(x);
+          check(
+            !existing.has(key),
+            isWorker ? "연락처 중복" : "운영사·현장·시간 중복",
+          );
+          existing.add(key);
+          items.push(x);
+        } catch (e) {
+          errors.push({
+            row: index + 2,
+            message:
+              e instanceof z.ZodError
+                ? "입력 확인 · " + e.issues[0].path[0]
+                : e.message,
+          });
+        }
+      }
+      const digest = hash(JSON.stringify([c.id, op, items]));
+      if (!b.commit)
+        return {
+          errors,
+          digest,
+          count: items.length,
+          rate: isWorker ? undefined : c.rate,
+        };
+      check(
+        !errors.length && digest === b.commit,
+        "자료가 변경되었습니다. 다시 검토하세요.",
+      );
+      check(b.approved === true, "등록 승인이 필요합니다.");
+      for (const x of items) {
+        if (isWorker) c.workers.push({ ...x, id: id(), days: {} });
+        else
+          c.shifts.unshift({
+            ...x,
+            id: id(),
+            people: [],
+            approval: { by: req.user.name, at: Date.now() },
+          });
+      }
+      audit(req.user.name, op, c.id, items.length);
+      save(d);
+      return { count: items.length };
+    }
     let response = {};
     switch (op) {
       case "document":
@@ -355,7 +471,7 @@ export function service(store, origin = "http://localhost:3000") {
         );
         if (op === "amend") {
           check(
-            !a.change && !a.closed && b.approved === true,
+            !a.absent && !a.change && !a.closed && b.approved === true,
             "진행 중인 변경계약 또는 마감 여부를 확인하세요.",
           );
           const conditions = note.min(1).parse(b.conditions);
@@ -442,6 +558,77 @@ export function service(store, origin = "http://localhost:3000") {
         });
         c.rate = rates.parse(b);
         break;
+      case "importWorkers":
+        return res.json(importRows(true));
+      case "importShifts":
+        return res.json(importRows(false));
+      case "editWorker": {
+        const w = person();
+        check(
+          (w.revision || 0) === b.revision,
+          "수정된 정보입니다. 다시 확인하세요.",
+        );
+        const profile = worker
+          .pick({
+            name: true,
+            age: true,
+            license: true,
+            gender: true,
+            memo: true,
+          })
+          .parse(b);
+        const phone = b.phone ? worker.shape.phone.parse(b.phone) : w.phone;
+        if (phone !== w.phone) {
+          check(
+            req.user.center === null && b.verified === true,
+            "총괄 관리자의 본인 확인이 필요합니다.",
+          );
+          check(
+            !c.workers.some((x) => x.phone === phone),
+            "이미 등록된 번호입니다.",
+          );
+          check(
+            !d.jobs.some(
+              (j) =>
+                j.center === c.id &&
+                j.phone === w.phone &&
+                j.status === "sending",
+            ),
+            "발송 처리 중입니다.",
+          );
+          check(
+            !c.shifts.some((s) =>
+              s.people.some((a) => a.id === w.id && a.status === "요청"),
+            ),
+            "출근 요청 응답 대기 중입니다.",
+          );
+          for (const s of c.shifts)
+            if (s.people.some((a) => a.id === w.id && reserved(a)))
+              check(
+                !blockedPhones(s).has(phone),
+                "변경할 번호의 다른 근무와 시간이 겹칩니다.",
+              );
+          for (const j of d.jobs)
+            if (
+              j.center === c.id &&
+              j.phone === w.phone &&
+              ["queued", "failed"].includes(j.status)
+            ) {
+              j.status = "cancelled";
+              j.body = "";
+            }
+          delete w.links;
+        }
+        if (profile.name !== w.name)
+          check(
+            !c.shifts.some((s) =>
+              s.people.some((a) => a.id === w.id && (a.contract || a.closed)),
+            ),
+            "계약 또는 마감 이력이 있는 이름은 변경할 수 없습니다.",
+          );
+        Object.assign(w, profile, { phone, revision: b.revision + 1 });
+        break;
+      }
       case "worker": {
         const x = worker.parse(b);
         check(
@@ -486,62 +673,114 @@ export function service(store, origin = "http://localhost:3000") {
         });
         break;
       }
+      case "candidates": {
+        const s = schedule(),
+          busy = blockedPhones(s);
+        if (shiftEnd(s) <= Date.now()) return res.json({ candidates: [] });
+        const current = new Set(
+          s.people.filter((a) => a.status !== "만료").map((a) => a.id),
+        );
+        const experienced = new Set(
+          c.shifts
+            .filter((x) => x.site === s.site && x.date < s.date)
+            .flatMap((x) => x.people.filter((a) => a.actual).map((a) => a.id)),
+        );
+        const candidates = c.workers
+          .filter(
+            (w) => !current.has(w.id) && available(w, s) && !busy.has(w.phone),
+          )
+          .map((w) => ({ id: w.id, experienced: experienced.has(w.id) }))
+          .sort((a, b) => Number(b.experienced) - Number(a.experienced));
+        return res.json({ candidates });
+      }
       case "invite": {
-        const w = person(),
+        const s = schedule(),
+          busy = blockedPhones(s);
+        check(shiftEnd(s) > Date.now(), "이미 종료된 근무입니다.");
+        const ids = z
+          .array(str)
+          .min(1)
+          .max(100)
+          .parse(b.workers ?? [b.worker]);
+        check(ids.length === new Set(ids).size, "선택한 명단이 중복됩니다.");
+        check(vacancies(s) >= ids.length, "남은 정원을 확인하세요.");
+        for (const key of ids) {
+          const w = get(c.workers, key);
+          check(
+            !s.people.some((a) => a.id === key && a.status !== "만료"),
+            "이미 요청한 구직자입니다.",
+          );
+          check(available(w, s), "가능 일정을 다시 확인하세요.");
+          check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
+          busy.add(w.phone);
+          const until = Math.min(shiftEnd(s), Date.now() + 120 * minute);
+          s.people = s.people.filter((a) => a.id !== w.id);
+          s.people.push({ id: w.id, status: "요청", until });
+          enqueue(
+            d,
+            c,
+            w,
+            "출근 요청",
+            "[" +
+              c.name +
+              "] " +
+              terms(s) +
+              "\n근무 종료 전 최대 2시간 내 수락 후 계약 내용을 확인하고 서명해 주세요. " +
+              link(w, s.id),
+            until,
+          );
+        }
+        response = { count: ids.length };
+        break;
+      }
+      case "absence": {
+        const a = entry(),
           s = schedule();
         check(
-          s.people.filter((a) => ["요청", "확정"].includes(a.status)).length <
-            s.count,
-          "정원이 찼습니다.",
+          a.status === "확정" && !a.actual && !a.checkin && !a.closed,
+          "출근 또는 정산 상태를 확인하세요.",
         );
-        check(
-          !s.people.some((a) => a.id === w.id && a.status !== "만료"),
-          "이미 요청한 구직자입니다.",
-        );
-        check(
-          [
-            "가능",
-            interval(s.start, s.end)[0] >= 1080 ||
-            interval(s.start, s.end)[0] < 360
-              ? "야간"
-              : "주간",
-          ].includes(w.days[s.date]),
-          "해당 일자는 출근 가능으로 등록되지 않았습니다.",
-        );
-        for (const center of d.centers)
-          for (const other of center.shifts) {
-            if (overlap(s, other))
-              check(
-                !other.people.some(
-                  (a) =>
-                    ["요청", "확정"].includes(a.status) &&
-                    get(center.workers, a.id).phone === w.phone,
-                ),
-                "다른 근무와 시간이 겹칩니다.",
-              );
-          }
-        const until = Date.now() + 120 * minute;
-        s.people = s.people.filter((a) => a.id !== w.id);
-        s.people.push({ id: w.id, status: "요청", until });
-        enqueue(
-          d,
-          c,
-          w,
-          "출근 요청",
-          "[" +
-            c.name +
-            "] " +
-            terms(s) +
-            "\n2시간 내 수락 후 계약 내용을 확인하고 서명해 주세요. " +
-            link(w, s.id),
-          until,
-        );
+        const absent = z.boolean().parse(b.absent);
+        check(absent !== !!a.absent, "이미 처리된 상태입니다.");
+        if (absent)
+          check(
+            Date.parse(s.date + "T" + s.start + ":00+09:00") <= Date.now(),
+            "근무 시작 이후 결근을 기록하세요.",
+          );
+        else
+          check(
+            vacancies(s) > 0 && !blockedPhones(s).has(person().phone),
+            "정원과 중복 근무를 확인하세요.",
+          );
+        if (absent) {
+          const w = person(),
+            digest = w.links?.[s.id]?.digest;
+          for (const j of d.jobs)
+            if (
+              j.center === c.id &&
+              j.phone === w.phone &&
+              ["출근 요청", "출근 확정"].includes(j.kind) &&
+              ["queued", "failed"].includes(j.status) &&
+              hash(j.body.split("/#").at(-1)) === digest
+            ) {
+              j.status = "cancelled";
+              j.body = "";
+            }
+        }
+        a.absent = absent;
+        a.absenceLog ??= [];
+        a.absenceLog.push({
+          absent,
+          reason: str.parse(b.reason),
+          at: Date.now(),
+          by: req.user.name,
+        });
         break;
       }
       case "checkin": {
         const a = entry();
         check(
-          a.status === "확정" && !a.checkin && !a.actual,
+          a.status === "확정" && !a.absent && !a.checkin && !a.actual,
           "이미 처리되었습니다.",
         );
         a.checkin = time.parse(b.start);
@@ -552,7 +791,7 @@ export function service(store, origin = "http://localhost:3000") {
         const a = entry(),
           s = schedule();
         check(
-          !a.closed && a.status === "확정",
+          !a.closed && !a.absent && a.status === "확정",
           "확정 상태와 마감 여부를 확인하세요.",
         );
         const actual = hours.parse(b);
@@ -676,7 +915,14 @@ export function service(store, origin = "http://localhost:3000") {
       default:
         throw Error("지원하지 않는 작업입니다.");
     }
-    audit(req.user.name, op, c.id, b.worker || b.job || b.shift);
+    audit(
+      req.user.name,
+      op,
+      c.id,
+      op === "invite"
+        ? { shift: b.shift, workers: b.workers ?? [b.worker] }
+        : b.worker || b.job || b.shift,
+    );
     save(d);
     res.json(response);
   });
@@ -803,6 +1049,7 @@ export function service(store, origin = "http://localhost:3000") {
         const expected = draft(s, a);
         check(
           a.status === "확정" &&
+            !a.absent &&
             (!a.contract || a.change) &&
             access.verified &&
             b.proposal === expected.digest &&
@@ -898,14 +1145,19 @@ export function service(store, origin = "http://localhost:3000") {
           const a = get(s.people, w.id);
           const { status, contract, previous } = a;
           const proposal =
-            status === "확정" && (!contract || a.change)
+            status === "확정" && !a.absent && (!contract || a.change)
               ? draft(s, a)
               : undefined;
           return {
             id: s.id,
             text: proposal?.text || contract?.text || terms(s),
             proposal,
-            entry: { status, contract, previous, closed: !!a.closed },
+            entry: {
+              status: a.absent ? "결근" : status,
+              contract,
+              previous,
+              closed: !!a.closed,
+            },
           };
         }),
     });

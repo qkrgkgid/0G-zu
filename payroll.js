@@ -14,7 +14,7 @@ export function indexWeeks(shifts) {
   for (const s of shifts) {
     const planned = Math.min(480, pay(s, s).work);
     for (const a of s.people) {
-      if (a.status !== "확정") continue;
+      if (a.status !== "확정" || a.absent) continue;
       const k = key(s, a.id);
       const row = weeks.get(k) ?? {
         scheduled: 0,

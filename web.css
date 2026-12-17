@@ -398,3 +398,56 @@ pre {
     display: none;
   }
 }
+
+.grid-scroll {
+  max-height: 350px;
+  overflow: auto;
+  margin: 16px 0;
+  border: 1px solid #dae4ea;
+  border-radius: 10px;
+}
+.grid-scroll table {
+  width: 100%;
+  border-spacing: 0;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 14px;
+}
+.grid-scroll th,
+.grid-scroll td {
+  padding: 9px;
+  border-bottom: 1px solid #dde5ed;
+  background: #fff;
+}
+.grid-scroll th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #f2f6fa;
+}
+.grid-scroll thead th {
+  top: 0;
+  left: auto;
+  z-index: 2;
+}
+.grid-scroll thead th:first-child {
+  left: 0;
+  z-index: 3;
+}
+.grid-scroll td[data-day="가능"],
+.grid-scroll td[data-day="주간"] {
+  background: #e1f6ee;
+  color: #076955;
+}
+.grid-scroll td[data-day="야간"] {
+  background: #e7ebff;
+  color: #304596;
+}
+details summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+}
+[role="alert"] {
+  color: #9a3412;
+}

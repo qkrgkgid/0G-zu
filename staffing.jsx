@@ -1,0 +1,366 @@
+import React, { useState, useEffect } from "react";
+import { day, won } from "./domain.js";
+import { stats, vacancies } from "./staffing.js";
+
+const workers = {
+  name: "이름",
+  phone: "연락처",
+  license: "자격증",
+  memo: "메모",
+  age: "나이",
+  gender: "성별",
+};
+const shifts = {
+  operator: "운영사",
+  date: "근무일",
+  site: "현장·직무",
+  count: "필요인원",
+  start: "출근",
+  end: "퇴근",
+  breaks: "휴게",
+  holiday: "휴일",
+  employer: "사업주",
+  signer: "승인자",
+  conditions: "근로조건",
+};
+function workbook(fields, file) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("/sheet-worker.js");
+    function stop() {
+      clearTimeout(timer);
+      worker.terminate();
+    }
+    const timer = setTimeout(() => {
+      stop();
+      reject(Error("파일 처리 시간 초과"));
+    }, 15000);
+    worker.onmessage = ({ data }) => {
+      stop();
+      if (data.error) reject(Error(data.error));
+      else resolve(data);
+    };
+    worker.onerror = () => {
+      stop();
+      reject(Error("엑셀 처리 실패"));
+    };
+    worker.postMessage({ fields, file });
+  });
+}
+
+export function Bulk({ center, people, call, run }) {
+  const [preview, set] = useState(null),
+    [busy, lock] = useState(false),
+    [error, fail] = useState("");
+  const rate = preview?.rate || center.rate;
+  const fields = people ? workers : shifts,
+    op = people ? "importWorkers" : "importShifts";
+  async function load(file) {
+    lock(true);
+    fail("");
+    try {
+      const { bytes, rows } = await workbook(fields, file);
+      if (!file) {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([bytes]));
+        a.download = people ? "workers.xlsx" : "shifts.xlsx";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        return;
+      }
+      const result = await call("admin/" + op, { center: center.id, rows });
+      set({ ...result, rows });
+    } catch (e) {
+      fail(e.message);
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <>
+      <button className="ghost" disabled={busy} onClick={() => load()}>
+        엑셀 양식 받기
+      </button>
+      <p>첫 시트 · 최대 200건 · 1MB 이내 .xlsx</p>
+      {people ? (
+        <p>
+          이름과 연락처는 필수입니다. 나이·성별은 수집 근거가 있을 때만
+          입력하세요.
+        </p>
+      ) : (
+        <>
+          <p>
+            근무일 YYYY-MM-DD · 시간 HH:MM · 휴게 12:00-13:00 · 휴일 예/아니오
+          </p>
+          <p>
+            모든 행에 센터 기본 단가 적용 · 시급 {won(rate.hourly)}, 식대{" "}
+            {won(rate.meal)}, 교통비 {won(rate.transport || 0)}, 기타수당{" "}
+            {won(rate.allowance || 0)}, 고정 야간 {won(rate.fixed)}, 가산{" "}
+            {rate.premium ? "적용" : "없음"}
+          </p>
+        </>
+      )}
+      <input
+        aria-label="엑셀 파일"
+        disabled={busy}
+        type="file"
+        accept=".xlsx"
+        onChange={(e) => {
+          const f = e.target.files[0];
+          set(null);
+          e.target.value = "";
+          if (f) load(f);
+        }}
+      />
+      {busy && <p>검토 중…</p>}
+      {error && <p role="alert">{error}</p>}
+      {preview && (
+        <>
+          <h3>
+            등록 가능 {preview.count}건 · 오류 {preview.errors.length}건
+          </h3>
+          {preview.errors.map((x) => (
+            <p key={x.row} role="alert">
+              {x.row}행 · {x.message}
+            </p>
+          ))}
+          <div className="grid-scroll">
+            <table>
+              <thead>
+                <tr>
+                  {Object.values(fields).map((x) => (
+                    <th key={x}>{x}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {preview.rows.map((r, i) => (
+                  <tr key={i}>
+                    {Object.keys(fields).map((k) => (
+                      <td key={k}>
+                        {k === "phone"
+                          ? r[k]
+                              .replace(/[^0-9]/g, "")
+                              .replace(/\d{4}(?=\d{4}$)/, "****")
+                          : r[k]}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!preview.errors.length && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                lock(true);
+                try {
+                  await run(
+                    op,
+                    {
+                      rows: preview.rows,
+                      commit: preview.digest,
+                      approved: true,
+                    },
+                    preview.count + "건 등록 완료",
+                  );
+                } finally {
+                  lock(false);
+                }
+              }}
+            >
+              <label>
+                <input type="checkbox" required />
+                {people
+                  ? "등록 대상과 개인정보 수집 근거를 확인했습니다."
+                  : "권한자로서 각 근무조의 단가와 근로조건을 승인합니다."}
+              </label>
+              <button disabled={busy}>일괄 등록</button>
+            </form>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+export function Schedule({ c, edit }) {
+  const dates = Array.from({ length: 14 }, (_, i) => day(i));
+  return (
+    <details>
+      <summary>2주 출근 가능 일정표</summary>
+      <p>날짜별 가능 인원입니다. 이름을 눌러 희망일을 수정하세요.</p>
+      <div className="grid-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>구직자</th>
+              {dates.map((d) => (
+                <th key={d}>
+                  {d.slice(5)}
+                  <br />
+                  {
+                    c.workers.filter((w) =>
+                      ["주간", "야간", "가능"].includes(w.days[d]),
+                    ).length
+                  }
+                  명
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {c.workers.map((w) => (
+              <tr key={w.id}>
+                <th>
+                  <button className="ghost" onClick={() => edit(w.id)}>
+                    {w.name} · {w.phone.slice(-4)}
+                  </button>
+                </th>
+                {dates.map((d) => (
+                  <td key={d} data-day={w.days[d]}>
+                    {w.days[d] || "미정"}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+export function Candidates({ c, s, call, run }) {
+  const [list, set] = useState([]),
+    [selected, pick] = useState([]),
+    [message, info] = useState("조회 중…"),
+    [busy, lock] = useState(false);
+  const left = vacancies(s),
+    max = Math.min(left, 100);
+  useEffect(() => {
+    let active = true;
+    call("admin/candidates", { center: c.id, shift: s.id })
+      .then((r) => {
+        if (active) {
+          set(r.candidates);
+          info("");
+        }
+      })
+      .catch((e) => info(e.message));
+    return () => {
+      active = false;
+    };
+  }, [c.id, s.id, call]);
+  const people = new Map(c.workers.map((w) => [w.id, w]));
+  async function invite(ids) {
+    if (!confirm(ids.length + "명에게 출근 요청 문자를 등록할까요?")) return;
+    lock(true);
+    try {
+      await run(
+        "invite",
+        { shift: s.id, workers: ids },
+        ids.length + "명 출근 요청을 대기열에 추가했습니다.",
+      );
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <>
+      <p>
+        추가 요청 가능 {left}명 · 근무 종료 전 최대 2시간 응답 대기 · 한 번에
+        최대 100명
+      </p>
+      <h3>배정 및 응답</h3>
+      {s.people.map((a) => (
+        <div key={a.id} className="line">
+          <strong>{people.get(a.id)?.name}</strong>
+          {a.absent ? "결근" : a.status}
+        </div>
+      ))}
+      <h3>대체 인력 후보 {list.length}명</h3>
+      <small>희망 시간과 중복 근무 확인 · 같은 현장 근무 경험자 우선</small>
+      {message && <p>{message}</p>}
+      {max > 0 && (
+        <div className="actions">
+          <button
+            className="ghost"
+            onClick={() =>
+              pick(selected.length ? [] : list.slice(0, max).map((x) => x.id))
+            }
+          >
+            {selected.length ? "선택 해제" : "정원만큼 선택"}
+          </button>
+          <button
+            disabled={busy || !selected.length || selected.length > max}
+            onClick={() => invite(selected)}
+          >
+            선택 {selected.length}명 요청
+          </button>
+        </div>
+      )}
+      {list.map(({ id, experienced }) => {
+        const w = people.get(id);
+        if (!w) return null;
+        const on = selected.includes(id);
+        return (
+          <div className="line" key={id}>
+            <label>
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={!on && selected.length >= max}
+                onChange={() =>
+                  pick(
+                    on ? selected.filter((k) => k !== id) : [...selected, id],
+                  )
+                }
+              />{" "}
+              {w.name} · {w.phone.slice(-4)}
+              <small>
+                {experienced ? "동일 현장 경험 · " : ""}
+                {w.license}
+              </small>
+            </label>
+            <button disabled={busy || !max} onClick={() => invite([id])}>
+              출근 요청
+            </button>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function Statistics({ shifts, person }) {
+  const { all, workers } = stats(shifts);
+  function rate(row) {
+    const n = row.present + row.absent;
+    return n ? ((100 * row.present) / n).toFixed(1) + "%" : "미집계";
+  }
+  return (
+    <details>
+      <summary>
+        출근율 {rate(all)} · 지각 {all.late} · 결근 {all.absent} · 조퇴{" "}
+        {all.early}
+      </summary>
+      <p>
+        출근 {all.present}건 / 출근·결근 기록 {all.present + all.absent}건 ·
+        미입력 {all.total - all.present - all.absent}건 제외
+      </p>
+      {workers.map((row) => (
+        <details key={row.id}>
+          <summary>
+            {person(row.id).name} · {rate(row)} · 실근무 {row.minutes}분
+          </summary>
+          {row.history.map((x, i) => (
+            <p key={i}>
+              {x.date} · {x.site} · {x.labels.join(" / ")}
+            </p>
+          ))}
+        </details>
+      ))}
+    </details>
+  );
+}

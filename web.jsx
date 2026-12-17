@@ -1,3 +1,5 @@
+import { Bulk, Schedule, Candidates, Statistics } from "./staffing.jsx";
+import { attendance } from "./staffing.js";
 import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -541,7 +543,7 @@ function Admin() {
   }
   const total = shifts.reduce((n, s) => n + s.count, 0);
   const people = shifts.flatMap((s) => s.people);
-  const confirmed = people.filter((a) => a.status === "확정");
+  const confirmed = people.filter((a) => a.status === "확정" && !a.absent);
   const waiting = people.filter((a) => a.status === "요청").length;
   const online = Date.now() - c.seen < 30000;
   const w = c.workers.find((w) => w.id === modal?.worker);
@@ -630,12 +632,25 @@ function Admin() {
             <h1>{title(page)}</h1>
           </div>
           {page === 0 && !dispatch ? (
-            <button onClick={() => action("근무조 등록")}>
-              <Plus />
-              근무조 등록
-            </button>
+            <div className="actions">
+              <button
+                className="ghost"
+                onClick={() => action("운영사 TO 엑셀")}
+              >
+                운영사 TO 엑셀
+              </button>
+              <button onClick={() => action("근무조 등록")}>
+                <Plus />
+                근무조 등록
+              </button>
+            </div>
           ) : page === 1 ? (
-            newWorker
+            <div className="actions">
+              <button className="ghost" onClick={() => action("구직자 엑셀")}>
+                구직자 엑셀
+              </button>
+              {newWorker}
+            </div>
           ) : page === 2 && data.owner ? (
             <button onClick={() => action("엑셀 다운로드")}>
               <Download />
@@ -707,11 +722,16 @@ function Admin() {
                   </section>
                 )}
                 {shifts.map((s) => {
-                  const n = s.people.filter((a) => a.status === "확정").length;
+                  const n = s.people.filter(
+                    (a) => a.status === "확정" && !a.absent,
+                  ).length;
                   return (
                     <section key={s.id}>
                       <header>
-                        <h2>{s.site}</h2>
+                        <h2>
+                          {s.operator && s.operator + " · "}
+                          {s.site}
+                        </h2>
                         <span>
                           {n} / {s.count}명 확정
                         </span>
@@ -785,6 +805,10 @@ function Admin() {
         )}
         {page === 1 && (
           <section>
+            <Schedule
+              c={c}
+              edit={(worker) => action("희망일 입력", { worker })}
+            />
             <input
               type="search"
               placeholder="이름, 전화번호, 자격증 검색"
@@ -803,6 +827,19 @@ function Admin() {
                   w.name + " · " + (w.days[date] || "미정"),
                   [w.phone, w.license, w.memo].filter(Boolean).join(" · "),
                   <>
+                    {!dispatch && (
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          action("구직자 수정", {
+                            worker: w.id,
+                            revision: w.revision || 0,
+                          })
+                        }
+                      >
+                        수정
+                      </button>
+                    )}
                     <button
                       className="ghost"
                       onClick={() => action("희망일 입력", { worker: w.id })}
@@ -875,7 +912,10 @@ function Admin() {
                   {won(confirmed.reduce((n, a) => n + (a.pay?.total || 0), 0))}
                 </h2>
               )}
-              {!confirmed.length && <p>확정된 근무자가 없습니다.</p>}
+              {!field && <Statistics shifts={shifts} person={person} />}
+              {!people.some((x) => x.status === "확정") && (
+                <p>확정된 근무자가 없습니다.</p>
+              )}
               {shifts.map((s) =>
                 s.people
                   .filter((a) => a.status === "확정")
@@ -897,7 +937,9 @@ function Admin() {
                           ? a.actual.start + " ~ " + a.actual.end
                           : a.checkin
                             ? "출근 " + a.checkin
-                            : "근태 미입력",
+                            : null,
+                        attendance(s, a).join(" · "),
+                        a.absent && a.absenceLog?.at(-1)?.reason,
                         a.needsReview && "재검토 필요",
                         a.pay && "지급액 " + won(a.pay.net ?? a.pay.total),
                         weeklyLabel(s, a),
@@ -918,7 +960,20 @@ function Admin() {
                             {a.change ? "재서명 대기" : "계약 관리"}
                           </button>
                         )}
-                        {!payroll && !a.checkin && (
+                        {!payroll && !a.checkin && !a.actual && !a.closed && (
+                          <button
+                            className="ghost"
+                            onClick={() =>
+                              action(a.absent ? "결근 취소" : "결근 기록", {
+                                worker: a.id,
+                                shift: s.id,
+                              })
+                            }
+                          >
+                            {a.absent ? "결근 취소" : "결근 기록"}
+                          </button>
+                        )}
+                        {!payroll && !a.absent && !a.checkin && (
                           <button
                             onClick={() =>
                               action("출근 기록", { worker: a.id, shift: s.id })
@@ -927,7 +982,7 @@ function Admin() {
                             출근
                           </button>
                         )}
-                        {(!payroll || a.pay) && (
+                        {!a.absent && (!payroll || a.pay) && (
                           <button
                             className="ghost"
                             onClick={() =>
@@ -1253,25 +1308,75 @@ function Admin() {
               <Field title="관리자 비밀번호" name="password" type="password" />
             </Form>
           )}
-          {modal.kind === "구직자 등록" && (
+          {["구직자 엑셀", "운영사 TO 엑셀"].includes(modal.kind) && (
+            <Bulk
+              center={c}
+              people={modal.kind === "구직자 엑셀"}
+              call={call}
+              run={run}
+            />
+          )}
+          {["결근 기록", "결근 취소"].includes(modal.kind) && (
             <Form
               submit={(v) =>
-                run("worker", { ...v, phone: v.phone.replace(/-/g, "") })
+                run("absence", {
+                  ...v,
+                  worker: w.id,
+                  shift: s.id,
+                  absent: modal.kind === "결근 기록",
+                })
               }
             >
-              <Field name="name" title="이름" />
+              <p>
+                {w.name} · {s.date} · {s.site}
+              </p>
+              <Field title="사유" name="reason" />
+            </Form>
+          )}
+          {["구직자 등록", "구직자 수정"].includes(modal.kind) && (
+            <Form
+              submit={(v) =>
+                run(w ? "editWorker" : "worker", {
+                  ...v,
+                  worker: w?.id,
+                  revision: modal.revision,
+                  verified: !!v.verified,
+                  phone: v.phone?.replace(/[- ]/g, ""),
+                })
+              }
+            >
+              <Field name="name" title="이름" value={w?.name} />
+              {(!w || data.owner) && (
+                <Field
+                  name="phone"
+                  type="tel"
+                  title="휴대폰"
+                  placeholder="01012345678"
+                  value={w?.phone}
+                />
+              )}
+              {w && data.owner && (
+                <label>
+                  <input type="checkbox" name="verified" /> 번호 변경 시 본인
+                  확인 완료 · 기존 링크와 대기 문자가 취소됩니다.
+                </label>
+              )}
               <Field
-                name="phone"
-                type="tel"
-                title="휴대폰"
-                placeholder="01012345678"
+                name="license"
+                title="자격증"
+                optional
+                value={w?.license}
               />
-              <Field name="license" title="자격증" optional />
-              <Field name="memo" title="희망 직무 · 메모" optional />
+              <Field
+                name="memo"
+                title="희망 직무 · 메모"
+                optional
+                value={w?.memo}
+              />
               <details>
                 <summary>선택 정보 · 수집 근거 확인 후 입력</summary>
-                <Field name="age" title="나이" optional />
-                <Field name="gender" title="성별" optional />
+                <Field name="age" title="나이" optional value={w?.age} />
+                <Field name="gender" title="성별" optional value={w?.gender} />
               </details>
             </Form>
           )}
@@ -1284,10 +1389,16 @@ function Admin() {
           {modal.kind === "근무조 등록" && (
             <Form
               submit={(v) =>
-                run("shift", { ...asRates(v), count: +v.count, date })
+                run("shift", {
+                  ...asRates(v),
+                  operator: v.operator || v.employer,
+                  count: +v.count,
+                  date,
+                })
               }
             >
               <h3>{dateLabel(date)}</h3>
+              <Field name="operator" title="운영사 (생략 시 사업주)" optional />
               <Field name="site" title="현장 · 직무" />
               <Field
                 name="count"
@@ -1317,41 +1428,7 @@ function Admin() {
                   ? s.site + " · " + s.date + " " + s.start + " ~ " + s.end
                   : terms(s)}
               </pre>
-              <p>가능으로 등록된 사람에게 2시간 동안 자리를 확보합니다.</p>
-              {c.workers
-                .filter(
-                  (w) =>
-                    [
-                      "가능",
-                      +s.start.slice(0, 2) >= 18 || +s.start.slice(0, 2) < 6
-                        ? "야간"
-                        : "주간",
-                    ].includes(w.days[s.date]) ||
-                    s.people.some((a) => a.id === w.id),
-                )
-                .map((w) => {
-                  const a = s.people.find((a) => a.id === w.id);
-                  return line(
-                    w.name,
-                    w.license,
-                    a && a.status !== "만료" ? (
-                      a.status
-                    ) : (
-                      <button
-                        onClick={() =>
-                          run(
-                            "invite",
-                            { worker: w.id, shift: s.id },
-                            "출근 요청을 대기열에 추가했습니다.",
-                          )
-                        }
-                      >
-                        출근 요청
-                      </button>
-                    ),
-                    w.id,
-                  );
-                })}
+              <Candidates c={c} s={s} call={call} run={run} />
             </>
           )}
           {modal.kind === "출근 기록" && (
