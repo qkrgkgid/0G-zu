@@ -1,3 +1,4 @@
+import { day } from "./domain.js";
 import { demo } from "./demo.js";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
@@ -26,7 +27,32 @@ try {
   await page.getByLabel("센터 검색").fill("");
   await button("내일");
   await page.getByText("필요 8건 중 확정 0건").waitFor();
-  await button("솔빛 유통센터 근무 배정");
+  await button("2주 인력 계획");
+  assert.equal(await page.locator(".plan-calendar button").count(), 14);
+  await button("다음 2주");
+  assert.equal(await page.getByLabel("총괄 기준일").inputValue(), day(15));
+  await button("이전 2주");
+  await page.getByLabel("계획표 센터").selectOption({ label: "솔빛 유통센터" });
+  await button("빈자리만");
+  await page.getByText("후보 5명", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
+  await button("후보 확인");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("솔빛 유통센터 · 상품 분류").waitFor();
+  await dialog.getByText("대체 인력 후보 5명").waitFor();
+  await button("정원만큼 선택");
+  page.on("dialog", (d) => d.accept());
+  await button("선택 3명 요청");
+  await dialog.waitFor({ state: "detached" });
+  await page.getByText("조건에 맞는 근무조가 없습니다.").waitFor();
+  await button("빈자리만");
+  await page.getByText("응답 대기 4 · 추가 요청 가능 0").waitFor();
+  await button("센터 배정표");
   await page.locator("h1", { hasText: "근무 배정" }).waitFor();
   await button("전체 총괄");
   await page.getByText("필요 8건 중 확정 0건").waitFor();
@@ -73,6 +99,7 @@ try {
   const pin = await page.locator(".trial-pin b").innerText();
   await page.locator("input[name=code]").fill(pin);
   await button("인증하기");
+  await page.getByText("한강 물류센터 · 김일터님").waitFor();
   await button("출근 수락");
   await page.getByText("근무 안내 · 확정").waitFor();
   assert.equal(

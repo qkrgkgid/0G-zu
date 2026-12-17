@@ -1,3 +1,4 @@
+import { plan } from "./planning.js";
 import { overview } from "./overview.js";
 import { staffing, payError, bounds, punch } from "./onsite.js";
 import { restore } from "./security.js";
@@ -1141,4 +1142,89 @@ test("총괄 화면의 근무일·정산월 구분, 중복 연락처와 발송 �
     overview({ centers, jobs: [], now }, "2026-02-01").rows[0].attention,
     false,
   );
+});
+
+test("2주 계획표는 전날 야간·다른 센터의 예약과 희망 시간대를 반영한다", () => {
+  const date = "2027-01-01";
+  const worker = (id, phone, choice = "가능") => ({
+    id,
+    phone,
+    days: { [date]: choice },
+  });
+  const shift = (id, start, end, people = []) => ({
+    id,
+    start,
+    end,
+    date,
+    count: 4,
+    people,
+  });
+  const early = shift("early", "04:00", "08:00", [
+    { id: "a", status: "만료" },
+    { id: "b", status: "거절" },
+    { id: "c", status: "확정" },
+    { id: "d", status: "요청" },
+  ]);
+  const previous = {
+    ...shift("prev", "20:00", "05:00", [{ id: "z", status: "요청" }]),
+    date: "2026-12-31",
+  };
+  const centers = [
+    {
+      id: "A",
+      workers: [
+        worker("a", "1", "야간"),
+        worker("b", "2"),
+        worker("c", "3"),
+        worker("d", "4"),
+        worker("e", "5"),
+        worker("f", "6", "주간"),
+      ],
+      shifts: [early],
+    },
+    { id: "B", workers: [worker("z", "5")], shifts: [previous] },
+  ];
+  const run = () => plan(centers, date, Date.parse("2026-12-31T00:00:00Z"));
+  const days = run();
+  assert.equal(days.length, 14);
+  assert.equal(days.at(-1).date, "2027-01-14");
+  assert.equal(days[0].open, 2);
+  assert.equal(days[0].waiting, 1);
+  assert.equal(days[0].rows[0].candidates, 1);
+  assert.equal(days[0].short, 1);
+  previous.end = "04:00";
+  assert.equal(run()[0].rows[0].candidates, 2);
+  assert.equal(
+    plan(centers, date, Date.parse("2027-01-01T08:00:00+09:00"))[0].open,
+    0,
+  );
+});
+test("겹치는 후보는 한 조에서 한 번만 경고하며 연락처는 결과에 표시하지 않는다", () => {
+  const date = "2028-02-29";
+  const centers = ["A", "B", "C", "D"].map((id, i) => ({
+    id,
+    name: id,
+    workers: [{ id, phone: "01000000001", days: { [date]: "가능" } }],
+    shifts: [
+      {
+        id,
+        date,
+        start: i === 3 ? "18:00" : "09:00",
+        end: i === 3 ? "22:00" : "18:00",
+        people: [],
+        count: 1,
+      },
+    ],
+  }));
+  const days = plan(centers, date, 0);
+  assert.equal(days[1].date, "2028-03-01");
+  assert.deepEqual(
+    days[0].rows.map((r) => r.shared),
+    [1, 1, 1, 0],
+  );
+  assert.ok(!JSON.stringify(days).includes("01000000001"));
+  centers[0].shifts[0].people.push({ id: "A", status: "요청" });
+  const next = plan(centers, date, 0)[0];
+  assert.equal(next.short, 2);
+  assert.equal(next.rows.find((r) => r.id === "D").candidates, 1);
 });

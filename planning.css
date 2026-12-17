@@ -1,0 +1,147 @@
+.plan-switch {
+  display: flex;
+  gap: 4px;
+  background: #e6edf4;
+  width: fit-content;
+  padding: 4px;
+  border-radius: 12px;
+  margin-bottom: 18px;
+}
+.plan-switch button {
+  color: #526880;
+  background: transparent;
+  padding: 9px 17px;
+}
+.plan-switch button[aria-pressed="true"] {
+  background: white;
+  color: #006e61;
+  box-shadow: 0 2px 6px #17385014;
+}
+.plan-summary,
+.plan-calendar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 15px 0;
+}
+.plan-summary {
+  background: #12514f;
+  border-radius: 12px;
+  padding: 16px;
+  text-align: center;
+  color: white;
+}
+.plan-summary small {
+  color: #cbefe6;
+}
+.plan-summary b {
+  font-size: 22px;
+}
+.plan-calendar {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.plan-calendar button {
+  display: grid;
+  justify-items: center;
+  background: #f5f8fc;
+  color: #425973;
+  padding: 12px 2px;
+  border: 2px solid transparent;
+  font-size: 13px;
+}
+.plan-calendar b {
+  font-size: 18px;
+}
+.plan-calendar .vacant {
+  background: #e5f6f2;
+  color: #075954;
+}
+.plan-calendar .short {
+  background: #fff0e0;
+  color: #8f3805;
+}
+.plan-calendar .vacant small,
+.plan-calendar .short small {
+  color: inherit;
+}
+.plan-calendar button[aria-pressed="true"] {
+  border-color: #007969;
+  box-shadow: 0 0 0 1px white inset;
+}
+.plan-shift {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr auto;
+  gap: 16px;
+  padding: 16px 0;
+  align-items: center;
+  border-top: 1px solid #e3ebf3;
+}
+.plan-shift h3 {
+  overflow-wrap: anywhere;
+}
+.plan-shift .pool {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #006b60;
+  margin-top: 5px;
+  font-size: 14px;
+}
+.pool b,
+.plan-shift .overlap {
+  color: #a1420a;
+}
+.planner select {
+  width: auto;
+}
+@media (max-width: 1050px) {
+  .plan-shift {
+    grid-template-columns: 1fr 1fr;
+  }
+  .plan-shift .actions {
+    grid-column: 1/-1;
+  }
+}
+.plan-calendar .small-day {
+  display: none;
+}
+@media (max-width: 740px) {
+  .plan-calendar {
+    gap: 3px;
+  }
+  .plan-calendar .wide-day {
+    display: none;
+  }
+  .plan-calendar .small-day {
+    display: block;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .plan-calendar span.small-day {
+    font-size: 13px;
+  }
+  .plan-calendar button {
+    padding: 7px 0;
+    gap: 3px;
+    align-content: start;
+    border-radius: 8px;
+  }
+  .plan-summary {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .plan-shift {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .planner .actions button,
+  .planner .actions select {
+    padding: 9px;
+    font-size: 13px;
+  }
+  .planner section {
+    padding: 14px;
+  }
+  .planner .actions {
+    gap: 4px;
+  }
+}

@@ -96,8 +96,8 @@ export function Trial({ call, admin, portal }) {
         <div className="actions">
           {isWorker && <a href="/">관리자</a>}
           <button
-            onClick={() => {
-              reload();
+            onClick={async () => {
+              if (!opened) await reload();
               show(!opened);
             }}
           >
@@ -123,7 +123,14 @@ export function Trial({ call, admin, portal }) {
             표시됩니다.
           </p>
           {[...data.inbox, ...data.links].map((x, i) => (
-            <div className="line" key={i}>
+            <div
+              className="line"
+              key={
+                x.token
+                  ? x.title + x.token + x.until
+                  : x.title + x.name + x.until + i
+              }
+            >
               <div>
                 <b>{x.title}</b>
                 <small>

@@ -1,3 +1,4 @@
+import { Planner } from "./planning.jsx";
 import React, { useState, useMemo } from "react";
 import {
   Users,
@@ -110,7 +111,63 @@ function Row({ r, open }) {
     </article>
   );
 }
-export function Overview({ data, date, pick, open }) {
+export function Overview({ data, date, pick, open, review }) {
+  const [planning, toggle] = useState(false);
+  return (
+    <main className="overview">
+      <header>
+        <div>
+          <small>전체 {data.centers.length}개 센터 · 총괄 관리자</small>
+          <h1>전체 총괄</h1>
+        </div>
+        <div className="actions">
+          {!planning &&
+            ["어제", "오늘", "내일"].map((label, i) => (
+              <button
+                key={label}
+                aria-pressed={date === day(i - 1)}
+                className={date === day(i - 1) ? "" : "ghost"}
+                onClick={() => pick(day(i - 1))}
+              >
+                {label}
+              </button>
+            ))}
+          {planning && <small>계획 시작일</small>}
+          <input
+            aria-label="총괄 기준일"
+            type="date"
+            value={date}
+            onChange={(e) => pick(e.target.value || day())}
+          />
+        </div>
+      </header>
+      <div className="plan-switch">
+        <button aria-pressed={!planning} onClick={() => toggle(false)}>
+          운영 현황
+        </button>
+        <button aria-pressed={planning} onClick={() => toggle(true)}>
+          2주 인력 계획
+        </button>
+      </div>
+      {planning ? (
+        <Planner
+          key={date}
+          data={data}
+          date={date}
+          pick={pick}
+          review={review}
+          details={(id, d) => {
+            pick(d);
+            open(id, 0);
+          }}
+        />
+      ) : (
+        <Daily data={data} date={date} open={open} />
+      )}
+    </main>
+  );
+}
+function Daily({ data, date, open }) {
   const [filter, setFilter] = useState(false),
     [query, search] = useState("");
   const { total: t, rows } = useMemo(() => overview(data, date), [data, date]);
@@ -124,31 +181,7 @@ export function Overview({ data, date, pick, open }) {
     ? Math.round((t.confirmed / t.required) * 100) + "%"
     : "—";
   return (
-    <main className="overview">
-      <header>
-        <div>
-          <small>전체 {rows.length}개 센터 · 총괄 관리자</small>
-          <h1>전체 총괄</h1>
-        </div>
-        <div className="actions">
-          {["어제", "오늘", "내일"].map((label, i) => (
-            <button
-              key={label}
-              aria-pressed={date === day(i - 1)}
-              className={date === day(i - 1) ? "" : "ghost"}
-              onClick={() => pick(day(i - 1))}
-            >
-              {label}
-            </button>
-          ))}
-          <input
-            aria-label="총괄 기준일"
-            type="date"
-            value={date}
-            onChange={(e) => pick(e.target.value || day())}
-          />
-        </div>
-      </header>
+    <>
       <div className="metrics">
         <Metric
           icon={Users}
@@ -270,6 +303,6 @@ export function Overview({ data, date, pick, open }) {
         })}{" "}
         기준 · 15초마다 갱신 · 상단 합계는 검색과 관계없이 전체 센터 기준입니다.
       </small>
-    </main>
+    </>
   );
 }

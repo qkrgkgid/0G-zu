@@ -666,7 +666,20 @@ function Admin() {
   );
   function renderPage() {
     if (page === 5 && data.owner)
-      return <Overview data={data} date={date} pick={pick} open={navigate} />;
+      return (
+        <Overview
+          data={data}
+          date={date}
+          pick={pick}
+          open={navigate}
+          review={(id, shift) => {
+            choose(id);
+            show("");
+            search("");
+            action("출근 요청", { shift });
+          }}
+        />
+      );
     return (
       <main key={c.id}>
         <header>
@@ -1758,6 +1771,9 @@ function Admin() {
           )}
           {modal.kind === "출근 요청" && (
             <>
+              <h3>
+                {c.name} · {s.site}
+              </h3>
               <pre>
                 {dispatch
                   ? s.site + " · " + s.date + " " + s.start + " ~ " + s.end
