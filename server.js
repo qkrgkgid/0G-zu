@@ -1,3 +1,10 @@
+import {
+  contractRate,
+  issueInvoice,
+  receive,
+  invoicePdf,
+} from "./invoicing.js";
+import { price } from "./sales.js";
 import { insurance } from "./finance.js";
 import { transferBook } from "./transfer.js";
 import { ranked, record, canRelease, rosterVersion } from "./roster.js";
@@ -139,6 +146,7 @@ export function service(
       "/admin/importWorkers",
       "/admin/importShifts",
       "/admin/revise",
+      "/admin/invoice",
       "/admin/export/:center",
     ],
     express.json({ limit: "512kb" }),
@@ -415,7 +423,7 @@ export function service(
       .type("application/pdf")
       .send(bytes);
   }
-  app.post("/admin/:op", (req, res) => {
+  app.post("/admin/:op", async (req, res) => {
     const d = clean(),
       b = req.body,
       op = req.params.op;
@@ -558,6 +566,18 @@ export function service(
       save(d);
       return { count: items.length };
     }
+    if (
+      [
+        "billing",
+        "absence",
+        "revise",
+        "invite",
+        "attend",
+        "checkin",
+        "standby",
+      ].includes(op)
+    )
+      check(!c.billing?.[schedule().id]?.invoice, "청구가 끝난 근무조입니다.");
     let response = {};
     switch (op) {
       case "document":
@@ -1178,6 +1198,25 @@ export function service(
         });
         break;
       }
+      case "client":
+        response.id = contractRate(c, b, req.user.name);
+        break;
+      case "invoice":
+        response.id = issueInvoice(c, b, req.user.name);
+        break;
+      case "receipt":
+        response.id = receive(c, b, req.user.name);
+        break;
+      case "invoicePdf": {
+        limit("invoicePdf" + req.user.name, 5);
+        const inv = get(c.invoices || [], b.invoice);
+        audit(req.user.name, "invoice-pdf", c.id, inv.id);
+        const bytes = await invoicePdf(inv);
+        return res
+          .attachment("invoice-" + inv.id + ".pdf")
+          .type("application/pdf")
+          .send(bytes);
+      }
       case "billing": {
         const s = schedule();
         c.billing ??= {};
@@ -1187,8 +1226,9 @@ export function service(
           "매출 정보가 바뀌었습니다. 다시 확인하세요.",
         );
         const amount = z.number().int().min(0).max(1000000000);
+        if (b.auto === true) check(price(c, s), "적용할 단가가 없습니다.");
         c.billing[s.id] = {
-          revenue: amount.parse(b.revenue),
+          ...(b.auto === true ? {} : { revenue: amount.parse(b.revenue) }),
           expenses: amount.parse(b.expenses),
           revision: b.revision + 1,
           by: req.user.name,
@@ -1308,7 +1348,7 @@ export function service(
       c.id,
       op === "invite"
         ? { shift: b.shift, workers: b.workers ?? [b.worker] }
-        : b.worker || b.job || b.shift,
+        : response.id || b.worker || b.job || b.shift,
     );
     save(d);
     res.json(response);

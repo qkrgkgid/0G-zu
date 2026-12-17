@@ -1,3 +1,4 @@
+import { sales } from "./sales.js";
 export const insurance = {
   pension: "국민연금",
   health: "건강보험",
@@ -45,7 +46,7 @@ export function margins(centers, period) {
         missing: 0,
         draft: 0,
       };
-      const b = c.billing?.[s.id];
+      const b = sales(c, s);
       if (b) {
         row.revenue += b.revenue;
         row.expenses += b.expenses;

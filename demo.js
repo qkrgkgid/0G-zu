@@ -131,20 +131,32 @@ function sample() {
       shifts.push(s);
     }
     const billing = Object.fromEntries(
-      shifts
-        .slice(2)
-        .map((s) => [
-          s.id,
+      shifts.slice(2).map((s) => [
+        s.id,
+        {
+          revenue: index ? 490000 : 510000,
+          expenses: 30000,
+          revision: 1,
+          by: "demo",
+          at: now,
+        },
+      ]),
+    );
+    const clients = [
+      {
+        name: "예시 운영사",
+        id: key(),
+        rates: [
           {
-            revenue: index ? 490000 : 510000,
-            expenses: 30000,
-            revision: 1,
+            from: day(-180),
+            amount: index ? 165000 : 170000,
             by: "demo",
             at: now,
           },
-        ]),
-    );
-    return { id: key(), name, rate, workers, shifts, billing };
+        ],
+      },
+    ];
+    return { id: key(), name, rate, workers, shifts, billing, clients };
   });
   return { centers, links };
 }

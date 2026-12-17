@@ -1,3 +1,5 @@
+import { SalesDialog } from "./sales.jsx";
+import { price } from "./sales.js";
 import { Finance, Transfer, Statutory, reviewData } from "./finance.jsx";
 import { Revision } from "./roster.jsx";
 import { Overview } from "./overview.jsx";
@@ -1522,6 +1524,15 @@ function Admin() {
               Field={Field}
             />
           )}
+          {data.owner && (
+            <SalesDialog
+              c={c}
+              modal={modal}
+              run={run}
+              Form={Form}
+              Field={Field}
+            />
+          )}
           {modal.kind === "매출·비용 입력" && (
             <Form
               label="매출 저장"
@@ -1529,6 +1540,7 @@ function Admin() {
                 run("billing", {
                   shift: s.id,
                   revenue: +v.revenue,
+                  auto: !!v.auto,
                   expenses: +v.expenses,
                   revision: modal.previous?.revision || 0,
                 })
@@ -1537,13 +1549,23 @@ function Admin() {
               <h3>
                 {c.name} · {s.date} · {s.site} · {s.operator}
               </h3>
+              {price(c, s) && (
+                <label>
+                  <input
+                    type="checkbox"
+                    name="auto"
+                    defaultChecked={modal.previous?.revenue == null}
+                  />{" "}
+                  계약 단가 자동 계산 · 선택 시 아래 매출액은 무시됩니다.
+                </label>
+              )}
               <Field
                 name="revenue"
                 title="근무조 전체 매출 (부가세 제외)"
                 type="number"
                 min="0"
                 max="1000000000"
-                value={modal.previous?.revenue ?? ""}
+                value={modal.estimate?.revenue ?? ""}
               />
               <Field
                 name="expenses"
@@ -1813,7 +1835,17 @@ function Admin() {
               }
             >
               <h3>{dateLabel(date)}</h3>
-              <Field name="operator" title="운영사 (생략 시 사업주)" optional />
+              <Field
+                name="operator"
+                title="운영사 (생략 시 사업주)"
+                list="clients"
+                optional
+              />
+              <datalist id="clients">
+                {c.clients?.map((x) => (
+                  <option key={x.id} value={x.name} />
+                ))}
+              </datalist>
               <Field name="site" title="현장 · 직무" />
               <Field
                 name="count"

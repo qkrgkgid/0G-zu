@@ -1,3 +1,4 @@
+import { Accounts, SaleRow } from "./sales.jsx";
 import React, { useState } from "react";
 import { insurance, margins, payouts } from "./finance.js";
 import { won } from "./domain.js";
@@ -190,22 +191,10 @@ export function Finance({ centers, c, period, shifts, action, trial }) {
         {shifts
           .filter((s) => s.count)
           .map((s) => (
-            <div className="line" key={s.id}>
-              {s.date} · {s.site} · {s.start} · {s.operator}
-              <button
-                className="ghost"
-                onClick={() =>
-                  action("매출·비용 입력", {
-                    shift: s.id,
-                    previous: c.billing?.[s.id],
-                  })
-                }
-              >
-                {c.billing?.[s.id] ? won(c.billing[s.id].revenue) : "매출 입력"}
-              </button>
-            </div>
+            <SaleRow key={s.id} c={c} s={s} action={action} />
           ))}
       </details>
+      <Accounts c={c} period={period} action={action} />
       <p>
         이체 대상 {targets.length}명 ·{" "}
         {won(targets.reduce((sum, r) => sum + r.amount, 0))}

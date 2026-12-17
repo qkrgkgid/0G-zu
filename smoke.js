@@ -255,6 +255,21 @@ try {
   await fill(admin, { revenue: "300000", expenses: "8000" });
   await button("매출 저장");
   await admin.getByText("예상 손익 60,000원").waitFor();
+  await admin.getByText(/운영사·청구 관리/).click();
+  await button("거래처 등록");
+  await fill(admin, { operator: "일터", amount: "140000" });
+  await button("계약 단가 저장");
+  await button("청구서 생성 · 1건");
+  await admin.getByRole("dialog").getByRole("checkbox").check();
+  await button("청구 확정");
+  const invoice = admin.waitForEvent("download");
+  await button("청구서 PDF");
+  assert.equal(await (await invoice).failure(), null);
+  await button("입금 기록");
+  await fill(admin.getByRole("dialog"), { amount: "120000" });
+  await admin.getByRole("dialog").getByRole("checkbox").check();
+  await button("입금 저장");
+  await admin.getByText(/운영사·청구 관리 · 미수 180,000원/).waitFor();
   await button("이체용 엑셀");
   await fill(admin, {
     bank0: "은행",

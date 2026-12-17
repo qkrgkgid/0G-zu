@@ -1,3 +1,4 @@
+import { Consolidated } from "./sales.jsx";
 import { Planner } from "./planning.jsx";
 import React, { useState, useMemo } from "react";
 import {
@@ -214,6 +215,7 @@ function Daily({ data, date, open }) {
           detail={"문자 대기 " + t.queued + " · 오류 " + t.failed}
         />
       </div>
+      <Consolidated centers={data.centers} date={date} />
       <section className="comparison">
         <header>
           <div>

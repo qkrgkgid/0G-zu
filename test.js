@@ -1,3 +1,4 @@
+import { invoiceLines, sales, outstanding, balance } from "./sales.js";
 import { dailyTax, margins, payouts } from "./finance.js";
 import { transferBook } from "./transfer.js";
 import { rosterVersion } from "./roster.js";
@@ -564,6 +565,10 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
     );
     for (const op of [
       "billing",
+      "client",
+      "invoice",
+      "invoicePdf",
+      "receipt",
       "revise",
       "block",
       "pause",
@@ -1485,4 +1490,96 @@ test("정산 API는 공제와 매출을 검증하고 이체 계좌를 저장하�
   await post("/admin/export/" + center, payload, 400);
   await post("/admin/export/" + center, { ...payload, password: "wrong" }, 403);
   assert.ok(!JSON.stringify(store.read()).includes("001234567890"));
+});
+
+test("센터별 계약 단가와 실출근 매출, 청구 잠금 및 분할 입금", async (t) => {
+  const { store, manage } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0];
+  const actual = { start: s.start, end: s.end, breaks: s.breaks };
+  const a = {
+    id: "w",
+    status: "확정",
+    actual,
+    pay: settle(s, actual),
+    closed: 1,
+  };
+  c.shifts = [
+    {
+      ...s,
+      date: day(-2),
+      id: "work",
+      operator: "운영",
+      people: [
+        a,
+        { id: "x", status: "확정", absent: true },
+        { id: "z", status: "취소" },
+      ],
+    },
+  ];
+  c.workers = [{ id: "w", name: "가상", phone: "01000000000" }];
+  store.save(d);
+  const current = () => store.read().centers[0];
+  const params = { operator: "운영", from: day(-4), amount: 200000 };
+  const client = (await manage("client", params)).id;
+  await manage("client", params, 400);
+  const lines = () => invoiceLines(current(), "운영", day(-2));
+  assert.equal(lines()[0].revenue, 200000);
+  assert.equal(lines()[0].count, 1);
+  const bill = () => ({
+    version: JSON.stringify(lines()),
+    client,
+    due: day(),
+    period: day(-2),
+  });
+  const stale = bill();
+  await manage("client", {
+    ...params,
+    client,
+    revision: 1,
+    amount: 220000,
+    from: day(-3),
+  });
+  await manage("invoice", stale, 400);
+  assert.equal(lines()[0].revenue, 220000);
+  const data = bill();
+  const invoice = (await manage("invoice", data)).id;
+  assert.deepEqual(lines(), []);
+  await manage("invoice", data, 400);
+  await manage(
+    "billing",
+    { shift: "work", revision: 1, expenses: 0, revenue: 1 },
+    400,
+  );
+  await manage("client", {
+    ...params,
+    client,
+    revision: 2,
+    from: day(-2),
+    amount: 260000,
+  });
+  assert.equal(sales(current(), c.shifts[0]).revenue, 220000);
+  const receipt = { invoice, revision: 0, date: day(), amount: 70000 };
+  await manage("receipt", { ...receipt, date: day(1) }, 400);
+  await manage("receipt", receipt);
+  await manage("receipt", receipt, 400);
+  assert.deepEqual(outstanding([current()], day(1)), {
+    due: 150000,
+    late: 150000,
+  });
+  await manage("receipt", { ...receipt, revision: 1, amount: 150001 }, 400);
+  await manage("receipt", { ...receipt, revision: 1, amount: 150000 });
+  assert.equal(balance(current().invoices[0]), 0);
+  assert.equal(
+    invoiceLines(
+      {
+        ...c,
+        clients: current().clients,
+        shifts: [{ ...c.shifts[0], people: [{ ...a, closed: null }] }],
+      },
+      "운영",
+      day(-2),
+    ).length,
+    0,
+  );
 });

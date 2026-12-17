@@ -38,6 +38,10 @@ const permissions = {
     "manual",
     "export",
     "billing",
+    "client",
+    "invoice",
+    "receipt",
+    "invoicePdf",
     "retry",
     "pause",
     "resume",
@@ -177,7 +181,13 @@ export function adminView(data, user) {
           "paused",
           "warning",
         ]),
-        ...(owner ? { billing: c.billing || {} } : {}),
+        ...(owner
+          ? {
+              billing: c.billing || {},
+              clients: c.clients || [],
+              invoices: c.invoices || [],
+            }
+          : {}),
         seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null,
         fingerprint: c.gateway?.fingerprint,
         deviceUntil: c.gateway ? c.deviceUntil : null,
