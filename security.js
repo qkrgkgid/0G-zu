@@ -1,0 +1,246 @@
+import { DatabaseSync, backup } from "node:sqlite";
+import {
+  argon2Sync,
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  createHmac,
+  timingSafeEqual,
+} from "node:crypto";
+import { mkdirSync, mkdtempSync } from "node:fs";
+
+export function derive(password, salt) {
+  return argon2Sync("argon2id", {
+    message: password,
+    nonce: Buffer.from(salt, "hex"),
+    parallelism: 1,
+    memory: 65536,
+    passes: 3,
+    tagLength: 32,
+  });
+}
+export function account(name, password, center = null) {
+  if (
+    !/^[a-zA-Z0-9_-]{3,40}$/.test(name) ||
+    !(password?.length >= 12 && password.length <= 256)
+  )
+    throw Error("계정명은 영숫자 및 _- 3~40자, 암호는 12~256자입니다.");
+  const salt = randomBytes(16).toString("hex");
+  return {
+    name,
+    center,
+    salt,
+    password: derive(password, salt).toString("hex"),
+    seed: randomBytes(20).toString("hex"),
+    last: -1,
+  };
+}
+export function matches(user, password) {
+  return (
+    typeof password === "string" &&
+    password.length <= 256 &&
+    timingSafeEqual(
+      derive(password, user.salt),
+      Buffer.from(user.password, "hex"),
+    )
+  );
+}
+export function totp(seed, step = Math.floor(Date.now() / 30000)) {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const mac = createHmac("sha1", Buffer.from(seed, "hex"))
+    .update(counter)
+    .digest();
+  return String(
+    (mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000,
+  ).padStart(6, "0");
+}
+function base32(hex) {
+  const bits = [...Buffer.from(hex, "hex")]
+    .map((x) => x.toString(2).padStart(8, "0"))
+    .join("");
+  return bits
+    .match(/.{5}/g)
+    .map((b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(b, 2)])
+    .join("");
+}
+
+export function vault(file, key) {
+  if (!/^[a-f0-9]{64}$/i.test(key || ""))
+    throw Error("DAY_KEY에 32바이트 무작위 키를 16진수로 지정하세요.");
+  const secret = Buffer.from(key, "hex");
+  function seal(scope, value) {
+    const iv = randomBytes(12),
+      cipher = createCipheriv("aes-256-gcm", secret, iv);
+    cipher.setAAD(Buffer.from(scope));
+    const data = Buffer.concat([
+      cipher.update(JSON.stringify(value), "utf8"),
+      cipher.final(),
+    ]);
+    return (
+      "v2." + Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64")
+    );
+  }
+  function open(scope, value) {
+    if (!value.startsWith("v2."))
+      throw Error("이전 DB입니다. 별도 백업 후 migrate를 실행하세요.");
+    const b = Buffer.from(value.slice(3), "base64");
+    const cipher = createDecipheriv("aes-256-gcm", secret, b.subarray(0, 12));
+    cipher.setAAD(Buffer.from(scope));
+    cipher.setAuthTag(b.subarray(12, 28));
+    return JSON.parse(
+      Buffer.concat([cipher.update(b.subarray(28)), cipher.final()]).toString(),
+    );
+  }
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA secure_delete=ON;
+ CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,body TEXT NOT NULL)`);
+  const raw = () => db.prepare("SELECT body FROM state WHERE k=1").get()?.body;
+  const save = (d) =>
+    db
+      .prepare("INSERT OR REPLACE INTO state VALUES(1,?)")
+      .run(seal("state", d));
+  if (!raw()) save({ centers: [], jobs: [] });
+  const read = () => open("state", raw());
+  function migrate() {
+    const old = JSON.parse(raw());
+    for (const c of old.centers) {
+      delete c.pin;
+      delete c.device;
+      delete c.seen;
+      for (const s of c.shifts)
+        for (const a of s.people) if (a.status === "요청") a.status = "만료";
+      for (const w of c.workers) {
+        delete w.link;
+        delete w.session;
+        delete w.otp;
+      }
+    }
+    for (const j of old.jobs) {
+      j.body = "";
+      if (j.status === "queued") j.status = "cancelled";
+    }
+    save(old);
+    db.exec("VACUUM");
+  }
+  function audit(actor, event, center = null, target = null) {
+    db.prepare("INSERT INTO audit(body) VALUES(?)").run(
+      seal("audit", {
+        time: new Date().toISOString(),
+        actor,
+        event,
+        center,
+        target,
+      }),
+    );
+  }
+  function user(name) {
+    const row = db.prepare("SELECT body FROM accounts WHERE name=?").get(name);
+    return row && open("user:" + name, row.body);
+  }
+  function add(u) {
+    if (u.center && !read().centers.some((c) => c.id === u.center))
+      throw Error("센터 ID를 확인하세요.");
+    db.prepare("INSERT INTO accounts VALUES(?,?)").run(
+      u.name,
+      seal("user:" + u.name, u),
+    );
+    audit(u.name, "account-added", u.center);
+  }
+  function login(u, code) {
+    const step = Math.floor(Date.now() / 30000);
+    const used = [step, step - 1, step + 1].find(
+      (n) => n > u.last && totp(u.seed, n) === code,
+    );
+    if (!used) return false;
+    u.last = used;
+    db.prepare("UPDATE accounts SET body=? WHERE name=?").run(
+      seal("user:" + u.name, u),
+      u.name,
+    );
+    return true;
+  }
+  function remove(name) {
+    db.prepare("DELETE FROM accounts WHERE name=?").run(name);
+    audit(name, "account-removed");
+  }
+  const logs = () =>
+    db
+      .prepare("SELECT body FROM audit ORDER BY id DESC LIMIT 100")
+      .all()
+      .map((row) => open("audit", row.body));
+  async function snapshot(parent) {
+    read();
+    const path = mkdtempSync(parent + "/day-") + "/day.db";
+    await backup(db, path);
+    const copy = new DatabaseSync(path, { readOnly: true });
+    try {
+      if (copy.prepare("PRAGMA integrity_check").get().integrity_check !== "ok")
+        throw Error("백업 검사 실패");
+      open(
+        "state",
+        copy.prepare("SELECT body FROM state WHERE k=1").get().body,
+      );
+      for (const row of copy
+        .prepare("SELECT name,body FROM accounts")
+        .iterate())
+        open("user:" + row.name, row.body);
+      for (const row of copy.prepare("SELECT body FROM audit").iterate())
+        open("audit", row.body);
+    } finally {
+      copy.close();
+    }
+    return path;
+  }
+  return {
+    read,
+    save,
+    add,
+    user,
+    login,
+    remove,
+    audit,
+    logs,
+    migrate,
+    snapshot,
+    close: () => db.close(),
+  };
+}
+export function localVault() {
+  process.umask(0o077);
+  mkdirSync("data", { recursive: true });
+  return vault("data/day.db", process.env.DAY_KEY);
+}
+if (import.meta.main) {
+  const [op, name, center] = process.argv.slice(2);
+  const store = localVault();
+  if (op === "migrate") store.migrate();
+  else {
+    const d = store.read();
+    if (op === "backup" && name) console.log(await store.snapshot(name));
+    else if (op === "centers")
+      console.table(d.centers.map(({ id, name }) => ({ id, name })));
+    else if (op === "audit") console.table(store.logs());
+    else if (op === "remove") store.remove(name);
+    else if (op === "add" && (center === "owner" || center?.length === 48)) {
+      if (!process.stdout.isTTY)
+        throw Error("인증 키 등록에는 개인 터미널이 필요합니다.");
+      const u = account(
+        name,
+        process.env.NEW_PASSWORD,
+        center === "owner" ? null : center,
+      );
+      store.add(u);
+      console.log(
+        "인증 앱 등록 키 (비공개, SHA1, 30초, 6자리)",
+        base32(u.seed),
+      );
+    } else
+      throw Error(
+        "add NAME owner|CENTER_ID / remove NAME / centers / audit / migrate",
+      );
+  }
+  store.close();
+}

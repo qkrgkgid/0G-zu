@@ -1,0 +1,400 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f5f7fb;
+  color: #182640;
+  font:
+    15px/1.55 system-ui,
+    sans-serif;
+  letter-spacing: -0.025em;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 225px minmax(0, 1fr);
+  min-height: 100vh;
+}
+aside {
+  background: #122741;
+  color: white;
+  padding: 32px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+aside h2 {
+  padding-left: 8px;
+}
+.logo {
+  display: inline-flex;
+  background: #0ca78d;
+  color: white;
+  border-radius: 11px;
+  padding: 7px;
+}
+main {
+  padding: 40px 5%;
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+.narrow {
+  max-width: 580px;
+  padding: 8vh 18px;
+}
+.narrow > h2 {
+  margin-bottom: 20px;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 29px;
+}
+h2,
+h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+}
+h3 {
+  font-size: 17px;
+}
+small,
+p,
+em {
+  display: block;
+  color: #65748a;
+  font-size: 14px;
+  font-style: normal;
+  overflow-wrap: anywhere;
+}
+p {
+  margin: 12px 0;
+}
+button,
+a,
+input,
+select,
+textarea {
+  font: inherit;
+  border-radius: 10px;
+  padding: 11px 14px;
+  max-width: 100%;
+}
+button,
+a {
+  background: #007d6c;
+  border: 0;
+  color: white;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+button:hover,
+a:hover {
+  filter: brightness(0.94);
+}
+button:disabled {
+  opacity: 0.6;
+}
+button svg,
+a svg {
+  width: 18px;
+  height: 18px;
+}
+input,
+select,
+textarea {
+  width: 100%;
+  background: white;
+  color: inherit;
+  border: 1px solid #d7deea;
+  min-width: 0;
+}
+textarea {
+  min-height: 100px;
+}
+input[type="checkbox"] {
+  width: auto;
+  accent-color: #007d6c;
+}
+input[type="date"] {
+  width: auto;
+}
+aside select {
+  background: #203955;
+  color: white;
+  border-color: #37506a;
+}
+aside button {
+  color: #bfcfe2;
+  background: transparent;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 14px;
+  gap: 14px;
+  margin-bottom: 6px;
+}
+aside .on,
+aside button:hover {
+  color: white;
+  background: #244460;
+}
+aside .on svg {
+  color: #50e4bc;
+}
+.exit {
+  margin-top: auto;
+}
+header,
+.line,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+header {
+  margin-bottom: 20px;
+}
+main > header:first-child {
+  margin-bottom: 36px;
+}
+.actions {
+  justify-content: flex-start;
+  gap: 6px;
+}
+.ghost {
+  color: #23405e;
+  background: white;
+  border: 1px solid #dce3ed;
+}
+section,
+.stats > div {
+  background: white;
+  padding: 24px;
+  border: 1px solid #e3e8f0;
+  border-radius: 17px;
+  margin-bottom: 18px;
+  box-shadow: 0 3px 6px #16345604;
+  min-width: 0;
+}
+.stats,
+.columns,
+.days,
+.two {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(4, 1fr);
+}
+.stats {
+  margin: 0 0 16px;
+  color: #5c6d84;
+}
+.stats b {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 34px;
+  color: #182640;
+}
+.stats > div:last-child {
+  background: #dcf7ee;
+  border-color: #beece1;
+  color: #00705e;
+}
+.stats > div:last-child b {
+  color: inherit;
+}
+.columns {
+  grid-template-columns: minmax(0, 1.7fr) minmax(275px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.empty {
+  text-align: center;
+  padding: 60px 15px;
+}
+.empty > svg,
+.row svg {
+  color: #008273;
+}
+.empty h3 {
+  justify-content: center;
+  margin-top: 10px;
+}
+.row {
+  background: white;
+  color: #35455a;
+  display: flex;
+  width: 100%;
+  padding: 14px 0;
+  gap: 12px;
+}
+.row strong {
+  margin-left: auto;
+}
+.row svg:last-child {
+  color: #8393aa;
+}
+.line,
+.row + .row {
+  border-top: 1px solid #ebeff6;
+}
+.line {
+  padding: 15px 0;
+}
+.line > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+progress {
+  accent-color: #07977f;
+  width: 100%;
+  margin: 16px 0;
+}
+.veil {
+  position: fixed;
+  inset: 0;
+  background: #0d203568;
+  display: grid;
+  place-items: center;
+  z-index: 5;
+  padding: 12px;
+}
+.veil section {
+  width: min(550px, 100%);
+  max-height: 90dvh;
+  overflow: auto;
+  margin: 0;
+}
+form {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+}
+label {
+  font-size: 14px;
+  font-weight: 600;
+}
+label input,
+label select,
+textarea {
+  margin-top: 5px;
+}
+.days,
+.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: #f4f7fa;
+  padding: 16px;
+  border-radius: 12px;
+}
+@media (max-width: 900px) {
+  .layout {
+    display: block;
+  }
+  aside {
+    padding: 12px 16px;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  aside h2 {
+    white-space: nowrap;
+    padding: 0;
+  }
+  aside select {
+    max-width: 45%;
+    padding: 8px;
+  }
+  .exit {
+    font-size: 0;
+    width: auto;
+    margin: 0 0 0 auto;
+    padding: 6px;
+    gap: 0;
+  }
+  nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #122741;
+    display: flex;
+    z-index: 2;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  nav button {
+    font-size: 12px;
+    flex-direction: column;
+    padding: 12px 0;
+    margin: 0;
+    gap: 4px;
+    border-radius: 0;
+  }
+  main {
+    padding: 24px 16px 96px;
+  }
+  .columns {
+    display: block;
+  }
+  .stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .stats > div {
+    margin: 0;
+    padding: 14px;
+  }
+  .stats b {
+    font-size: 26px;
+  }
+  section {
+    padding: 18px;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  button,
+  a {
+    font-size: 14px;
+    padding: 10px;
+  }
+  main > header:first-child {
+    margin-bottom: 22px;
+  }
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print article,
+  .print article * {
+    visibility: visible;
+  }
+  .print article {
+    position: absolute;
+    inset: 0;
+    background: white;
+  }
+  .narrow > *:not(.print),
+  .print > *:not(article) {
+    display: none;
+  }
+}

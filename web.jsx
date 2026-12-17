@@ -1,0 +1,1012 @@
+import React, { useState as state, useEffect as effect } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Building2,
+  Users,
+  CalendarDays,
+  MessageSquareText,
+  Wallet,
+  LogOut,
+  Plus,
+  Smartphone,
+  ChevronRight,
+  ClipboardCheck,
+  Settings2,
+  Download,
+  Clock3,
+} from "lucide-react";
+import { day, won, terms } from "./domain.js";
+import "./web.css";
+
+const pages = ["근무 배정", "구직자", "근태·정산", "문자 발송", "센터 설정"];
+const icons = [CalendarDays, Users, Wallet, MessageSquareText, Settings2];
+const dateLabel = (d) =>
+  new Date(d).toLocaleDateString("ko-KR", {
+    month: "long",
+    day: "numeric",
+    weekday: "short",
+    timeZone: "Asia/Seoul",
+  });
+async function call(path, data) {
+  const res = await fetch(
+    "/" + path,
+    data
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        }
+      : {},
+  );
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error);
+  return result;
+}
+function Form({ submit, children, label = "저장", className = "" }) {
+  const [busy, set] = state(false);
+  return (
+    <form
+      className={className}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.currentTarget));
+        set(true);
+        try {
+          await submit(data);
+        } catch (err) {
+          alert(err.message);
+        } finally {
+          set(false);
+        }
+      }}
+    >
+      {children}
+      <button disabled={busy}>{busy ? "처리 중…" : label}</button>
+    </form>
+  );
+}
+function Field({
+  title,
+  name,
+  type = "text",
+  value = "",
+  optional = false,
+  ...rest
+}) {
+  return (
+    <label>
+      {title}
+      <input
+        name={name}
+        type={type}
+        required={!optional}
+        defaultValue={value}
+        {...rest}
+      />
+    </label>
+  );
+}
+const Brand = () => (
+  <h2>
+    <span className="logo">
+      <Building2 size={23} />
+    </span>
+    일터
+  </h2>
+);
+function Box({ title, children, close }) {
+  return (
+    <div className="veil">
+      <section role="dialog">
+        <header>
+          <h2>{title}</h2>
+          <button className="ghost" onClick={close}>
+            닫기
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  );
+}
+function Days({ days, submit }) {
+  return (
+    <Form submit={(days) => submit({ days })} label="희망일 저장">
+      <small>
+        주간은 06~18시 전 시작, 야간은 그 외 시간입니다. 모두 가능하면 가능을
+        선택하세요.
+      </small>
+      <div className="days">
+        {Array.from({ length: 14 }, (_, i) => day(i)).map((d) => (
+          <label key={d}>
+            {dateLabel(d)}
+            <select name={d} defaultValue={days[d]}>
+              <option>미정</option>
+              <option>가능</option>
+              <option>주간</option>
+              <option>야간</option>
+              <option>불가</option>
+            </select>
+          </label>
+        ))}
+      </div>
+    </Form>
+  );
+}
+function Hours({ s = {} }) {
+  return (
+    <>
+      <div className="two">
+        <Field
+          title="출근"
+          type="time"
+          name="start"
+          value={s.start || "09:00"}
+        />
+        <Field title="퇴근" type="time" name="end" value={s.end || "18:00"} />
+      </div>
+      <Field
+        title="무급 휴게 구간 · 여러 구간은 쉼표로 구분"
+        name="breaks"
+        optional
+        value={s.breaks ?? "12:00-13:00"}
+        placeholder="12:00-13:00"
+      />
+    </>
+  );
+}
+function Rates({ r }) {
+  return (
+    <>
+      <div className="two">
+        {Object.entries({
+          hourly: "기준 시급",
+          meal: "식대",
+          fixed: "고정 야간수당",
+        }).map(([name, title]) => (
+          <Field
+            key={name}
+            type="number"
+            min={name === "hourly" ? 1 : 0}
+            title={title + " (원)"}
+            name={name}
+            value={r[name]}
+          />
+        ))}
+      </div>
+      <label>
+        <input type="checkbox" defaultChecked={r.premium} name="premium" /> 일
+        8시간 초과·야간 각 50% 가산
+      </label>
+    </>
+  );
+}
+const asRates = (b) => ({
+  ...b,
+  hourly: +b.hourly,
+  meal: +b.meal,
+  fixed: +b.fixed,
+  premium: !!b.premium,
+});
+function Admin() {
+  const [data, set] = state(),
+    [page, go] = state(0),
+    [center, choose] = state(""),
+    [modal, open] = state(),
+    [date, pick] = state(day()),
+    [query, search] = state(""),
+    [pin, show] = state("");
+  async function refresh() {
+    try {
+      set(await call("admin/state"));
+    } catch {
+      open(null);
+      show("");
+      search("");
+      choose("");
+      go(0);
+      set(null);
+    }
+  }
+  effect(() => {
+    refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => clearInterval(timer);
+  }, []);
+  async function run(op, values = {}, message = "") {
+    try {
+      const r = await call("admin/" + op, { center: c?.id, ...values });
+      if (r.key) {
+        choose(r.key);
+        show("");
+      }
+      if (r.code) show(r.code);
+      if (op === "disconnect") show("");
+      open(null);
+      await refresh();
+      if (message) alert(message);
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+  const c = data?.centers.find((i) => i.id === center) || data?.centers[0];
+  const add = (
+    <Form submit={(v) => run("center", v)} label="센터 만들기">
+      <Field title="센터 이름" name="name" placeholder="예) 동탄 물류센터" />
+    </Form>
+  );
+  if (data === undefined) return null;
+  if (!c)
+    return (
+      <main className="narrow">
+        <section>
+          <Brand />
+          <h1>{data ? "첫 센터 등록" : "관리자 로그인"}</h1>
+          {data ? (
+            add
+          ) : (
+            <Form
+              submit={async (v) => {
+                await call("login", v);
+                await refresh();
+              }}
+              label="로그인"
+            >
+              <Field title="계정" name="name" autoComplete="username" />
+              <Field
+                title="인증 앱 번호"
+                name="code"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                autoComplete="one-time-code"
+              />
+              <Field title="관리자 비밀번호" name="password" type="password" />
+            </Form>
+          )}
+        </section>
+      </main>
+    );
+  const jobs = data.jobs.filter((j) => j.center === c.id);
+  const pending = jobs.filter((j) => j.status === "queued");
+  const shifts = c.shifts.filter((s) => s.date === date);
+  const total = shifts.reduce((n, s) => n + s.count, 0);
+  const people = shifts.flatMap((s) => s.people);
+  const confirmed = people.filter((a) => a.status === "확정");
+  const waiting = people.filter((a) => a.status === "요청").length;
+  const online = Date.now() - c.seen < 30000;
+  const w = c.workers.find((w) => w.id === modal?.worker);
+  const s = c.shifts.find((s) => s.id === modal?.shift);
+  const a = s?.people.find((a) => a.id === w?.id);
+  const person = (key) => c.workers.find((w) => w.id === key);
+  const close = () => open(null);
+  const action = (kind, props = {}) => open({ kind, ...props });
+  const line = (title, sub, buttons, key) => (
+    <div className="line" key={key}>
+      <div>
+        <strong>{title}</strong>
+        <small>{sub}</small>
+      </div>
+      <div className="actions">{buttons}</div>
+    </div>
+  );
+  const newWorker = (
+    <button onClick={() => action("구직자 등록")}>
+      <Plus />
+      구직자 등록
+    </button>
+  );
+  const dates = (
+    <div className="actions">
+      <button className="ghost" onClick={() => pick(day())}>
+        오늘
+      </button>
+      <button className="ghost" onClick={() => pick(day(1))}>
+        내일
+      </button>
+      <input
+        aria-label="근무일"
+        type="date"
+        value={date}
+        onChange={(e) => pick(e.target.value || day())}
+      />
+    </div>
+  );
+  return (
+    <div className="layout">
+      <aside>
+        <Brand />
+        <select
+          aria-label="센터"
+          value={c.id}
+          onChange={(e) => {
+            choose(e.target.value);
+            show("");
+            search("");
+          }}
+        >
+          {data.centers.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.name}
+            </option>
+          ))}
+        </select>
+        <nav>
+          {pages.map((p, i) => {
+            const Icon = icons[i];
+            return (
+              <button
+                key={p}
+                className={page === i ? "on" : ""}
+                onClick={() => go(i)}
+              >
+                <Icon />
+                {p}
+              </button>
+            );
+          })}
+        </nav>
+        <button className="exit" onClick={() => run("logout")}>
+          <LogOut />
+          로그아웃
+        </button>
+      </aside>
+      <main key={c.id}>
+        <header>
+          <div>
+            <small>{c.name} &nbsp; / &nbsp; 운영 관리</small>
+            <h1>{pages[page]}</h1>
+          </div>
+          {page === 0 ? (
+            <button onClick={() => action("근무조 등록")}>
+              <Plus />
+              근무조 등록
+            </button>
+          ) : page === 1 ? (
+            newWorker
+          ) : page === 2 && data.owner ? (
+            <button onClick={() => action("엑셀 다운로드")}>
+              <Download />
+              전체 엑셀
+            </button>
+          ) : page === 4 && data.owner ? (
+            <button onClick={() => action("센터 추가")}>센터 추가</button>
+          ) : null}
+        </header>
+        {(page === 0 || page === 2) && (
+          <header>
+            <h2>{dateLabel(date)}</h2>
+            {dates}
+          </header>
+        )}
+        {page === 0 && (
+          <>
+            <div className="stats">
+              {[
+                ["필요 인원", total],
+                ["출근 확정", confirmed.length],
+                ["응답 대기", waiting],
+                ["추가 요청 가능", total - confirmed.length - waiting],
+              ].map(([label, n]) => (
+                <div key={label}>
+                  {label}
+                  <b>
+                    {n}
+                    <em>명</em>
+                  </b>
+                </div>
+              ))}
+            </div>
+            <div className="columns">
+              <div>
+                <header>
+                  <h3>
+                    현장별 배정 <em>{shifts.length}</em>
+                  </h3>
+                </header>
+                {shifts.length === 0 && (
+                  <section className="empty">
+                    <CalendarDays size={36} />
+                    <h3>등록한 근무조가 없습니다</h3>
+                    <p>현장과 인원을 입력하고 출근을 요청하세요.</p>
+                    <button
+                      className="ghost"
+                      onClick={() => action("근무조 등록")}
+                    >
+                      첫 근무조 등록
+                    </button>
+                  </section>
+                )}
+                {shifts.map((s) => {
+                  const n = s.people.filter((a) => a.status === "확정").length;
+                  return (
+                    <section key={s.id}>
+                      <header>
+                        <h2>{s.site}</h2>
+                        <span>
+                          {n} / {s.count}명 확정
+                        </span>
+                      </header>
+                      <small>
+                        {s.start} – {s.end} · 시급 {won(s.hourly)}
+                      </small>
+                      <progress max={s.count} value={n} />
+                      <button
+                        className="ghost"
+                        onClick={() => action("출근 요청", { shift: s.id })}
+                      >
+                        후보자 및 응답 보기 <ChevronRight />
+                      </button>
+                    </section>
+                  );
+                })}
+              </div>
+              <div>
+                <header>
+                  <h3>처리할 일</h3>
+                </header>
+                <section>
+                  {[
+                    [
+                      Users,
+                      "출근 가능",
+                      c.workers.filter((w) =>
+                        ["가능", "주간", "야간"].includes(w.days[date]),
+                      ).length,
+                      1,
+                    ],
+                    [
+                      ClipboardCheck,
+                      "미서명",
+                      confirmed.filter((a) => !a.contract).length,
+                      2,
+                    ],
+                    [
+                      Clock3,
+                      "근태 미입력",
+                      confirmed.filter((a) => !a.actual).length,
+                      2,
+                    ],
+                    [MessageSquareText, "문자 대기", pending.length, 3],
+                  ].map(([Icon, t, n, p]) => (
+                    <button key={t} className="row" onClick={() => go(p)}>
+                      <Icon />
+                      {t}
+                      <strong>{n}</strong>
+                      <ChevronRight />
+                    </button>
+                  ))}
+                </section>
+                <section>
+                  <h3>
+                    <Smartphone /> 발송폰 {online ? "연결됨" : "오프라인"}
+                  </h3>
+                  <small>
+                    {online
+                      ? "대기 문자를 처리하고 있습니다."
+                      : "센터 설정에서 발송폰을 연결하세요."}
+                  </small>
+                </section>
+              </div>
+            </div>
+          </>
+        )}
+        {page === 1 && (
+          <section>
+            <input
+              type="search"
+              placeholder="이름, 전화번호, 자격증 검색"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <p>
+              등록 인원 {c.workers.length}명 · {dateLabel(date)} 기준
+            </p>
+            {c.workers
+              .filter((w) =>
+                [w.name, w.phone, w.license].join(" ").includes(query),
+              )
+              .map((w) =>
+                line(
+                  w.name + " · " + (w.days[date] || "미정"),
+                  [w.phone, w.license, w.memo].filter(Boolean).join(" · "),
+                  <>
+                    <button
+                      className="ghost"
+                      onClick={() => action("희망일 입력", { worker: w.id })}
+                    >
+                      희망일 입력
+                    </button>
+                    <button
+                      onClick={() =>
+                        run(
+                          "survey",
+                          { worker: w.id },
+                          "희망일 조사 문자를 대기열에 추가했습니다.",
+                        )
+                      }
+                    >
+                      조사 문자
+                    </button>
+                  </>,
+                  w.id,
+                ),
+              )}
+          </section>
+        )}
+        {page === 2 && (
+          <>
+            <p>
+              일 단위 공제 전 추정액입니다. 주 단위 연장·휴일·주휴 및 공제는
+              별도 검토하세요.
+            </p>
+            <section>
+              <h2>
+                예상 합계{" "}
+                {won(confirmed.reduce((n, a) => n + (a.pay?.total || 0), 0))}
+              </h2>
+              {!confirmed.length && <p>확정된 근무자가 없습니다.</p>}
+              {shifts.map((s) =>
+                s.people
+                  .filter((a) => a.status === "확정")
+                  .map((a) =>
+                    line(
+                      person(a.id).name + " · " + s.site,
+                      (a.contract?.received
+                        ? "수령 확인"
+                        : a.contract
+                          ? "서명 완료"
+                          : "계약 미서명") +
+                        " · " +
+                        (a.pay
+                          ? won(a.pay.total)
+                          : a.checkin
+                            ? "출근 " + a.checkin
+                            : "근태 미입력"),
+                      <>
+                        {!a.checkin && (
+                          <button
+                            onClick={() =>
+                              action("출근 기록", { worker: a.id, shift: s.id })
+                            }
+                          >
+                            출근
+                          </button>
+                        )}
+                        <button
+                          className="ghost"
+                          onClick={() =>
+                            action("근태 입력", { worker: a.id, shift: s.id })
+                          }
+                        >
+                          {a.closed ? "상세 보기" : "근태 입력"}
+                        </button>
+                        {a.pay && !a.closed && (
+                          <button
+                            onClick={() =>
+                              confirm(
+                                "정산을 마감하면 수정할 수 없습니다. 계속할까요?",
+                              ) && run("close", { worker: a.id, shift: s.id })
+                            }
+                          >
+                            마감
+                          </button>
+                        )}
+                      </>,
+                      s.id + a.id,
+                    ),
+                  ),
+              )}
+            </section>
+          </>
+        )}
+        {page === 3 && (
+          <section>
+            <h2>문자 내역 · 대기 {pending.length}건</h2>
+            <p>
+              발송 처리 여부와 수신 여부는 다릅니다. 수동 발송은 결과 불명으로
+              남습니다.
+            </p>
+            {jobs.map((j) =>
+              line(
+                j.kind + " · " + j.phone,
+                <>
+                  {
+                    {
+                      queued: "대기",
+                      sent: "발송 처리",
+                      failed: "실패",
+                      unknown: "결과 불명",
+                      sending: "처리 중",
+                      expired: "만료",
+                      cancelled: "취소",
+                    }[j.status]
+                  }{" "}
+                  · {new Date(j.created).toLocaleString("ko-KR")}
+                  <br />
+                  {j.body}
+                </>,
+                data.owner && j.status === "queued" && j.kind !== "인증" && (
+                  <>
+                    <button
+                      className="ghost"
+                      onClick={() => run("cancel", { job: j.id })}
+                    >
+                      취소
+                    </button>
+                    <button
+                      onClick={async () => {
+                        try {
+                          const msg = await call("admin/manual", {
+                            center: c.id,
+                            job: j.id,
+                          });
+                          location.href =
+                            "sms:" +
+                            msg.phone +
+                            "?body=" +
+                            encodeURIComponent(msg.body);
+                          refresh();
+                        } catch (err) {
+                          alert(err.message);
+                        }
+                      }}
+                    >
+                      문자 앱 열기
+                    </button>
+                  </>
+                ),
+                j.id,
+              ),
+            )}
+          </section>
+        )}
+        {page === 4 && (
+          <div className="columns">
+            <section>
+              <h2>센터 기본 단가</h2>
+              <p>새로 등록하는 근무조부터 적용합니다.</p>
+              <Form submit={(v) => run("rate", asRates(v), "저장했습니다.")}>
+                <Rates r={c.rate} />
+              </Form>
+            </section>
+            {data.owner && (
+              <section>
+                <h2>안드로이드 발송폰</h2>
+                <p>
+                  {online ? "연결됨" : "오프라인"} · 코드는 5분간 한 번 사용
+                  가능합니다.
+                </p>
+                {pin && <h2>{pin}</h2>}
+                <div className="actions">
+                  <button onClick={() => run("pair")}>연결 코드 생성</button>
+                  <button className="ghost" onClick={() => run("disconnect")}>
+                    연결 해제
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+      </main>
+      {modal && (
+        <Box title={modal.kind} close={close}>
+          {modal.kind === "센터 추가" && add}
+          {modal.kind === "엑셀 다운로드" && (
+            <Form
+              label="재인증 후 다운로드"
+              submit={async (v) => {
+                const r = await fetch("/admin/export/" + c.id, {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify(v),
+                });
+                if (!r.ok) throw Error("다운로드 권한과 암호를 확인하세요.");
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(await r.blob());
+                a.download = "payroll.xlsx";
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+                close();
+              }}
+            >
+              <p>센터의 전체 정산 내역입니다. 다운로드 기록이 남습니다.</p>
+              <Field title="관리자 비밀번호" name="password" type="password" />
+            </Form>
+          )}
+          {modal.kind === "구직자 등록" && (
+            <Form
+              submit={(v) =>
+                run("worker", { ...v, phone: v.phone.replace(/-/g, "") })
+              }
+            >
+              <Field name="name" title="이름" />
+              <Field
+                name="phone"
+                type="tel"
+                title="휴대폰"
+                placeholder="01012345678"
+              />
+              <Field name="license" title="자격증" optional />
+              <Field name="memo" title="희망 직무 · 메모" optional />
+              <details>
+                <summary>선택 정보 · 수집 근거 확인 후 입력</summary>
+                <Field name="age" title="나이" optional />
+                <Field name="gender" title="성별" optional />
+              </details>
+            </Form>
+          )}
+          {modal.kind === "희망일 입력" && (
+            <Days
+              days={w.days}
+              submit={(v) => run("availability", { ...v, worker: w.id })}
+            />
+          )}
+          {modal.kind === "근무조 등록" && (
+            <Form
+              submit={(v) =>
+                run("shift", { ...asRates(v), count: +v.count, date })
+              }
+            >
+              <h3>{dateLabel(date)}</h3>
+              <Field name="site" title="현장 · 직무" />
+              <Field
+                name="count"
+                title="필요 인원"
+                type="number"
+                min="1"
+                value={1}
+              />
+              <Hours />
+              <Rates r={c.rate} />
+              <Field name="employer" title="실제 고용 사업주" />
+              <Field name="signer" title="승인 권한자 성명" />
+              <label>
+                근로조건 전문 · 지급일, 지급 방법, 휴일, 휴가, 집합 장소 등
+                <textarea required name="conditions" />
+              </label>
+              <label>
+                <input required type="checkbox" /> 권한자로서 위 근로조건을
+                승인합니다.
+              </label>
+            </Form>
+          )}
+          {modal.kind === "출근 요청" && (
+            <>
+              <pre>{terms(s)}</pre>
+              <p>가능으로 등록된 사람에게 2시간 동안 자리를 확보합니다.</p>
+              {c.workers
+                .filter(
+                  (w) =>
+                    [
+                      "가능",
+                      +s.start.slice(0, 2) >= 18 || +s.start.slice(0, 2) < 6
+                        ? "야간"
+                        : "주간",
+                    ].includes(w.days[s.date]) ||
+                    s.people.some((a) => a.id === w.id),
+                )
+                .map((w) => {
+                  const a = s.people.find((a) => a.id === w.id);
+                  return line(
+                    w.name,
+                    w.license,
+                    a && a.status !== "만료" ? (
+                      a.status
+                    ) : (
+                      <button
+                        onClick={() =>
+                          run(
+                            "invite",
+                            { worker: w.id, shift: s.id },
+                            "출근 요청을 대기열에 추가했습니다.",
+                          )
+                        }
+                      >
+                        출근 요청
+                      </button>
+                    ),
+                    w.id,
+                  );
+                })}
+            </>
+          )}
+          {modal.kind === "출근 기록" && (
+            <Form
+              submit={(v) =>
+                run("checkin", { ...v, worker: w.id, shift: s.id })
+              }
+            >
+              <Field
+                title="실제 출근 시각"
+                name="start"
+                type="time"
+                value={new Date(Date.now() + 32400000)
+                  .toISOString()
+                  .slice(11, 16)}
+              />
+            </Form>
+          )}
+          {modal.kind === "근태 입력" && (
+            <>
+              {!a.closed && (
+                <Form
+                  submit={(v) =>
+                    run("attend", { ...v, shift: s.id, worker: w.id })
+                  }
+                  label="근태 저장 및 계산"
+                >
+                  <p>실제 퇴근 시각과 무급 휴게 구간을 확인하세요.</p>
+                  <Hours
+                    s={a.actual || { ...s, start: a.checkin || s.start }}
+                  />
+                  <label>
+                    <input type="checkbox" required /> 실제 근무와 휴게를
+                    확인했습니다.
+                  </label>
+                </Form>
+              )}
+              {a.pay && (
+                <pre>
+                  {a.actual.start} ~ {a.actual.end} · 휴게 {a.actual.breaks}
+                  <br />
+                  실근무 {a.pay.work}분 · 연장 {a.pay.overtime}분 · 야간{" "}
+                  {a.pay.night}분<br />
+                  기본급 {won(a.pay.base)} · 식대 {won(s.meal)}
+                  <br />
+                  연장 {won(a.pay.extra)} · 야간{" "}
+                  {won(Math.max(a.pay.dark, s.fixed))}
+                  <br />
+                  합계 {won(a.pay.total)}
+                </pre>
+              )}
+              {a.contract && (
+                <pre>
+                  {a.contract.text}
+                  <br />
+                  {a.contract.digest}
+                </pre>
+              )}
+            </>
+          )}
+        </Box>
+      )}
+    </div>
+  );
+}
+function Portal() {
+  const [session, auth] = state(""),
+    [info, update] = state(),
+    [sent, mark] = state(false);
+  const link = location.hash.slice(1);
+  effect(() => {
+    if (!session) return;
+    const reload = () =>
+      call("portal/state", { link, session })
+        .then(update)
+        .catch(() => {
+          auth("");
+          update(null);
+        });
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [session]);
+  async function act(op, b = {}) {
+    const result = await call("portal/" + op, { ...b, link, session });
+    if (op === "otp") mark(true);
+    else if (op === "verify") {
+      auth(result.session);
+      update(await call("portal/state", { link, session: result.session }));
+    } else {
+      update(result);
+      if (op === "availability") alert("저장했습니다.");
+    }
+  }
+  return (
+    <main className="narrow">
+      <Brand />
+      {!info ? (
+        <section>
+          <h2>휴대폰 인증</h2>
+          <p>등록된 휴대폰으로 인증번호를 받으세요.</p>
+          <button onClick={() => act("otp").catch((e) => alert(e.message))}>
+            {sent ? "다시 요청" : "인증번호 받기"}
+          </button>
+          {sent && (
+            <Form submit={(v) => act("verify", v)} label="인증하기">
+              <Field name="code" title="인증번호 6자리" inputMode="numeric" />
+            </Form>
+          )}
+        </section>
+      ) : (
+        <>
+          <h2>
+            {info.center} · {info.name}님
+          </h2>
+          {info.shifts.map(({ id, text, entry: a }) => (
+            <section key={id}>
+              <h3>근무 안내 · {a.status}</h3>
+              <pre>{text}</pre>
+              {a.status === "요청" && (
+                <div className="actions">
+                  {["accept", "decline"].map((op) => (
+                    <button
+                      key={op}
+                      onClick={() =>
+                        act(op, { shift: id }).catch((e) => alert(e.message))
+                      }
+                    >
+                      {op === "accept" ? "출근 수락" : "거절"}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {a.status === "확정" && !a.contract && (
+                <Form
+                  submit={(v) =>
+                    act("sign", { shift: id, name: v.name, agree: true })
+                  }
+                  label="전자서명"
+                >
+                  <Field name="name" title="본인 성명 입력" />
+                  <label>
+                    <input required type="checkbox" /> 위 근로조건과 전자서명에
+                    동의합니다.
+                  </label>
+                  <label>
+                    <input required type="checkbox" /> 전자문서로 받겠습니다.
+                  </label>
+                </Form>
+              )}
+              {a.contract && (
+                <>
+                  <article>
+                    <h2>일용 근로계약서</h2>
+                    <pre>
+                      {a.contract.text}
+                      <br />
+                      SHA-256 {a.contract.digest}
+                    </pre>
+                  </article>
+                  <button
+                    className="ghost"
+                    onClick={(e) => {
+                      const el = e.currentTarget.parentNode;
+                      el.classList.add("print");
+                      window.print();
+                      el.classList.remove("print");
+                    }}
+                  >
+                    인쇄 / PDF 저장
+                  </button>
+                  {a.contract.received ? (
+                    " 수령 확인 완료"
+                  ) : (
+                    <button
+                      onClick={() =>
+                        act("receive", { shift: id }).catch((e) =>
+                          alert(e.message),
+                        )
+                      }
+                    >
+                      계약서 수령 확인
+                    </button>
+                  )}
+                </>
+              )}
+            </section>
+          ))}
+          {info.days && (
+            <section>
+              <h2>2주간 희망일</h2>
+              <Days days={info.days} submit={(v) => act("availability", v)} />
+            </section>
+          )}
+        </>
+      )}
+    </main>
+  );
+}
+window.onhashchange = () => location.reload();
+createRoot(document.getElementById("app")).render(
+  location.hash ? <Portal /> : <Admin />,
+);

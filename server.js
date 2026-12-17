@@ -1,0 +1,730 @@
+import express from "express";
+import { localVault, matches } from "./security.js";
+
+import { randomBytes, randomInt, createHash } from "node:crypto";
+import { z } from "zod";
+import Excel from "exceljs";
+import { terms, day, pay, interval } from "./domain.js";
+
+const id = () => randomBytes(24).toString("hex");
+const hash = (x) => createHash("sha256").update(x).digest("hex");
+const minute = 60000;
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const str = z.string().trim().min(1).max(100);
+const note = z.string().trim().max(1000);
+const cash = z.number().int().min(0).max(10000000);
+const hours = z.object({ start: time, end: time, breaks: note });
+const rates = z.object({
+  hourly: cash.positive(),
+  meal: cash,
+  fixed: cash,
+  premium: z.boolean(),
+});
+const shift = hours.merge(rates).extend({
+  site: str,
+  date: z.iso.date(),
+  count: z.number().int().min(1).max(500),
+  employer: str,
+  signer: str,
+  conditions: note.min(1),
+});
+const worker = z.object({
+  name: str,
+  phone: z.string().regex(/^010\d{8}$/),
+  memo: note,
+  age: z.string().regex(/^(\d{1,3})?$/),
+  gender: note,
+  license: note,
+});
+const check = (ok, msg = "해당 항목을 찾을 수 없습니다.") => {
+  if (!ok) throw Error(msg);
+};
+const get = (list, key) => {
+  const found = list.find((i) => i.id === key);
+  check(found);
+  return found;
+};
+
+const windowOf = (s) =>
+  interval(s.start, s.end).map((m) => Date.parse(s.date) / 60000 + m);
+function overlap(a, b) {
+  const [x, y] = windowOf(a),
+    [u, v] = windowOf(b);
+  return x < v && u < y;
+}
+
+export function service(store, origin = "http://localhost:3000") {
+  const { read, save, audit } = store;
+  read();
+  const secure = origin.startsWith("https:");
+  check(
+    new URL(origin).origin === origin &&
+      (secure || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
+    "HTTPS 원점을 확인하세요.",
+  );
+  const app = express(),
+    sessions = new Map(),
+    limits = new Map();
+  app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    if (secure) res.set("Strict-Transport-Security", "max-age=31536000");
+    res.set({
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy":
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'",
+    });
+    if (
+      req.method === "POST" &&
+      (!req.is("application/json") ||
+        ["cross-site", "same-site"].includes(req.headers["sec-fetch-site"]) ||
+        (secure && req.headers.origin && req.headers.origin !== origin))
+    )
+      return res.sendStatus(403);
+    next();
+  });
+  app.use(express.json({ limit: "64kb" }));
+  app.use(express.static("public"));
+  app.get("/", (_, res) => res.sendFile("index.html", { root: process.cwd() }));
+  function limit(key, n) {
+    const t = Date.now();
+    const hits = (limits.get(key) || []).filter((x) => x > t - minute);
+    check(hits.length < n, "잠시 후 다시 시도하세요.");
+    limits.set(key, [...hits, t]);
+  }
+  const cookie = { httpOnly: true, sameSite: "strict", secure, path: "/" };
+  const cookieName = secure ? "__Host-session" : "session";
+  const allowed = (user, key) => user.center === null || user.center === key;
+  app.post("/login", (req, res) => {
+    limit("login" + req.ip, 10);
+    const { name, password, code } = req.body;
+    const user =
+      typeof name === "string" && name.length <= 40 && store.user(name);
+    const dummy = { salt: "00".repeat(16), password: "00".repeat(32) };
+    if (
+      !matches(user || dummy, password) ||
+      !user ||
+      !store.login(user, code)
+    ) {
+      audit(user?.name || "unknown", "login-failed");
+      return res
+        .status(401)
+        .json({
+          error: "계정, 비밀번호 및 사용하지 않은 인증번호를 확인하세요.",
+        });
+    }
+    const key = id(),
+      now = Date.now();
+    for (const [k, x] of sessions)
+      if (x.expires <= now || x.idle <= now || x.name === name)
+        sessions.delete(k);
+    audit(name, "login", user.center);
+    sessions.set(hash(key), {
+      name,
+      salt: user.salt,
+      expires: now + 480 * minute,
+      idle: now + 15 * minute,
+    });
+    res.cookie(cookieName, key, { ...cookie, maxAge: 480 * minute }).json({});
+  });
+  app.use("/admin", (req, res, next) => {
+    const token = req.headers.cookie
+      ?.split(/; */)
+      .find((v) => v.startsWith(cookieName + "="))
+      ?.slice(cookieName.length + 1);
+    const key = hash(token || ""),
+      x = sessions.get(key),
+      user = x && store.user(x.name);
+    if (
+      !user ||
+      user.salt !== x.salt ||
+      x.expires <= Date.now() ||
+      x.idle <= Date.now()
+    ) {
+      sessions.delete(key);
+      return res.status(401).json({ error: "로그인이 필요합니다." });
+    }
+    if (req.path === "/state" && !x.viewed) {
+      audit(user.name, "view", user.center);
+      x.viewed = true;
+    }
+    req.user = user;
+    if (req.method === "POST") x.idle = Date.now() + 15 * minute;
+    if (req.path === "/logout") {
+      sessions.delete(key);
+      audit(user.name, "logout", user.center);
+      return res.clearCookie(cookieName, cookie).json({});
+    }
+    const op = req.path.split("/")[1];
+    const center = op === "export" ? req.path.split("/")[2] : req.body?.center;
+    if (
+      user.center !== null &&
+      req.path !== "/state" &&
+      (!allowed(user, center) ||
+        ![
+          "worker",
+          "survey",
+          "availability",
+          "shift",
+          "invite",
+          "checkin",
+          "attend",
+          "close",
+          "cancel",
+          "rate",
+        ].includes(op))
+    ) {
+      audit(user.name, "denied", user.center);
+      return res.status(403).json({ error: "센터 권한이 없습니다." });
+    }
+    next();
+  });
+  function clean() {
+    const d = read(),
+      now = Date.now();
+    for (const c of d.centers)
+      for (const s of c.shifts)
+        for (const a of s.people) {
+          if (a.status === "요청" && a.until <= now) a.status = "만료";
+        }
+    for (const j of d.jobs) {
+      if (j.status === "queued" && j.until <= now) j.status = "expired";
+      if (j.status === "sending" && j.at + 5 * minute < now)
+        j.status = "unknown";
+      if (j.status !== "queued") j.body = "";
+    }
+    return d;
+  }
+  function enqueue(d, c, w, kind, body, until = Date.now() + 1440 * minute) {
+    check(
+      !/(https?:\/\/|www\.)/i.test(body.replace(origin + "/#", "")),
+      "추가 URL은 문자에 포함할 수 없습니다.",
+    );
+    check(body.length <= 1600, "문자 내용이 너무 깁니다.");
+    d.jobs.unshift({
+      id: id(),
+      center: c.id,
+      phone: w.phone,
+      kind,
+      body,
+      until,
+      status: "queued",
+      created: Date.now(),
+    });
+  }
+  app.post("/phone/:op", (req, res) => {
+    const d = clean(),
+      b = req.body;
+    if (req.params.op === "pair") {
+      limit("pair" + req.ip, 8);
+      const c = d.centers.find(
+        (c) => c.pin === hash(String(b.code)) && c.expiry > Date.now(),
+      );
+      check(c, "연결 코드 오류");
+      delete c.pin;
+      const token = id();
+      c.device = hash(token);
+      c.deviceUntil = Date.now() + 12 * 60 * minute;
+      c.seen = Date.now();
+      audit("phone", "paired", c.id);
+      save(d);
+      return res.json({ token });
+    }
+    const c = d.centers.find(
+      (c) =>
+        c.device ===
+        hash((req.headers.authorization || "").replace(/^Bearer /, "")),
+    );
+    check(c && c.deviceUntil > Date.now(), "발송폰 인증 오류");
+    c.seen = Date.now();
+    const jobs = d.jobs.filter((j) => j.center === c.id);
+    let result = {};
+    if (req.params.op === "claim") {
+      const queue = jobs.filter((j) => j.status === "queued").reverse();
+      const j = queue.find((j) => j.kind === "인증") || queue[0];
+      if (j) {
+        check(
+          jobs.filter((q) => q.at > Date.now() - 86400000).length < 200,
+          "일일 발송 한도",
+        );
+        limit("send" + c.id, 15);
+        audit("phone", "claim", c.id, j.id);
+        j.status = "sending";
+        j.at = Date.now();
+        result = { id: j.id, phone: j.phone, body: j.body };
+        j.body = "";
+      }
+    } else {
+      const j = get(jobs, b.id);
+      check(j.status === "sending" || j.status === "unknown");
+      j.status = z.enum(["sent", "failed", "unknown"]).parse(b.result);
+    }
+    save(d);
+    res.json(result);
+  });
+  app.get("/admin/state", (req, res) => {
+    const d = clean();
+    d.centers = d.centers.filter((c) => allowed(req.user, c.id));
+    d.jobs = d.jobs.filter((j) => allowed(req.user, j.center));
+    d.owner = req.user.center === null;
+    for (const j of d.jobs) {
+      j.body = "";
+      j.phone = j.phone.replace(/^(...)(....)/, "$1****");
+    }
+
+    for (const c of d.centers) {
+      delete c.pin;
+      delete c.device;
+      for (const w of c.workers) {
+        delete w.otp;
+        delete w.session;
+        delete w.links;
+        delete w.link;
+        if (!d.owner) w.phone = w.phone.replace(/^(...)(....)/, "$1****");
+      }
+    }
+    res.json(d);
+  });
+  app.post("/admin/:op", (req, res) => {
+    const d = clean(),
+      b = req.body,
+      op = req.params.op;
+    if (op === "center") {
+      const name = str.parse(b.name);
+      check(!d.centers.some((c) => c.name === name), "이미 등록된 센터입니다.");
+      const key = id();
+      d.centers.push({
+        id: key,
+        name,
+        workers: [],
+        shifts: [],
+        rate: { hourly: 13000, meal: 10000, fixed: 0, premium: true },
+      });
+      audit(req.user.name, "center", key);
+      save(d);
+      return res.json({ key });
+    }
+    const c = get(d.centers, b.center);
+    const person = () => get(c.workers, b.worker);
+    const schedule = () => get(c.shifts, b.shift);
+    const entry = () => get(schedule().people, b.worker);
+    function link(w, scope = "survey") {
+      const key = id();
+      w.links ??= {};
+      w.links[scope] = {
+        digest: hash(key),
+        expires: Date.now() + 14 * 1440 * minute,
+      };
+      return origin + "/#" + key;
+    }
+    let response = {};
+    switch (op) {
+      case "pair": {
+        const code = String(randomInt(1000000000, 10000000000));
+        c.pin = hash(code);
+        c.expiry = Date.now() + 5 * minute;
+        response = { code };
+        break;
+      }
+      case "disconnect":
+        delete c.pin;
+        delete c.device;
+        delete c.seen;
+        break;
+      case "rate":
+        c.rate = rates.parse(b);
+        break;
+      case "worker": {
+        const x = worker.parse(b);
+        check(
+          !c.workers.some((w) => w.phone === x.phone),
+          "이미 등록된 번호입니다. 동일인 여부를 확인하세요.",
+        );
+        c.workers.push({ ...x, id: id(), days: {} });
+        break;
+      }
+      case "availability":
+        person().days = parseDays(b.days, person().days);
+        break;
+      case "survey": {
+        const w = person();
+        check(
+          !d.jobs.some(
+            (j) =>
+              j.center === c.id &&
+              j.phone === w.phone &&
+              j.kind === "희망일" &&
+              j.status === "queued",
+          ),
+          "이미 대기 중입니다.",
+        );
+        enqueue(
+          d,
+          c,
+          w,
+          "희망일",
+          "[" + c.name + "] 향후 14일 출근 가능일을 입력해 주세요. " + link(w),
+        );
+        break;
+      }
+      case "shift": {
+        const s = shift.parse(b);
+        pay(s, s);
+        c.shifts.unshift({ ...s, id: id(), people: [] });
+        break;
+      }
+      case "invite": {
+        const w = person(),
+          s = schedule();
+        check(
+          s.people.filter((a) => ["요청", "확정"].includes(a.status)).length <
+            s.count,
+          "정원이 찼습니다.",
+        );
+        check(
+          !s.people.some((a) => a.id === w.id && a.status !== "만료"),
+          "이미 요청한 구직자입니다.",
+        );
+        check(
+          [
+            "가능",
+            interval(s.start, s.end)[0] >= 1080 ||
+            interval(s.start, s.end)[0] < 360
+              ? "야간"
+              : "주간",
+          ].includes(w.days[s.date]),
+          "해당 일자는 출근 가능으로 등록되지 않았습니다.",
+        );
+        for (const center of d.centers)
+          for (const other of center.shifts) {
+            if (overlap(s, other))
+              check(
+                !other.people.some(
+                  (a) =>
+                    ["요청", "확정"].includes(a.status) &&
+                    get(center.workers, a.id).phone === w.phone,
+                ),
+                "다른 근무와 시간이 겹칩니다.",
+              );
+          }
+        const until = Date.now() + 120 * minute;
+        s.people = s.people.filter((a) => a.id !== w.id);
+        s.people.push({ id: w.id, status: "요청", until });
+        enqueue(
+          d,
+          c,
+          w,
+          "출근 요청",
+          "[" +
+            c.name +
+            "] " +
+            terms(s) +
+            "\n2시간 내 수락 후 계약 내용을 확인하고 서명해 주세요. " +
+            link(w, s.id),
+          until,
+        );
+        break;
+      }
+      case "checkin": {
+        const a = entry();
+        check(
+          a.status === "확정" && !a.checkin && !a.actual,
+          "이미 처리되었습니다.",
+        );
+        a.checkin = time.parse(b.start);
+        a.recordedAt = Date.now();
+        break;
+      }
+      case "attend": {
+        const a = entry(),
+          s = schedule();
+        check(
+          !a.closed && a.status === "확정",
+          "확정 상태와 마감 여부를 확인하세요.",
+        );
+        const actual = hours.parse(b);
+        a.pay = pay(s, actual);
+        a.actual = actual;
+        a.checkin = actual.start;
+        a.history ??= [];
+        a.history.push({ actual, at: Date.now() });
+        break;
+      }
+      case "close": {
+        const a = entry();
+        check(a.pay && !a.closed);
+        a.closed = Date.now();
+        break;
+      }
+      case "manual":
+      case "cancel": {
+        const j = get(
+          d.jobs.filter((j) => j.center === c.id),
+          b.job,
+        );
+        check(j.kind !== "인증", "인증 문자는 발송폰 전용입니다.");
+        check(j.status === "queued", "대기 중인 문자만 처리할 수 있습니다.");
+        if (op === "manual") response = { phone: j.phone, body: j.body };
+        j.body = "";
+        j.status = op === "manual" ? "unknown" : "cancelled";
+        break;
+      }
+      default:
+        throw Error("지원하지 않는 작업입니다.");
+    }
+    audit(req.user.name, op, c.id, b.worker || b.job || b.shift);
+    save(d);
+    res.json(response);
+  });
+  function parseDays(days, old) {
+    const dates = Array.from({ length: 14 }, (_, i) => day(i));
+    return {
+      ...old,
+      ...Object.fromEntries(
+        dates.map((d) => [
+          d,
+          z
+            .enum(["가능", "주간", "야간", "불가", "미정"])
+            .parse(days[d] || "미정"),
+        ]),
+      ),
+    };
+  }
+  app.post("/portal/:op", (req, res) => {
+    const d = clean(),
+      b = req.body,
+      op = req.params.op;
+    check(typeof b.link === "string" && b.link.length === 48, "링크 오류");
+    const digest = hash(b.link);
+    const scopeOf = (w) =>
+      Object.entries(w.links || {}).find(
+        ([, v]) => v.digest === digest && v.expires > Date.now(),
+      )?.[0];
+    const c = d.centers.find((c) => c.workers.some(scopeOf));
+    check(c, "링크가 만료되었습니다.");
+    const w = c.workers.find(scopeOf),
+      scope = scopeOf(w),
+      access = w.links[scope];
+    if (scope !== "survey") {
+      const entry = get(get(c.shifts, scope).people, w.id);
+      check(["확정", "요청"].includes(entry.status), "종료된 근무 요청입니다.");
+    }
+    if (op === "otp") {
+      check(
+        c.device && c.deviceUntil > Date.now() && Date.now() - c.seen < 30000,
+        "센터 발송폰이 오프라인입니다. 담당자에게 문의하세요.",
+      );
+      limit(w.id + scope, 1);
+      limit(w.id, 4);
+      limit("otp" + req.ip, 30);
+      const pin = String(randomInt(100000, 1000000));
+      access.otp = {
+        value: hash(pin),
+        until: Date.now() + 5 * minute,
+        attempts: 0,
+      };
+      for (const j of d.jobs)
+        if (
+          j.phone === w.phone &&
+          j.center === c.id &&
+          j.kind === "인증" &&
+          j.status === "queued"
+        )
+          j.status = "cancelled";
+      enqueue(
+        d,
+        c,
+        w,
+        "인증",
+        "[일터] 인증번호 " + pin + " (5분 이내 입력)",
+        access.otp.until,
+      );
+      save(d);
+      return res.json({});
+    }
+    if (op === "verify") {
+      const x = access.otp;
+      check(
+        x && x.until > Date.now() && x.attempts < 5,
+        "인증번호를 다시 요청하세요.",
+      );
+      x.attempts++;
+      save(d);
+      check(hash(String(b.code)) === x.value, "인증번호가 맞지 않습니다.");
+      delete access.otp;
+      const session = id();
+      access.session = hash(session);
+      access.sessionEnd = Date.now() + 15 * minute;
+      save(d);
+      return res.json({ session });
+    }
+    check(
+      access.session === hash(String(b.session)) &&
+        access.sessionEnd > Date.now(),
+      "다시 인증해 주세요.",
+    );
+    check(
+      op === "state" ||
+        (scope === "survey" ? op === "availability" : b.shift === scope),
+      "링크의 권한을 확인하세요.",
+    );
+    if (op === "availability") w.days = parseDays(b.days, w.days);
+    if (["accept", "decline", "sign", "receive"].includes(op)) {
+      const s = get(c.shifts, b.shift),
+        a = get(s.people, w.id);
+      if (op === "sign") {
+        check(
+          a.status === "확정" &&
+            !a.contract &&
+            b.name === w.name &&
+            b.agree === true,
+          "이름과 동의를 확인하세요.",
+        );
+        const text =
+          terms(s) +
+          "\n근로자 전자서명 " +
+          w.name +
+          "\n" +
+          new Date().toISOString();
+        a.contract = { text, digest: hash(text), signed: Date.now() };
+        enqueue(
+          d,
+          c,
+          w,
+          "계약",
+          "[" +
+            c.name +
+            "] 서명한 계약서를 열고 PDF로 저장한 후 수령을 확인해 주세요. " +
+            origin +
+            "/#" +
+            b.link,
+        );
+      } else if (op === "receive") {
+        check(a.contract);
+        a.contract.received ??= Date.now();
+      } else {
+        check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
+        a.status = op === "accept" ? "확정" : "거절";
+        if (op === "accept")
+          enqueue(
+            d,
+            c,
+            w,
+            "출근 확정",
+            "[" +
+              c.name +
+              "] " +
+              s.date +
+              " " +
+              s.site +
+              " " +
+              s.start +
+              " 출근 확정. 준비사항과 계약서 확인 " +
+              origin +
+              "/#" +
+              b.link,
+          );
+      }
+    }
+    if (["sign", "receive", "accept", "decline", "availability"].includes(op))
+      audit(w.id, op, c.id, scope);
+    save(d);
+    res.json({
+      name: w.name,
+      center: c.name,
+      days: scope === "survey" ? w.days : undefined,
+      shifts: c.shifts
+        .filter((s) => s.id === scope && s.people.some((a) => a.id === w.id))
+        .map((s) => ({ id: s.id, text: terms(s), entry: get(s.people, w.id) })),
+    });
+  });
+  app.post("/admin/export/:center", async (req, res) => {
+    limit("export" + req.user.name, 5);
+    if (!matches(req.user, req.body.password)) {
+      audit(req.user.name, "export-denied", req.params.center);
+      return res.status(403).json({ error: "재인증에 실패했습니다." });
+    }
+    audit(req.user.name, "export", req.params.center);
+    const c = get(read().centers, req.params.center);
+    const book = new Excel.Workbook(),
+      sheet = book.addWorksheet("일급 정산");
+    sheet.addRow([
+      "근무일",
+      "현장",
+      "성명",
+      "출근",
+      "퇴근",
+      "휴게",
+      "실근무(분)",
+      "연장(분)",
+      "야간(분)",
+      "기본급",
+      "식대",
+      "연장분",
+      "야간수당",
+      "공제 전 합계",
+      "마감",
+    ]);
+    for (const s of c.shifts)
+      for (const a of s.people) {
+        if (!a.pay) continue;
+        const p = a.pay;
+        sheet.addRow([
+          s.date,
+          s.site,
+          get(c.workers, a.id).name,
+          a.actual.start,
+          a.actual.end,
+          a.actual.breaks,
+          p.work,
+          p.overtime,
+          p.night,
+          p.base,
+          s.meal,
+          p.extra,
+          Math.max(p.dark, s.fixed),
+          p.total,
+          a.closed ? "마감" : "검토",
+        ]);
+      }
+    sheet.columns.forEach((col) => (col.width = 18));
+    res
+      .attachment("payroll.xlsx")
+      .send(Buffer.from(await book.xlsx.writeBuffer()));
+  });
+  app.use((e, req, res, next) => {
+    if (
+      e instanceof SyntaxError ||
+      e instanceof TypeError ||
+      e.code ||
+      e.status ||
+      e.message.includes("authenticate data")
+    )
+      return res.status(400).json({ error: "요청을 처리할 수 없습니다." });
+    res.status(400).json({
+      error:
+        e instanceof z.ZodError
+          ? "입력값을 확인하세요. " + e.issues[0].path.join(".")
+          : e.code
+            ? "처리할 수 없습니다."
+            : e.message,
+    });
+  });
+  return app;
+}
+if (import.meta.main) {
+  process.umask(0o077);
+  check(
+    process.env.PUBLIC_URL?.startsWith("https:") ||
+      ["127.0.0.1", "localhost"].includes(process.env.HOST || "127.0.0.1"),
+    "외부 연결에는 HTTPS 주소가 필요합니다.",
+  );
+  const port = Number(process.env.PORT || 3000);
+  service(
+    localVault(),
+    process.env.PUBLIC_URL || "http://localhost:" + port,
+  ).listen(port, process.env.HOST || "127.0.0.1", () =>
+    console.log("일터 서버 실행 중", port),
+  );
+}

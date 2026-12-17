@@ -1,0 +1,129 @@
+import { account, vault, totp } from "./security.js";
+import { randomBytes } from "node:crypto";
+import { chromium } from "playwright-core";
+import { service } from "./server.js";
+import assert from "node:assert/strict";
+const password = "only_for_browser_tests";
+const store = vault(":memory:", randomBytes(32).toString("hex"));
+const owner = account("admin", password);
+store.add(owner);
+const credentials = { name: owner.name, password, code: totp(owner.seed) };
+const server = service(store).listen(0, "127.0.0.1");
+await new Promise((r) => server.once("listening", r));
+const base = "http://127.0.0.1:" + server.address().port;
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || "/usr/bin/chromium",
+});
+try {
+  const admin = await browser.newPage();
+  const mobile = await browser.newPage({
+    viewport: { width: 375, height: 820 },
+  });
+  const errors = [];
+  for (const p of [admin, mobile]) {
+    p.setDefaultTimeout(3500);
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.on("dialog", async (d) => {
+      console.log(d.message());
+      await d.accept();
+    });
+  }
+  const click = (p, name) =>
+    p.getByRole("button", { name, exact: true }).first().click();
+  const fill = async (p, values) => {
+    for (const [name, value] of Object.entries(values))
+      await p.locator("[name=" + name + "]").fill(value);
+  };
+  const button = async (name) => {
+    try {
+      await click(admin, name);
+    } catch (e) {
+      console.log(await admin.locator("body").innerText(), errors);
+      throw e;
+    }
+  };
+  await admin.goto(base);
+  await fill(admin, credentials);
+  await button("로그인");
+  await fill(admin, { name: "동탄 물류센터" });
+  await button("센터 만들기");
+  await button("구직자");
+  await button("구직자 등록");
+  await fill(admin, { name: "김일터", phone: "01000000000" });
+  await click(admin.getByRole("dialog"), "저장");
+  await button("조사 문자");
+  await button("센터 설정");
+  await button("연결 코드 생성");
+  const code = await admin.getByText(/^\d{10}$/).innerText();
+  let token = "";
+  const phone = async (op, body = {}) =>
+    (
+      await admin.request.post(base + "/phone/" + op, {
+        data: body,
+        headers: { authorization: "Bearer " + token },
+      })
+    ).json();
+  token = (await phone("pair", { code })).token;
+  const job = await phone("claim");
+  await mobile.goto(base + "/#" + job.body.split("#")[1]);
+  await click(mobile, "인증번호 받기");
+  await mobile.locator("[name=code]").waitFor();
+  await fill(mobile, { code: (await phone("claim")).body.match(/\d{6}/)[0] });
+  await click(mobile, "인증하기");
+  await mobile.locator("select").first().selectOption({ label: "가능" });
+  await click(mobile, "희망일 저장");
+  await button("근무 배정");
+  await button("근무조 등록");
+  await fill(admin, {
+    site: "분류 1동",
+    employer: "일터",
+    signer: "테스트",
+    conditions: "금요일 지급",
+    start: "15:00",
+    end: "02:00",
+    breaks: "19:00-20:00",
+  });
+  await admin
+    .getByRole("dialog")
+    .locator("input[type=checkbox]")
+    .last()
+    .check();
+  await click(admin.getByRole("dialog"), "저장");
+  await button("후보자 및 응답 보기");
+  await button("출근 요청");
+  const invitation = await phone("claim");
+  await mobile.goto(base + "/#" + invitation.body.split("#")[1]);
+  await click(mobile, "인증번호 받기");
+  await mobile.locator("[name=code]").waitFor();
+  await fill(mobile, { code: (await phone("claim")).body.match(/\d{6}/)[0] });
+  await click(mobile, "인증하기");
+  await click(mobile, "출근 수락");
+  await fill(mobile, { name: "김일터" });
+  for (const el of await mobile.locator("input[type=checkbox]").all())
+    await el.check();
+  await click(mobile, "전자서명");
+  await click(mobile, "계약서 수령 확인");
+  await mobile.getByText("수령 확인 완료", { exact: false }).first().waitFor();
+  await admin.reload();
+  await button("근태·정산");
+  await button("출근");
+  await fill(admin, { start: "15:00" });
+  await click(admin.getByRole("dialog"), "저장");
+  await button("근태 입력");
+  await admin.getByRole("dialog").locator("input[type=checkbox]").check();
+  await button("근태 저장 및 계산");
+  await admin.getByText("예상 합계 179,000원").waitFor();
+  await button("근무 배정");
+  await admin.setViewportSize({ width: 375, height: 820 });
+  for (const p of [admin, mobile])
+    assert.ok(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  assert.deepEqual(errors, []);
+  console.log("관리자·모바일 통합 시나리오 통과");
+} finally {
+  await browser.close();
+  server.close();
+}
