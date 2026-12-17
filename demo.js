@@ -42,6 +42,15 @@ function sample() {
       gender: "",
       license: i % 3 === 1 ? "지게차운전기능사" : "",
       memo: "가상 구직자",
+      profile: {
+        skill: i % 4,
+        hold: null,
+        certificates:
+          i % 3 === 1
+            ? [{ name: "지게차운전기능사", until: day(i === 1 ? 12 : 90) }]
+            : [],
+      },
+      preference: i % 2 ? "희망" : "미확인",
       links: {},
       days: Object.fromEntries(
         Array.from({ length: 14 }, (_, d) => [

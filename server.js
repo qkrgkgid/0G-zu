@@ -1,3 +1,5 @@
+import { saveProfile, setCriteria } from "./profiles.js";
+import { eligible } from "./suitability.js";
 import {
   contractRate,
   issueInvoice,
@@ -569,6 +571,7 @@ export function service(
     if (
       [
         "billing",
+        "criteria",
         "absence",
         "revise",
         "invite",
@@ -741,6 +744,16 @@ export function service(
           for (const a of s.people)
             if (a.status === "확정")
               scheduleReminder(d, c, s, get(c.workers, a.id));
+        break;
+      }
+      case "profile": {
+        saveProfile(d, c, person(), b, req.user.name);
+        break;
+      }
+      case "criteria": {
+        const s = schedule();
+        check(shiftEnd(s) > Date.now(), "이미 종료된 근무입니다.");
+        setCriteria(s, b, req.user.name);
         break;
       }
       case "editWorker": {
@@ -1056,7 +1069,7 @@ export function service(
             !s.people.some((a) => a.id === key && a.status !== "만료"),
             "이미 요청한 구직자입니다.",
           );
-          check(available(w, s), "가능 일정을 다시 확인하세요.");
+          check(available(w, s), "희망 일정과 배정 요건을 다시 확인하세요.");
           check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
           busy.add(w.phone);
           const until = Math.min(shiftEnd(s), Date.now() + 120 * minute);
@@ -1505,7 +1518,12 @@ export function service(
       }
       return res.json({});
     }
-    if (op === "availability") w.days = parseDays(b.days, w.days);
+    if (op === "availability") {
+      check(scope === "survey", "조사 링크를 확인하세요.");
+      w.days = parseDays(b.days, w.days);
+      if (b.preference !== undefined)
+        saveProfile(d, c, w, b, "근로자 본인", true);
+    }
     if (["accept", "decline", "sign", "receive", "document"].includes(op)) {
       const s = get(c.shifts, b.shift),
         a = get(s.people, w.id);
@@ -1574,6 +1592,11 @@ export function service(
         }
       } else {
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
+        if (op === "accept")
+          check(
+            eligible(w, s),
+            "배정 요건이 변경되었습니다. 센터에 문의하세요.",
+          );
         for (const j of d.jobs) {
           if (
             j.center === c.id &&
@@ -1618,6 +1641,12 @@ export function service(
       name: w.name,
       center: c.name,
       days: scope === "survey" ? w.days : undefined,
+      ...(scope === "survey"
+        ? {
+            preference: w.preference || "미확인",
+            version: w.profileLog?.length || 0,
+          }
+        : {}),
       shifts: c.shifts
         .filter((s) => s.id === scope && s.people.some((a) => a.id === w.id))
         .map((s) => {

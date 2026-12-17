@@ -1,3 +1,10 @@
+import {
+  Criteria,
+  CriteriaSummary,
+  Profile,
+  Preference,
+  summaryLabel,
+} from "./profile.jsx";
 import { SalesDialog } from "./sales.jsx";
 import { price } from "./sales.js";
 import { Finance, Transfer, Statutory, reviewData } from "./finance.jsx";
@@ -136,7 +143,7 @@ function Box({ title, children, close }) {
     </div>
   );
 }
-function Days({ days, submit }) {
+function Days({ days, submit, preference, version }) {
   const [picked, change] = state(days);
   const dates = Array.from({ length: 14 }, (_, i) => day(i));
   const count = dates.filter((d) =>
@@ -146,7 +153,12 @@ function Days({ days, submit }) {
     change(Object.fromEntries(dates.map((d) => [d, value])));
   }
   return (
-    <Form submit={(days) => submit({ days })} label="희망일 저장">
+    <Form
+      submit={({ preference: choice, ...days }) =>
+        submit({ days, preference: choice, version })
+      }
+      label="희망일 저장"
+    >
       <small>
         주간은 06~18시 전 시작, 야간은 그 외 시간입니다. 모두 가능하면 가능을
         선택하세요.
@@ -178,6 +190,15 @@ function Days({ days, submit }) {
           </label>
         ))}
       </div>
+      {preference && (
+        <>
+          <Preference value={preference} />
+          <small>
+            비희망을 선택하면 응답 대기 요청이 만료되고 새 출근 요청을 받지
+            않습니다. 확정 근무는 유지됩니다.
+          </small>
+        </>
+      )}
     </Form>
   );
 }
@@ -607,9 +628,12 @@ function Admin() {
   const matches =
     page === 1
       ? c.workers.filter((w) =>
-          [w.name, w.phone, w.license].some((x) =>
-            x?.toLowerCase().replace(/[- ]/g, "").includes(needle),
-          ),
+          [
+            w.name,
+            w.phone,
+            w.license,
+            ...(w.profile?.certificates.map((x) => x.name) || []),
+          ].some((x) => x?.toLowerCase().replace(/[- ]/g, "").includes(needle)),
         )
       : [];
   const pending = jobs.filter((j) => j.status === "queued");
@@ -799,6 +823,12 @@ function Admin() {
                         {s.start} – {s.end}
                         {!dispatch && <> · 시급 {won(s.hourly)}</>}
                       </small>
+                      <CriteriaSummary
+                        c={c}
+                        s={s}
+                        action={action}
+                        dispatch={dispatch}
+                      />
                       <progress max={s.count || 1} value={n} />
                       <small>
                         예비 {s.standby?.length || 0}명
@@ -949,6 +979,7 @@ function Admin() {
                 [
                   w.phone,
                   w.license,
+                  summaryLabel(w),
                   w.memo,
                   w.retainUntil &&
                     "보관 " +
@@ -958,6 +989,14 @@ function Admin() {
                   .filter(Boolean)
                   .join(" · "),
                 <>
+                  {!dispatch && (
+                    <button
+                      className="ghost"
+                      onClick={() => action("근무 정보", { worker: w.id })}
+                    >
+                      근무 정보
+                    </button>
+                  )}
                   {data.owner && (
                     <button
                       className="ghost"
@@ -1512,6 +1551,12 @@ function Admin() {
           }
           close={close}
         >
+          {modal.kind === "근무 정보" && (
+            <Profile c={c} w={w} run={run} Form={Form} Field={Field} />
+          )}
+          {modal.kind === "배정 요건" && (
+            <Criteria c={c} s={s} run={run} Form={Form} Field={Field} />
+          )}
           {modal.mode && (
             <Display call={call} center={c.id} shift={s} mode={modal.mode} />
           )}
@@ -1887,7 +1932,13 @@ function Admin() {
                   ? s.site + " · " + s.date + " " + s.start + " ~ " + s.end
                   : terms(s)}
               </pre>
-              <Candidates c={c} s={s} call={call} run={run} />
+              <Candidates
+                c={c}
+                s={s}
+                call={call}
+                run={run}
+                dispatch={dispatch}
+              />
             </>
           )}
           {modal.kind === "출근 기록" && (
@@ -2258,7 +2309,13 @@ function Portal() {
           {info.days && (
             <section>
               <h2>2주간 희망일</h2>
-              <Days days={info.days} submit={(v) => act("availability", v)} />
+              <Days
+                key={info.version}
+                preference={info.preference}
+                version={info.version}
+                days={info.days}
+                submit={(v) => act("availability", v)}
+              />
             </section>
           )}
         </>

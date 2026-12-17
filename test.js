@@ -480,6 +480,8 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
     days: { [day()]: "가능" },
     links: { survey: { digest: "hidden" } },
     memo: "private",
+    profileLog: [{ reason: "private" }],
+    profile: { hold: { reason: "hidden" } },
     license: "면허",
   };
   const morning = {
@@ -564,6 +566,8 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       /01012345678|private|hidden|contract|history|signer|conditions/,
     );
     for (const op of [
+      "profile",
+      "criteria",
       "billing",
       "client",
       "invoice",
@@ -1580,6 +1584,92 @@ test("센터별 계약 단가와 실출근 매출, 청구 잠금 및 분할 입�
       "운영",
       day(-2),
     ).length,
+    0,
+  );
+});
+
+test("야간 자격 기한과 숙련도, 배정 제한을 계획·예비·일괄 요청에 동일 적용", async (t) => {
+  const { store, manage, post } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0],
+    shift = "work",
+    certificate = "지게차운전기능사";
+  c.shifts = [{ ...s, id: shift, count: 4, people: [] }];
+  const link = randomBytes(24).toString("hex"),
+    session = "personal";
+  c.workers = ["a", "b", "c", "d", "e"].map((id, i) => ({
+    id,
+    name: id,
+    phone: "0100000000" + i,
+    license: certificate,
+    days: { [s.date]: "가능" },
+  }));
+  c.workers[0].links = {
+    survey: {
+      digest: sha256(link),
+      session: sha256(session),
+      sessionEnd: Date.now() + 600000,
+      expires: Date.now() + 600000,
+    },
+  };
+  store.save(d);
+  const conditions = { shift, version: 0, minimum: 2, certificate };
+  await manage("criteria", conditions);
+  await manage("criteria", conditions, 400);
+  const profile = (worker, skill, until, hold = null) => ({
+    worker,
+    version: 0,
+    preference: "미확인",
+    reason: "교육 확인",
+    profile: { skill, certificates: [{ name: certificate, until }], hold },
+  });
+  const hold = { from: day(2), until: day(3), reason: "검토중" };
+  await manage("profile", profile("a", 2, day(2)));
+  await manage("profile", profile("b", 3, day(1)));
+  await manage("profile", profile("c", 1, ""));
+  await manage("profile", profile("d", 3, "", hold));
+  await manage("profile", profile("e", 3, ""));
+  await manage("profile", profile("a", 3, ""), 400);
+  const candidates = async () =>
+    (await manage("candidates", { shift })).candidates.map((x) => x.id);
+  assert.deepEqual(await candidates(), ["e", "a"]);
+  assert.equal(
+    plan(store.read().centers, s.date, Date.now())[0].rows[0].candidates,
+    2,
+  );
+  await manage("standby", { shift, worker: "b", add: true }, 400);
+  await manage("standby", { shift, worker: "a", add: true });
+  assert.deepEqual(await candidates(), ["a", "e"]);
+  await manage("invite", { shift, workers: ["e", "b"] }, 400);
+  assert.equal(store.read().jobs.length, 0);
+  await manage("invite", { shift, workers: ["e", "a"] });
+  await manage("criteria", { ...conditions, version: 1 }, 400);
+  const res = await post("/portal/availability", {
+    link,
+    session,
+    version: 1,
+    preference: "비희망",
+    days: { [s.date]: "가능" },
+  });
+  assert.equal(res.preference, "비희망");
+  assert.doesNotMatch(JSON.stringify(res), /교육 확인|지게차|검토중/);
+  const latest = store.read();
+  assert.equal(
+    latest.centers[0].shifts[0].people.find((x) => x.id === "a").status,
+    "만료",
+  );
+  assert.equal(latest.centers[0].workers[0].links.work, undefined);
+  assert.equal(latest.jobs.filter((j) => j.status === "queued").length, 1);
+  assert.deepEqual(await candidates(), []);
+  await manage("profile", {
+    ...profile("d", 3, ""),
+    version: 1,
+    reason: "교육 완료",
+  });
+  assert.deepEqual(await candidates(), ["d"]);
+  await manage("profile", { ...profile("e", 3, "", hold), version: 1 });
+  assert.equal(
+    store.read().jobs.filter((j) => j.status === "queued").length,
     0,
   );
 });

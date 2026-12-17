@@ -1,3 +1,4 @@
+import { levels, requirements, eligible } from "./suitability.js";
 import React, { useState, useEffect } from "react";
 import { day, won } from "./domain.js";
 import { stats, vacancies } from "./staffing.js";
@@ -189,7 +190,9 @@ export function Schedule({ c, edit }) {
   return (
     <details>
       <summary>2주 출근 가능 일정표</summary>
-      <p>날짜별 가능 인원입니다. 이름을 눌러 희망일을 수정하세요.</p>
+      <p>
+        날짜별 희망 인원입니다. 배정 요건은 근무조별 후보 조회에서 확인하세요.
+      </p>
       <div className="grid-scroll">
         <table>
           <thead>
@@ -231,7 +234,7 @@ export function Schedule({ c, edit }) {
   );
 }
 
-export function Candidates({ c, s, call, run }) {
+export function Candidates({ c, s, call, run, dispatch }) {
   const [list, set] = useState([]),
     [selected, pick] = useState([]),
     [message, info] = useState("조회 중…"),
@@ -289,6 +292,13 @@ export function Candidates({ c, s, call, run }) {
         <div key={a.id} className="line">
           <strong>{people.get(a.id)?.name}</strong>
           {a.absent ? "결근" : a.status}
+          {!dispatch &&
+            a.status === "확정" &&
+            !a.absent &&
+            !a.actual &&
+            !eligible(people.get(a.id), s) && (
+              <strong>배정 요건 재검토 필요</strong>
+            )}
         </div>
       ))}
       <h3>예비 명단 {standby.length}명</h3>
@@ -307,7 +317,10 @@ export function Candidates({ c, s, call, run }) {
         </div>
       ))}
       <h3>대체 인력 후보 {list.length}명</h3>
-      <small>희망 시간과 중복 근무 확인 · 예비 순번, 같은 현장 경험 순</small>
+      <small>
+        {requirements(s)} · 희망 시간과 중복 근무 확인 · 예비 순번, 같은 현장
+        경험, 숙련도, 재근무 희망 순
+      </small>
       {max > 0 && list.length > 0 && (
         <p>
           우선 추천 ·{" "}
@@ -336,7 +349,7 @@ export function Candidates({ c, s, call, run }) {
           </button>
         </div>
       )}
-      {list.map(({ id, experienced }) => {
+      {list.map(({ id, experienced, skill, willing }) => {
         const w = people.get(id);
         if (!w) return null;
         const on = selected.includes(id);
@@ -356,6 +369,8 @@ export function Candidates({ c, s, call, run }) {
               {w.name} · {w.phone.slice(-4)}
               <small>
                 {experienced ? "동일 현장 경험 · " : ""}
+                {skill > 0 && levels[skill] + " · "}
+                {willing && "재근무 희망 · "}
                 {w.license}
               </small>
             </label>

@@ -20,6 +20,8 @@ const manager = [
   "revise",
   "importShifts",
   "editWorker",
+  "profile",
+  "criteria",
   "rate",
   "shift",
   "cancel",
@@ -135,7 +137,10 @@ function operationalView(c, role) {
           "employer",
         ]),
       );
-    if (roster) shift.standby = s.standby || [];
+    if (roster) {
+      shift.standby = s.standby || [];
+      shift.criteria = s.criteria;
+    }
     shifts.push({ ...shift, people });
   }
   const workers = c.workers
@@ -199,6 +204,9 @@ export function adminView(data, user) {
             "days",
             "license",
             "memo",
+            "profile",
+            "profileLog",
+            "preference",
             "age",
             "revision",
             ...(owner ? ["retainUntil"] : []),

@@ -1,3 +1,4 @@
+import { eligible } from "./suitability.js";
 import { interval, minutes } from "./domain.js";
 
 export const reserved = (a) => !a.absent && ["확정", "요청"].includes(a.status);
@@ -5,8 +6,11 @@ export const vacancies = (s) =>
   Math.max(0, s.count - s.people.filter(reserved).length);
 export function available(w, s) {
   const start = minutes(s.start);
-  return ["가능", start >= 1080 || start < 360 ? "야간" : "주간"].includes(
-    w.days[s.date],
+  return (
+    eligible(w, s) &&
+    ["가능", start >= 1080 || start < 360 ? "야간" : "주간"].includes(
+      w.days[s.date],
+    )
   );
 }
 

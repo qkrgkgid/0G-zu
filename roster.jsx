@@ -1,3 +1,4 @@
+import { requirements } from "./suitability.js";
 import React, { useState } from "react";
 import { rosterVersion, canRelease } from "./roster.js";
 import { reserved } from "./staffing.js";
@@ -162,6 +163,7 @@ export function Revision({ s, c, run, archive, jobs }) {
             {new Date(r.at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}
           </summary>
           {r.worker && <p>{name(r.worker)}</p>}
+          {r.criteria && <p>{requirements(r)}</p>}
           {r.reason && <p>{r.reason}</p>}
           {r.after != null && (
             <p>

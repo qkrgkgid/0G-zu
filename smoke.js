@@ -57,6 +57,18 @@ try {
   await button("구직자 등록");
   await fill(admin, { name: "김일터", phone: "01000000000" });
   await click(admin.getByRole("dialog"), "저장");
+  await button("근무 정보");
+  const profileBox = admin.getByRole("dialog");
+  await profileBox.locator("select[name=skill]").selectOption("3");
+  await button("자격증 추가");
+  await profileBox.getByLabel("자격증명").fill("지게차운전기능사");
+  await profileBox.getByLabel("만료일").fill(day(10));
+  await fill(profileBox, { reason: "자격 확인" });
+  await button("근무 정보 저장");
+  await admin
+    .getByText(/만료 임박/)
+    .first()
+    .waitFor();
   await button("조사 문자");
   await button("센터 설정");
   await button("연결 코드 생성");
@@ -88,6 +100,7 @@ try {
   await fill(mobile, { code: (await phone("claim")).body.match(/\d{6}/)[0] });
   await click(mobile, "인증하기");
   await mobile.locator("select").first().selectOption({ label: "가능" });
+  await mobile.locator("select[name=preference]").selectOption("희망");
   await click(mobile, "희망일 저장");
   await button("근무 배정");
   await button("근무조 등록");
@@ -106,7 +119,15 @@ try {
     .last()
     .check();
   await click(admin.getByRole("dialog"), "저장");
+  await button("배정 요건");
+  await profileBox.locator("select[name=minimum]").selectOption("2");
+  await fill(profileBox, { certificate: "지게차운전기능사" });
+  await button("배정 요건 저장");
   await button("후보자 및 응답 보기");
+  await profileBox
+    .getByText(/숙련 · 재근무 희망/)
+    .first()
+    .waitFor();
   await button("출근 요청");
   const invitation = await phone("claim");
   await mobile.goto(base + "/#" + invitation.body.split("#")[1]);

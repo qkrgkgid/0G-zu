@@ -42,11 +42,15 @@ export function ranked(c, s, busy) {
     .map((w) => ({
       id: w.id,
       experienced: experienced.has(w.id),
+      skill: w.profile?.skill || 0,
+      willing: w.preference === "희망",
       rank: order.get(w.id),
     }))
     .sort(
       (a, b) =>
         (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
-        Number(b.experienced) - Number(a.experienced),
+        Number(b.experienced) - Number(a.experienced) ||
+        b.skill - a.skill ||
+        Number(b.willing) - Number(a.willing),
     );
 }
