@@ -1,3 +1,4 @@
+import { overview } from "./overview.js";
 import { staffing, payError, bounds, punch } from "./onsite.js";
 import { restore } from "./security.js";
 import { ledger, months, purge } from "./operations.js";
@@ -1069,4 +1070,75 @@ test("출퇴근 허용 범위, 기록 누락과 결원 경보, 급여 불일치"
   assert.equal(payError(s, paid), "");
   paid.pay.night++;
   assert.match(payError(s, paid), /재계산/);
+});
+
+test("총괄 화면의 근무일·정산월 구분, 중복 연락처와 발송 오류", () => {
+  const date = "2026-01-01",
+    now = Date.parse(date + "T10:00:00+09:00");
+  const shift = {
+    date,
+    start: "09:00",
+    end: "18:00",
+    count: 4,
+    people: [
+      {
+        id: "1",
+        status: "확정",
+        checkin: "09:00",
+        pay: { total: 100, net: 90 },
+        closed: 1,
+      },
+      { id: "2", status: "확정", absent: true },
+      { id: "3", status: "요청" },
+      { id: "4", status: "확정" },
+    ],
+  };
+  const centers = [
+    {
+      id: "a",
+      seen: now - 2000,
+      workers: [{ phone: "01" }],
+      shifts: [
+        shift,
+        { ...shift, date: "2025-12-31" },
+        {
+          ...shift,
+          date: "2026-01-02",
+          people: [{ pay: { total: 50 }, paid: { amount: 50 } }],
+        },
+      ],
+    },
+    { id: "b", workers: [{ phone: "01" }, { phone: "02" }], shifts: [] },
+  ];
+  const jobs = [
+    { center: "a", created: now, status: "unknown" },
+    { center: "a", created: now - 86400001, status: "failed" },
+    { center: "b", status: "queued" },
+  ];
+  const { total, rows } = overview({ centers, jobs, now }, date);
+  assert.deepEqual(total, {
+    registrations: 3,
+    contacts: 2,
+    required: 4,
+    confirmed: 2,
+    waiting: 1,
+    open: 1,
+    missing: 1,
+    lateOut: 0,
+    present: 1,
+    absent: 1,
+    gross: 150,
+    paid: 50,
+    unpaid: 90,
+    draft: 0,
+    queued: 1,
+    failed: 1,
+    offline: 1,
+  });
+  assert.equal(rows[1].open, 0);
+  assert.equal(rows[1].attention, true);
+  assert.equal(
+    overview({ centers, jobs: [], now }, "2026-02-01").rows[0].attention,
+    false,
+  );
 });

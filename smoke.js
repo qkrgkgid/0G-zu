@@ -191,6 +191,7 @@ try {
     await fill(page, { name: role, password, code: totp(user.seed) });
     await click(page, "로그인");
     await page.locator("h1", { hasText: heading }).waitFor();
+    assert.equal(await page.getByText("전체 총괄").count(), 0);
     assert.equal(await page.getByText("센터 설정").count(), 0);
     if (role === "dispatch") {
       await click(page, "후보자 및 응답 보기");

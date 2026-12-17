@@ -1,3 +1,4 @@
+import { Overview } from "./overview.jsx";
 import { trial, Trial } from "./trial.jsx";
 import { staffing } from "./onsite.js";
 import { Board, Checks, Scanner, Display } from "./onsite.jsx";
@@ -8,6 +9,7 @@ import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  LayoutDashboard,
   Building2,
   Users,
   CalendarDays,
@@ -25,8 +27,22 @@ import {
 import { day, won, terms } from "./domain.js";
 import "./web.css";
 
-const pages = ["근무 배정", "구직자", "근태·정산", "문자 발송", "센터 설정"];
-const icons = [CalendarDays, Users, Wallet, MessageSquareText, Settings2];
+const pages = [
+  "근무 배정",
+  "구직자",
+  "근태·정산",
+  "문자 발송",
+  "센터 설정",
+  "전체 총괄",
+];
+const icons = [
+  CalendarDays,
+  Users,
+  Wallet,
+  MessageSquareText,
+  Settings2,
+  LayoutDashboard,
+];
 const dateLabel = (d) =>
   new Date(d).toLocaleDateString("ko-KR", {
     month: "long",
@@ -459,7 +475,7 @@ function Archive({ entry, ...props }) {
 function Admin() {
   const [monthly, monthMode] = state(false);
   const [data, set] = state(),
-    [selected, go] = state(0),
+    [selected, go] = state(5),
     [center, choose] = state(""),
     [modal, open] = state(),
     [date, pick] = state(day()),
@@ -473,7 +489,7 @@ function Admin() {
       show("");
       search("");
       choose("");
-      go(0);
+      go(5);
       set(null);
     }
   }
@@ -562,9 +578,23 @@ function Admin() {
     manager: "센터장",
     owner: "총괄 관리자",
   }[data.role];
-  const visible =
-    field || payroll ? [2] : dispatch ? [0, 1, 3] : [0, 1, 2, 3, 4];
+  const visible = data.owner
+    ? [5, 0, 1, 2, 3, 4]
+    : field || payroll
+      ? [2]
+      : dispatch
+        ? [0, 1, 3]
+        : [0, 1, 2, 3, 4];
   const page = visible.includes(selected) ? selected : visible[0];
+  function navigate(id, target, month = false) {
+    choose(id);
+    go(target);
+    monthMode(month);
+    search("");
+    show("");
+    open(null);
+    window.scrollTo(0, 0);
+  }
   const title = (i) =>
     i === 2 && field
       ? "현장 근태"
@@ -634,46 +664,10 @@ function Admin() {
       />
     </div>
   );
-  return (
-    <div className="layout">
-      <aside>
-        <Brand />
-        <select
-          aria-label="센터"
-          value={c.id}
-          onChange={(e) => {
-            choose(e.target.value);
-            show("");
-            search("");
-          }}
-        >
-          {data.centers.map((i) => (
-            <option key={i.id} value={i.id}>
-              {i.name}
-            </option>
-          ))}
-        </select>
-        <nav>
-          {visible.map((i) => {
-            const p = title(i);
-            const Icon = field ? Clock3 : icons[i];
-            return (
-              <button
-                key={p}
-                className={page === i ? "on" : ""}
-                onClick={() => go(i)}
-              >
-                <Icon />
-                {p}
-              </button>
-            );
-          })}
-        </nav>
-        <button className="exit" onClick={() => run("logout")}>
-          <LogOut />
-          로그아웃
-        </button>
-      </aside>
+  function renderPage() {
+    if (page === 5 && data.owner)
+      return <Overview data={data} date={date} pick={pick} open={navigate} />;
+    return (
       <main key={c.id}>
         <header>
           <div>
@@ -1120,7 +1114,10 @@ function Admin() {
                           <button
                             className="ghost"
                             onClick={() =>
-                              action("계약 관리", { worker: a.id, shift: s.id })
+                              action("계약 관리", {
+                                worker: a.id,
+                                shift: s.id,
+                              })
                             }
                           >
                             {a.change ? "재서명 대기" : "계약 관리"}
@@ -1142,7 +1139,10 @@ function Admin() {
                         {!payroll && !a.absent && !a.checkin && (
                           <button
                             onClick={() =>
-                              action("출근 기록", { worker: a.id, shift: s.id })
+                              action("출근 기록", {
+                                worker: a.id,
+                                shift: s.id,
+                              })
                             }
                           >
                             출근
@@ -1166,7 +1166,10 @@ function Admin() {
                           <button
                             className="ghost"
                             onClick={() =>
-                              action("급여 검토", { worker: a.id, shift: s.id })
+                              action("급여 검토", {
+                                worker: a.id,
+                                shift: s.id,
+                              })
                             }
                           >
                             급여 검토
@@ -1175,7 +1178,10 @@ function Admin() {
                         {a.pay && a.closed && !a.paid && (
                           <button
                             onClick={() =>
-                              action("지급 확인", { worker: a.id, shift: s.id })
+                              action("지급 확인", {
+                                worker: a.id,
+                                shift: s.id,
+                              })
                             }
                           >
                             지급 확인
@@ -1412,6 +1418,51 @@ function Admin() {
           </div>
         )}
       </main>
+    );
+  }
+  return (
+    <div className="layout">
+      <aside>
+        <Brand />
+        <select
+          aria-label="센터"
+          value={page === 5 ? "" : c.id}
+          onChange={(e) =>
+            e.target.value
+              ? navigate(e.target.value, page === 5 ? 0 : page, monthly)
+              : navigate(c.id, 5)
+          }
+        >
+          {data.owner && <option value="">전체 센터</option>}
+          {data.centers.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.name}
+            </option>
+          ))}
+        </select>
+        <nav className={data.owner ? "owner-nav" : ""}>
+          {visible.map((i) => {
+            const p = title(i);
+            const Icon = field ? Clock3 : icons[i];
+            return (
+              <button
+                key={p}
+                className={page === i ? "on" : ""}
+                aria-current={page === i ? "page" : undefined}
+                onClick={() => navigate(c.id, i, i === 2 && monthly)}
+              >
+                <Icon />
+                {p}
+              </button>
+            );
+          })}
+        </nav>
+        <button className="exit" onClick={() => run("logout")}>
+          <LogOut />
+          로그아웃
+        </button>
+      </aside>
+      {renderPage()}
       {modal && (!modal.shift || s) && (!modal.worker || w) && (
         <Box
           title={

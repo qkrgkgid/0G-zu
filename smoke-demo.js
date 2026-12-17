@@ -19,7 +19,22 @@ try {
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(root);
   await button("체험 시작");
+  await page.locator("h1", { hasText: "전체 총괄" }).waitFor();
+  await page.getByText("필요 10건 중 확정 7건").waitFor();
+  await page.getByLabel("센터 검색").fill("솔빛");
+  assert.equal(await page.locator(".center-row").count(), 1);
+  await page.getByLabel("센터 검색").fill("");
+  await button("내일");
+  await page.getByText("필요 8건 중 확정 0건").waitFor();
+  await button("솔빛 유통센터 근무 배정");
   await page.locator("h1", { hasText: "근무 배정" }).waitFor();
+  await button("전체 총괄");
+  await page.getByText("필요 8건 중 확정 0건").waitFor();
+  await button("오늘");
+  await button("한강 물류센터 월별 정산");
+  await page.getByText(/근로자별 급여 이력/).waitFor();
+  await button("전체 총괄");
+  await page.locator(".overview").waitFor();
   const state = async (p) =>
     await (await p.request.get(root + "/admin/state")).json();
   const first = await state(page);
