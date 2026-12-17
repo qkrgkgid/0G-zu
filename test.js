@@ -1,3 +1,4 @@
+import { staffing, payError, bounds, punch } from "./onsite.js";
 import { restore } from "./security.js";
 import { ledger, months, purge } from "./operations.js";
 import { stats } from "./staffing.js";
@@ -56,7 +57,8 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   const owner = account("admin", password);
   store.add(owner);
   const credentials = { name: owner.name, password, code: totp(owner.seed) };
-  const server = service(store).listen(0, "127.0.0.1");
+  let clock = bounds(s)[0];
+  const server = service(store, undefined, () => clock).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise((r) => server.once("listening", r));
   const root = "http://127.0.0.1:" + server.address().port;
@@ -278,7 +280,45 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
     "계약서 재교부 문자 등록",
   ])
     assert.ok(events.some((e) => e.type === type));
-  await admin("attend", { ...s, worker, shift });
+  const issueQr = (mode) => admin("qr", { shift, mode });
+  const scan = (mode, token, status = 200) =>
+    portal("punch", { shift, mode, token, start: "01:23" }, status);
+  const old = (await issueQr("in")).token;
+  clock += 60000;
+  await scan("in", old, 400);
+  clock -= 60000;
+  const fresh = (await issueQr("in")).token;
+  await scan("in", old, 400);
+  await scan("out", fresh, 400);
+  await portal("punch", { shift: "other", mode: "in", token: fresh }, 400);
+  await portal(
+    "punch",
+    { shift, mode: "in", token: fresh, session: "bad" },
+    400,
+  );
+  assert.ok(!JSON.stringify(await current()).includes(fresh));
+  const scanned = await scan("in", fresh);
+  assert.equal(scanned.shifts[0].entry.checkin, "15:00");
+  await scan("in", fresh, 400);
+  clock = bounds(s)[1];
+  const out = (await issueQr("out")).token;
+  await scan("out", out);
+  await scan("out", out, 400);
+  assert.equal((await current()).shifts[0].people[0].checkout, "02:00");
+  await admin("attend", { ...s, worker, shift }, 400);
+  await admin(
+    "attend",
+    { ...s, worker, shift, punchRevision: clock, end: "01:20" },
+    400,
+  );
+  await admin("attend", { ...s, worker, shift, punchRevision: clock });
+  const corrupt = store.read();
+  const line = corrupt.centers.find((x) => x.id === center).shifts[0].people[0];
+  line.pay.net++;
+  store.save(corrupt);
+  await admin("close", { worker, shift, revision: 1 }, 400);
+  line.pay.net--;
+  store.save(corrupt);
   await admin("close", { worker, shift, revision: 1 });
   await admin("attend", { ...s, worker, shift }, 400);
   const book = new Excel.Workbook();
@@ -468,7 +508,10 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
     ],
     jobs: [],
   });
-  const server = service(db).listen(0, "127.0.0.1");
+  const server = service(db, undefined, () => bounds(morning)[0]).listen(
+    0,
+    "127.0.0.1",
+  );
   await new Promise((r) => server.once("listening", r));
   t.after(() => {
     server.close();
@@ -542,7 +585,10 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       await api("candidates", 403);
       await api("importWorkers", 403);
     }
-    if (role !== "field") await api("absence", 403);
+    if (role !== "field") {
+      await api("absence", 403);
+      await api("qr", 403);
+    }
     if (role !== "payroll") {
       assert.doesNotMatch(
         JSON.stringify(view),
@@ -563,6 +609,11 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
         c.shifts.map((s) => s.id),
         ["today", "late"],
       );
+      await api("qr", 403, { center: "B", mode: "in" });
+      await api("qr", 403, { shift: "next", mode: "in" });
+      const live = await api("qr", 200, { mode: "in" });
+      assert.equal(live.token.length, 48);
+      assert.ok(!JSON.stringify(await api("state")).includes(live.token));
       await api("checkin", 403, { shift: "next" });
       await api("attend", 403, { shift: "closed" });
       await api("checkin", 403, { center: "B" });
@@ -988,4 +1039,34 @@ test("파기 기한과 배정·발송 보호 및 다른 센터 보존", () => {
     d.jobs.map((j) => j.center),
     ["B"],
   );
+});
+
+test("출퇴근 허용 범위, 기록 누락과 결원 경보, 급여 불일치", () => {
+  const [start, end] = bounds(s);
+  const a = { id: "a", status: "확정" };
+  const shift = { ...s, count: 3, people: [a, { id: "b", status: "요청" }] };
+  assert.throws(() => punch(s, a, "in", start - 3600001));
+  assert.throws(() => punch(s, a, "out", start));
+  assert.equal(staffing([shift], start + 599999).missing, 0);
+  const state = staffing([shift], start + 600000);
+  assert.equal(state.missing, 1);
+  assert.equal(state.open, 1);
+  punch(s, a, "in", start);
+  assert.equal(staffing([shift], end + 600000).lateOut, 1);
+  assert.throws(() => punch(s, a, "out", end + 14400000));
+  punch(s, a, "out", end);
+  assert.equal(staffing([shift], end + 600000).lateOut, 0);
+  assert.throws(() => punch(s, { ...a, absent: true }, "in", start));
+  const paid = {
+    ...a,
+    actual: s,
+    pay: settle(s, s),
+    closed: 1,
+    paid: { amount: 1 },
+  };
+  assert.match(payError(s, paid), /지급/);
+  paid.paid.amount = paid.pay.net;
+  assert.equal(payError(s, paid), "");
+  paid.pay.night++;
+  assert.match(payError(s, paid), /재계산/);
 });

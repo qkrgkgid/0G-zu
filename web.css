@@ -514,3 +514,41 @@ details summary {
     max-width: 100%;
   }
 }
+.qr-panel {
+  text-align: center;
+}
+.qr-panel canvas {
+  width: min(100%, 410px);
+  image-rendering: pixelated;
+}
+.qr-panel strong {
+  display: block;
+  color: #006e5c;
+}
+.scan {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.punch,
+.checks {
+  background: #f2f7fa;
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin: 14px 0;
+}
+.coverage {
+  margin-top: 16px;
+}
+.coverage progress {
+  margin: 8px 0;
+}
+.coverage p,
+.checks p {
+  color: #914116;
+  background: #fff5e6;
+  padding: 9px 12px;
+  border-radius: 8px;
+  margin: 6px 0;
+}

@@ -1,3 +1,4 @@
+import { day } from "./domain.js";
 import Excel from "exceljs";
 import { testPhone } from "./test-phone.js";
 import { account, vault, totp } from "./security.js";
@@ -10,7 +11,8 @@ const store = vault(":memory:", randomBytes(32).toString("hex"));
 const owner = account("admin", password);
 store.add(owner);
 const credentials = { name: owner.name, password, code: totp(owner.seed) };
-const server = service(store).listen(0, "127.0.0.1");
+let clock = Date.parse(day() + "T15:00:00+09:00");
+const server = service(store, undefined, () => clock).listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));
 const base = "http://127.0.0.1:" + server.address().port;
 const browser = await chromium.launch({
@@ -127,9 +129,39 @@ try {
   await button("계약 관리");
   await admin.getByText(/근로자 PDF 제공/).waitFor();
   await button("닫기");
-  await button("출근");
-  await fill(admin, { start: "15:00" });
-  await click(admin.getByRole("dialog"), "저장");
+  async function simulateCamera(label, expected) {
+    await button(label + " QR");
+    const canvas = admin.locator("canvas");
+    await canvas.waitFor();
+    const pixels = await canvas.evaluate((c) => c.toDataURL());
+    await mobile.evaluate(async (url) => {
+      const bytes = Uint8Array.from(atob(url.split(",")[1]), (c) =>
+        c.charCodeAt(0),
+      );
+      const image = await createImageBitmap(
+        new Blob([bytes], { type: "image/png" }),
+      );
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = image.width;
+      const context = canvas.getContext("2d");
+      navigator.mediaDevices.getUserMedia = async () => {
+        const stream = canvas.captureStream(10);
+        const timer = setInterval(() => {
+          if (stream.active) context.drawImage(image, 0, 0);
+          else clearInterval(timer);
+        }, 100);
+        return stream;
+      };
+    }, pixels);
+    await click(mobile, label + " QR 스캔");
+    await mobile.getByText(expected, { exact: true }).waitFor();
+    await button("닫기");
+  }
+  await simulateCamera("출근", "출근 15:00 · 퇴근 —");
+  clock += 11 * 3600000;
+  await simulateCamera("퇴근", "출근 15:00 · 퇴근 02:00");
+  await admin.reload();
+  await button("근태·정산");
   await button("근태 입력");
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("근태 저장 및 계산");

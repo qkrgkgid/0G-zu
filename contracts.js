@@ -64,6 +64,12 @@ export async function renderPdf(doc, title = "일용 근로계약서") {
   let browser;
   try {
     browser = await chromium.launch({
+      // The PDF process does not need the database key or application credentials.
+      env: Object.fromEntries(
+        ["PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "FONTCONFIG_PATH"]
+          .filter((key) => process.env[key])
+          .map((key) => [key, process.env[key]]),
+      ),
       executablePath: process.env.CHROME || "/usr/bin/chromium",
     });
     const page = await browser.newPage({ offline: true });

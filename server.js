@@ -1,3 +1,4 @@
+import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
 import { available, reserved, vacancies } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
@@ -63,7 +64,12 @@ function overlap(a, b) {
   return x < v && u < y;
 }
 
-export function service(store, origin = "http://localhost:3000") {
+export function service(
+  store,
+  origin = "http://localhost:3000",
+  clock = Date.now,
+) {
+  const codes = new Map();
   const { read, save, audit } = store;
   read();
   const secure = origin.startsWith("https:");
@@ -83,6 +89,7 @@ export function service(store, origin = "http://localhost:3000") {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
+      "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
       "Content-Security-Policy":
         "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'",
     });
@@ -102,8 +109,14 @@ export function service(store, origin = "http://localhost:3000") {
   app.use(express.json({ limit: "64kb" }));
   app.use(express.static("public"));
   app.get("/", (_, res) => res.sendFile("index.html", { root: process.cwd() }));
+  let sweepAt = 0;
   function limit(key, n) {
     const t = Date.now();
+    if (t >= sweepAt) {
+      for (const [k, hits] of limits)
+        if (hits.at(-1) <= t - minute) limits.delete(k);
+      sweepAt = t + minute;
+    }
     const hits = (limits.get(key) || []).filter((x) => x > t - minute);
     check(hits.length < n, "잠시 후 다시 시도하세요.");
     limits.set(key, [...hits, t]);
@@ -165,7 +178,8 @@ export function service(store, origin = "http://localhost:3000") {
       x.viewed = true;
     }
     req.user = user;
-    if (req.method === "POST") x.idle = Date.now() + 15 * minute;
+    if (req.method === "POST" && req.path !== "/qr")
+      x.idle = Date.now() + 15 * minute;
     if (req.path === "/logout") {
       sessions.delete(key);
       audit(user.name, "logout", user.center);
@@ -299,7 +313,7 @@ export function service(store, origin = "http://localhost:3000") {
     res.json(result);
   });
   app.get("/admin/state", (req, res) => {
-    res.json(adminView(clean(), req.user));
+    res.json({ ...adminView(clean(), req.user), now: clock() });
   });
   function logEvent(a, type, doc, job) {
     a.events ??= [];
@@ -874,6 +888,28 @@ export function service(store, origin = "http://localhost:3000") {
         });
         break;
       }
+      case "qr": {
+        limit("qr:" + req.user.name, 30);
+        const s = schedule(),
+          mode = z.enum(["in", "out"]).parse(b.mode),
+          now = clock();
+        check(
+          canScan(s, mode, now),
+          "출근은 시작 1시간 전부터 근무 종료 전까지, 퇴근은 종료 후 4시간 이내에 가능합니다.",
+        );
+        check(
+          s.people.some(
+            (a) => a.status === "확정" && !a.absent && !a.closed && !a.actual,
+          ),
+          "대상 근로자가 없습니다.",
+        );
+        for (const [key, x] of codes) if (x.until <= now) codes.delete(key);
+        const token = id(),
+          until = now + minute;
+        codes.set(s.id + mode, { center: c.id, digest: hash(token), until });
+        audit(req.user.name, "qr-" + mode, c.id, s.id);
+        return res.json({ token, until });
+      }
       case "checkin": {
         const a = entry();
         check(
@@ -893,7 +929,17 @@ export function service(store, origin = "http://localhost:3000") {
         );
         const actual = hours.parse(b);
         const previous = a.pay;
-        const reason = previous ? str.parse(b.reason) : "최초 근태 입력";
+        check(
+          (a.qrOut || a.qrIn || 0) === (b.punchRevision ?? 0),
+          "출퇴근 기록이 바뀌었습니다. 다시 확인하세요.",
+        );
+        const changed =
+          (a.qrIn && a.checkin !== actual.start) ||
+          (a.qrOut && a.checkout !== actual.end);
+        const reason =
+          previous || changed || (a.qrIn && !a.qrOut)
+            ? str.parse(b.reason)
+            : "최초 근태 입력";
         if (a.review) a.needsReview = true;
         a.pay = settle(s, actual, a.review);
         a.actual = actual;
@@ -962,6 +1008,7 @@ export function service(store, origin = "http://localhost:3000") {
             b.revision === (a.changes?.length || 0),
           "정산 상태를 다시 확인하세요.",
         );
+        check(!payError(schedule(), a), "급여 재계산 결과를 확인하세요.");
         if (a.pay.weekly) {
           const info = weekInfo(c, schedule(), a.id);
           check(!info.missing && !info.assigned, "주휴수당을 다시 확인하세요.");
@@ -973,6 +1020,7 @@ export function service(store, origin = "http://localhost:3000") {
       case "paid": {
         const a = entry();
         check(a.closed && !a.paid && a.pay, "마감 및 지급 상태를 확인하세요.");
+        check(!payError(schedule(), a), "급여 재계산 결과를 확인하세요.");
         const date = z.iso.date().parse(b.date);
         check(date <= day(), "미래 날짜로 지급 완료 처리할 수 없습니다.");
         check(
@@ -1122,6 +1170,23 @@ export function service(store, origin = "http://localhost:3000") {
         (scope === "survey" ? op === "availability" : b.shift === scope),
       "링크의 권한을 확인하세요.",
     );
+    if (op === "punch") {
+      limit("punch" + digest, 10);
+      const mode = z.enum(["in", "out"]).parse(b.mode);
+      const qr = codes.get(scope + mode),
+        now = clock();
+      check(
+        qr &&
+          qr.center === c.id &&
+          qr.until > now &&
+          qr.digest === hash(str.parse(b.token)),
+        "근무조와 QR 종류, 만료 시각을 확인하세요.",
+      );
+      const s = get(c.shifts, scope);
+      punch(s, get(s.people, w.id), mode, now);
+      audit(w.id, "punch-" + mode, c.id, scope);
+      save(d);
+    }
     if (op === "payslip") {
       const s = get(c.shifts, scope);
       return payslip(res, w.id, c, s, w, get(s.people, w.id));
@@ -1252,6 +1317,9 @@ export function service(store, origin = "http://localhost:3000") {
             proposal,
             entry: {
               status: a.absent ? "결근" : status,
+              checkin: a.checkin,
+              checkout: a.actual?.end || a.checkout,
+              recorded: !!a.actual,
               contract,
               previous,
               closed: !!a.closed,

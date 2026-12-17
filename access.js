@@ -9,7 +9,7 @@ const dispatch = [
   "candidates",
   "importWorkers",
 ];
-const field = ["checkin", "attend", "absence"];
+const field = ["qr", "checkin", "attend", "absence"];
 const payroll = ["close", "adjust", "paid", "payslip"];
 const manager = [
   ...dispatch,
@@ -92,7 +92,10 @@ function operationalView(c, role) {
       workerIds.add(a.id);
       const person = pick(a, ["id", "status", "absent"]);
       if (!roster)
-        Object.assign(person, pick(a, ["actual", "closed", "checkin"]));
+        Object.assign(
+          person,
+          pick(a, ["actual", "closed", "checkin", "checkout", "qrIn", "qrOut"]),
+        );
       if (role === "payroll")
         Object.assign(
           person,

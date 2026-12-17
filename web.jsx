@@ -1,3 +1,5 @@
+import { staffing } from "./onsite.js";
+import { Board, Checks, Scanner, Display } from "./onsite.jsx";
 import { kst, Trend, History } from "./operations.jsx";
 import { Bulk, Schedule, Candidates, Statistics } from "./staffing.jsx";
 import { attendance } from "./staffing.js";
@@ -685,7 +687,7 @@ function Admin() {
                 ["필요 인원", total],
                 ["출근 확정", confirmed.length],
                 ["응답 대기", waiting],
-                ["추가 요청 가능", total - confirmed.length - waiting],
+                ["추가 요청 가능", staffing(shifts, data.now).open],
               ].map(([label, n]) => (
                 <div key={label}>
                   {label}
@@ -805,6 +807,18 @@ function Admin() {
                       </button>
                     ))}
                 </section>
+                {!dispatch && (
+                  <Board
+                    centers={data.centers}
+                    date={date}
+                    now={data.now}
+                    select={(id) => {
+                      choose(id);
+                      search("");
+                      show("");
+                    }}
+                  />
+                )}
                 {!dispatch && (
                   <Trend
                     c={c}
@@ -966,6 +980,49 @@ function Admin() {
                   {won(confirmed.reduce((n, a) => n + (a.pay?.total || 0), 0))}
                 </h2>
               )}
+              <Checks
+                shifts={shifts}
+                person={person}
+                now={data.now}
+                field={field}
+              />
+              {!payroll &&
+                !monthly &&
+                shifts
+                  .filter((s) =>
+                    s.people.some(
+                      (a) =>
+                        a.status === "확정" &&
+                        !a.closed &&
+                        !a.absent &&
+                        !a.actual,
+                    ),
+                  )
+                  .map((s) => (
+                    <div className="line" key={s.id}>
+                      <strong>
+                        {s.site} · {s.start}
+                      </strong>
+                      <div className="actions">
+                        {["in", "out"].map((mode) => (
+                          <button
+                            key={mode}
+                            className="ghost"
+                            onClick={() =>
+                              action(
+                                "현장 " +
+                                  (mode === "in" ? "출근" : "퇴근") +
+                                  " QR",
+                                { shift: s.id, mode },
+                              )
+                            }
+                          >
+                            {mode === "in" ? "출근 QR" : "퇴근 QR"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
               {!field && <History shifts={shifts} person={person} />}
               {!field && <Statistics shifts={shifts} person={person} />}
               {!people.some((x) => x.status === "확정") && (
@@ -991,7 +1048,9 @@ function Admin() {
                         a.actual
                           ? a.actual.start + " ~ " + a.actual.end
                           : a.checkin
-                            ? "출근 " + a.checkin
+                            ? "출근 " +
+                              a.checkin +
+                              (a.checkout ? " · 퇴근 " + a.checkout : "")
                             : null,
                         attendance(s, a).join(" · "),
                         a.absent && a.absenceLog?.at(-1)?.reason,
@@ -1041,7 +1100,11 @@ function Admin() {
                           <button
                             className="ghost"
                             onClick={() =>
-                              action("근태 입력", { worker: a.id, shift: s.id })
+                              action("근태 입력", {
+                                worker: a.id,
+                                shift: s.id,
+                                punchRevision: a.qrOut || a.qrIn || 0,
+                              })
                             }
                           >
                             {a.closed || payroll ? "상세 보기" : "근태 입력"}
@@ -1306,6 +1369,9 @@ function Admin() {
           }
           close={close}
         >
+          {modal.mode && (
+            <Display call={call} center={c.id} shift={s} mode={modal.mode} />
+          )}
           {modal.kind === "센터 추가" && add}
           {modal.kind === "개인정보 관리" && (
             <>
@@ -1610,6 +1676,12 @@ function Admin() {
           )}
           {modal.kind === "근태 입력" && (
             <>
+              {(a.qrIn || a.qrOut) && (
+                <p>
+                  QR 원본 · 출근 {a.qrIn ? kst(a.qrIn).replace("T", " ") : "—"}{" "}
+                  · 퇴근 {a.qrOut ? kst(a.qrOut).replace("T", " ") : "—"}
+                </p>
+              )}
               {field && a.closed && (
                 <p>
                   {a.actual.start} ~ {a.actual.end} · 휴게{" "}
@@ -1619,14 +1691,33 @@ function Admin() {
               {!payroll && !a.closed && (
                 <Form
                   submit={(v) =>
-                    run("attend", { ...v, shift: s.id, worker: w.id })
+                    run("attend", {
+                      ...v,
+                      shift: s.id,
+                      worker: w.id,
+                      punchRevision: modal.punchRevision,
+                    })
                   }
                   label={field ? "근태 저장" : "근태 저장 및 계산"}
                 >
-                  {a.actual && <Field name="reason" title="근태 수정 사유" />}
+                  {a.actual ? (
+                    <Field name="reason" title="근태 수정 사유" />
+                  ) : a.qrIn || a.qrOut ? (
+                    <Field
+                      name="reason"
+                      title="QR 시각 변경 또는 퇴근 누락 시 사유"
+                      optional
+                    />
+                  ) : null}
                   <p>실제 퇴근 시각과 무급 휴게 구간을 확인하세요.</p>
                   <Hours
-                    s={a.actual || { ...s, start: a.checkin || s.start }}
+                    s={
+                      a.actual || {
+                        ...s,
+                        start: a.checkin || s.start,
+                        end: a.checkout || s.end,
+                      }
+                    }
                   />
                   <label>
                     <input type="checkbox" required /> 실제 근무와 휴게를
@@ -1807,6 +1898,7 @@ function Portal() {
           {info.shifts.map(({ id, text, proposal, entry: a }) => (
             <section key={id}>
               <h3>근무 안내 · {a.status}</h3>
+              {a.status === "확정" && <Scanner shift={id} act={act} a={a} />}
               {a.closed && (
                 <PayButton
                   path="portal"
