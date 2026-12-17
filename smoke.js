@@ -214,6 +214,19 @@ try {
   await button("급여명세서 PDF");
   assert.equal(await (await payslip).failure(), null);
   await button("닫기");
+  await admin.getByText(/근로자별 급여 이력/).click();
+  await admin.getByText(/지급 230,000원 \/ 230,000원/).waitFor();
+  await button("근무 배정");
+  await admin.setViewportSize({ width: 375, height: 820 });
+  await admin.locator(".bars button").last().waitFor();
+  assert.equal(
+    await admin.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
+  await admin.locator(".bars button").last().click();
+  await admin.getByText(/근로자별 급여 이력/).waitFor();
   await button("구직자");
   await button("구직자 엑셀");
   const save = admin.waitForEvent("download");
@@ -235,6 +248,16 @@ try {
   );
   await imported.promise.finally(() => clearTimeout(timeout));
   await admin.locator("strong", { hasText: "엑셀등록" }).first().waitFor();
+  const line = admin.locator(".line").filter({ hasText: "엑셀등록" });
+  await click(line, "보관·파기");
+  await fill(admin.getByRole("dialog"), { date: "2020-01-01" });
+  await button("기한 저장");
+  await line.getByText(/기한 경과/).waitFor();
+  await click(line, "보관·파기");
+  await fill(admin.getByRole("dialog"), { confirm: "엑셀등록" });
+  await admin.getByRole("dialog").locator("input[type=checkbox]").check();
+  await button("파기 실행");
+  await line.waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   console.log("관리자·모바일 통합 시나리오 통과");
 } finally {

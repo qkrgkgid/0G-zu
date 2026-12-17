@@ -1,0 +1,17 @@
+[Unit]
+Description=Daycenter verified SQLite backup
+
+[Service]
+Type=oneshot
+User=daycenter
+Group=daycenter
+WorkingDirectory=/opt/daycenter
+EnvironmentFile=/etc/daycenter.env
+Environment=DAY_DATA=/var/lib/daycenter
+ExecStart=/usr/bin/env node security.js backup /var/backups/daycenter
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/var/backups/daycenter /var/lib/daycenter

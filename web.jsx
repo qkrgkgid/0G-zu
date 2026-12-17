@@ -1,3 +1,4 @@
+import { kst, Trend, History } from "./operations.jsx";
 import { Bulk, Schedule, Candidates, Statistics } from "./staffing.jsx";
 import { attendance } from "./staffing.js";
 import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
@@ -747,6 +748,21 @@ function Admin() {
                       >
                         후보자 및 응답 보기 <ChevronRight />
                       </button>
+                      {!dispatch && (
+                        <button
+                          className="ghost"
+                          onClick={() =>
+                            action("출근 알림 예약", {
+                              shift: s.id,
+                              previous: s.notifyAt ?? null,
+                            })
+                          }
+                        >
+                          {s.notifyAt
+                            ? "알림 예약 · " + kst(s.notifyAt).replace("T", " ")
+                            : "출근 알림 예약"}
+                        </button>
+                      )}
                     </section>
                   );
                 })}
@@ -789,6 +805,17 @@ function Admin() {
                       </button>
                     ))}
                 </section>
+                {!dispatch && (
+                  <Trend
+                    c={c}
+                    date={date}
+                    open={(d) => {
+                      pick(d);
+                      monthMode(true);
+                      go(2);
+                    }}
+                  />
+                )}
                 <section>
                   <h3>
                     <Smartphone /> 발송폰 {online ? "연결됨" : "오프라인"}
@@ -817,6 +844,10 @@ function Admin() {
             />
             <p>
               등록 인원 {c.workers.length}명 · {dateLabel(date)} 기준
+              {data.owner &&
+                " · 보관기한 경과 " +
+                  c.workers.filter((w) => w.retainUntil < day()).length +
+                  "명"}
             </p>
             {c.workers
               .filter((w) =>
@@ -825,8 +856,31 @@ function Admin() {
               .map((w) =>
                 line(
                   w.name + " · " + (w.days[date] || "미정"),
-                  [w.phone, w.license, w.memo].filter(Boolean).join(" · "),
+                  [
+                    w.phone,
+                    w.license,
+                    w.memo,
+                    w.retainUntil &&
+                      "보관 " +
+                        w.retainUntil +
+                        (w.retainUntil < day() ? " · 기한 경과" : ""),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                   <>
+                    {data.owner && (
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          action("개인정보 관리", {
+                            worker: w.id,
+                            revision: w.revision || 0,
+                          })
+                        }
+                      >
+                        보관·파기
+                      </button>
+                    )}
                     {!dispatch && (
                       <button
                         className="ghost"
@@ -912,6 +966,7 @@ function Admin() {
                   {won(confirmed.reduce((n, a) => n + (a.pay?.total || 0), 0))}
                 </h2>
               )}
+              {!field && <History shifts={shifts} person={person} />}
               {!field && <Statistics shifts={shifts} person={person} />}
               {!people.some((x) => x.status === "확정") && (
                 <p>확정된 근무자가 없습니다.</p>
@@ -1125,7 +1180,10 @@ function Admin() {
                       cancelled: "취소",
                     }[j.status]
                   }{" "}
-                  · {new Date(j.created).toLocaleString("ko-KR")}
+                  ·{" "}
+                  {j.sendAt
+                    ? "예약 " + kst(j.sendAt).replace("T", " ") + " KST"
+                    : new Date(j.created).toLocaleString("ko-KR")}
                   <br />
                   {j.attempts > 0 && "발송 요청 " + j.attempts + "회"}
                 </>,
@@ -1139,36 +1197,41 @@ function Admin() {
                     다시 대기열에 넣기
                   </button>
                 ) : (
-                  data.owner && j.status === "queued" && j.kind !== "인증" && (
-                    <>
-                      <button
-                        className="ghost"
-                        onClick={() => run("cancel", { job: j.id })}
-                      >
-                        취소
-                      </button>
-                      <button
-                        onClick={async () => {
-                          try {
-                            const msg = await call("admin/manual", {
-                              center: c.id,
-                              job: j.id,
-                            });
-                            location.href =
-                              "sms:" +
-                              msg.phone +
-                              "?body=" +
-                              encodeURIComponent(msg.body);
-                            refresh();
-                          } catch (err) {
-                            alert(err.message);
-                          }
-                        }}
-                      >
-                        문자 앱 열기
-                      </button>
-                    </>
-                  )
+                  (data.owner || (!dispatch && j.kind === "출근 알림")) &&
+                    j.status === "queued" &&
+                    j.kind !== "인증" && (
+                      <>
+                        <button
+                          className="ghost"
+                          onClick={() => run("cancel", { job: j.id })}
+                        >
+                          취소
+                        </button>
+                        {data.owner && (
+                          <button
+                            disabled={j.sendAt > Date.now()}
+                            onClick={async () => {
+                              try {
+                                const msg = await call("admin/manual", {
+                                  center: c.id,
+                                  job: j.id,
+                                });
+                                location.href =
+                                  "sms:" +
+                                  msg.phone +
+                                  "?body=" +
+                                  encodeURIComponent(msg.body);
+                                refresh();
+                              } catch (err) {
+                                alert(err.message);
+                              }
+                            }}
+                          >
+                            문자 앱 열기
+                          </button>
+                        )}
+                      </>
+                    )
                 ),
                 j.id,
               ),
@@ -1244,6 +1307,104 @@ function Admin() {
           close={close}
         >
           {modal.kind === "센터 추가" && add}
+          {modal.kind === "개인정보 관리" && (
+            <>
+              <h3>
+                {w.name} · {w.phone}
+              </h3>
+              <p>
+                수집 목적과 보존 의무를 확인해 마지막 보관일을 지정하세요. 다음
+                날부터 파기를 검토할 수 있습니다.
+              </p>
+              <Form
+                label="기한 저장"
+                submit={(v) =>
+                  run("retention", {
+                    ...v,
+                    worker: w.id,
+                    revision: modal.revision,
+                  })
+                }
+              >
+                <Field
+                  name="date"
+                  title="보관기한"
+                  type="date"
+                  value={w.retainUntil}
+                />
+              </Form>
+              {w.retainUntil < day() && (
+                <>
+                  <h3>기한 경과 · 영구 파기</h3>
+                  <p>
+                    이 센터의 구직자 정보, 희망일, 만료·거절 이력과 해당 번호의
+                    문자 내역을 삭제합니다. 감사 기록과 백업은 별도로
+                    관리합니다.
+                  </p>
+                  <Form
+                    label="파기 실행"
+                    submit={(v) =>
+                      confirm("복구할 수 없습니다. 파기하시겠습니까?") &&
+                      run("purge", {
+                        confirm: v.confirm,
+                        approved: !!v.approved,
+                        worker: w.id,
+                        revision: modal.revision,
+                      })
+                    }
+                  >
+                    <Field name="confirm" title="구직자 이름 입력" />
+                    <label>
+                      <input required type="checkbox" name="approved" />
+                      보존 의무 종료를 확인했습니다.
+                    </label>
+                  </Form>
+                </>
+              )}
+            </>
+          )}
+          {modal.kind === "출근 알림 예약" && (
+            <>
+              <p>
+                {s.date} · {s.start} · {s.site}
+              </p>
+              <p>
+                예약 시각 전까지 확정된 미출근자에게 한 번씩 발송을 요청합니다.
+                발송폰이 오프라인이면 근무 시작 전까지만 대기합니다.
+              </p>
+              <Form
+                label="예약 저장"
+                submit={(v) =>
+                  run("reminder", {
+                    shift: s.id,
+                    previous: modal.previous,
+                    at: v.at,
+                  })
+                }
+              >
+                <Field
+                  name="at"
+                  type="datetime-local"
+                  title="예약 시각 (한국 시간)"
+                  value={modal.previous ? kst(modal.previous) : ""}
+                />
+              </Form>
+              {modal.previous && (
+                <button
+                  className="ghost"
+                  onClick={() =>
+                    run("reminder", {
+                      shift: s.id,
+                      previous: modal.previous,
+                      at: null,
+                    })
+                  }
+                >
+                  남은 알림 취소
+                </button>
+              )}
+            </>
+          )}
           {modal.kind === "급여 검토" && a?.pay && (
             <PayReview key={a.changes?.length} c={c} s={s} a={a} run={run} />
           )}

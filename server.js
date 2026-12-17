@@ -1,3 +1,4 @@
+import { purge, reminderEligible } from "./operations.js";
 import { available, reserved, vacancies } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
 import { authenticate, disconnect, issue, report, retryable } from "./phone.js";
@@ -74,6 +75,7 @@ export function service(store, origin = "http://localhost:3000") {
   const app = express(),
     sessions = new Map(),
     limits = new Map();
+  if (process.env.DAY_PROXY === "loopback") app.set("trust proxy", "loopback");
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     if (secure) res.set("Strict-Transport-Security", "max-age=31536000");
@@ -190,6 +192,12 @@ export function service(store, origin = "http://localhost:3000") {
         }
     for (const j of d.jobs) {
       if (
+        j.kind === "출근 알림" &&
+        j.status === "queued" &&
+        !reminderEligible(get(d.centers, j.center), j)
+      )
+        j.status = "cancelled";
+      if (
         j.status === "queued" &&
         j.attempts &&
         !retryable(
@@ -224,6 +232,34 @@ export function service(store, origin = "http://localhost:3000") {
       created: Date.now(),
     });
   }
+  function scheduleReminder(d, c, s, w) {
+    if (!s.notifyAt || s.notifyAt <= Date.now()) return;
+    const meta = {
+      sendAt: s.notifyAt,
+      shift: s.id,
+      worker: w.id,
+      phone: w.phone,
+    };
+    if (!reminderEligible(c, meta)) return;
+    const until = Date.parse(s.date + "T" + s.start + ":00+09:00");
+    enqueue(
+      d,
+      c,
+      w,
+      "출근 알림",
+      "[" +
+        c.name +
+        "] " +
+        s.date +
+        " " +
+        s.start +
+        " " +
+        s.site +
+        " 출근 예정입니다. 변경 사항은 센터로 연락해 주세요.",
+      until,
+    );
+    Object.assign(d.jobs[0], meta);
+  }
   app.post("/phone/:op", (req, res) => {
     const op = req.params.op;
     if (op === "pair") limit("pair" + req.ip, 8);
@@ -236,7 +272,11 @@ export function service(store, origin = "http://localhost:3000") {
       audit("phone", "paired", c.id, c.gateway.fingerprint);
       result = { token, fingerprint: c.gateway.fingerprint };
     } else if (op === "claim") {
-      const queue = jobs.filter((j) => j.status === "queued").reverse();
+      const queue = jobs
+        .filter(
+          (j) => j.status === "queued" && (!j.sendAt || j.sendAt <= Date.now()),
+        )
+        .reverse();
       const j = queue.find((j) => j.kind === "인증") || queue[0];
       if (c.paused) result = { stop: c.paused };
       else if (j) {
@@ -562,6 +602,63 @@ export function service(store, origin = "http://localhost:3000") {
         return res.json(importRows(true));
       case "importShifts":
         return res.json(importRows(false));
+      case "retention":
+      case "purge": {
+        const w = person();
+        check(
+          (w.revision || 0) === b.revision,
+          "구직자 정보를 다시 확인하세요.",
+        );
+        if (op === "retention") {
+          w.retainUntil = z.iso.date().parse(b.date);
+          w.revision = b.revision + 1;
+        } else {
+          check(
+            b.confirm === w.name && b.approved === true,
+            "이름과 파기 승인을 확인하세요.",
+          );
+          purge(d, c, w);
+        }
+        break;
+      }
+      case "reminder": {
+        const s = schedule();
+        const start = Date.parse(s.date + "T" + s.start + ":00+09:00");
+        const at =
+          b.at === null
+            ? null
+            : Date.parse(
+                z.iso.datetime({ local: true, precision: -1 }).parse(b.at) +
+                  ":00+09:00",
+              );
+        check(
+          at === null || (at > Date.now() && at < start),
+          "현재 시각 이후, 출근 전으로 예약하세요.",
+        );
+        check(
+          (s.notifyAt ?? null) === b.previous,
+          "예약이 변경되었습니다. 다시 확인하세요.",
+        );
+        const old = d.jobs.filter(
+          (j) =>
+            j.center === c.id && j.shift === s.id && j.kind === "출근 알림",
+        );
+        check(
+          !at || !old.some((j) => j.at || j.attempts?.length),
+          "이미 발송을 시도한 근무조입니다.",
+        );
+        for (const j of old)
+          if (j.status === "queued") {
+            j.status = "cancelled";
+            j.body = "";
+          }
+        s.notifyAt = at;
+        if (at)
+          for (const a of s.people)
+            if (a.status === "확정")
+              scheduleReminder(d, c, s, get(c.workers, a.id));
+        break;
+      }
       case "editWorker": {
         const w = person();
         check(
@@ -1129,6 +1226,7 @@ export function service(store, origin = "http://localhost:3000") {
               "/#" +
               b.link,
           );
+        if (op === "accept") scheduleReminder(d, c, s, w);
       }
     }
     if (["receive", "accept", "decline", "availability"].includes(op)) {

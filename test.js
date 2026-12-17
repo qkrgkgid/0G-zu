@@ -1,3 +1,5 @@
+import { restore } from "./security.js";
+import { ledger, months, purge } from "./operations.js";
 import { stats } from "./staffing.js";
 import { settle, summary, weekInfo } from "./payroll.js";
 import { testPhone } from "./test-phone.js";
@@ -146,7 +148,21 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
     })
   ).session;
   await portal("availability", { days }, 400);
+  const at = s.date + "T10:00";
+  await admin(
+    "reminder",
+    { shift, previous: null, at: s.date + "T16:00" },
+    400,
+  );
+  await admin("reminder", { shift, previous: null, at });
   await portal("accept", { shift });
+  const reminder = (await api("admin/state")).jobs.find(
+    (j) => j.kind === "출근 알림",
+  );
+  assert.equal(reminder.sendAt, Date.parse(at + ":00+09:00"));
+  await admin("manual", { job: reminder.id }, 400);
+  await admin("reminder", { shift, previous: null, at }, 400);
+
   await portal("decline", { shift }, 400);
   const proposal = (await portal("state")).shifts[0].proposal.digest;
   const sign = {
@@ -232,7 +248,22 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   await portal("receive", { shift, document: first.id }, 400);
   await download(changed.contract);
   await portal("receive", { shift, document: changed.contract.id });
-  const restored = vault(await store.snapshot(tmpdir()), dbKey);
+  const snapshotFile = await store.snapshot(tmpdir());
+  const restored = vault(await restore(snapshotFile, tmpdir(), dbKey), dbKey);
+  assert.equal(restored.user("admin"), undefined);
+  const recovered = restored.read();
+  assert.ok(
+    recovered.centers.every(
+      (x) => x.paused && !x.gateway && x.workers.every((w) => !w.links),
+    ),
+  );
+  assert.ok(
+    recovered.jobs.every(
+      (x) => !x.body && !["queued", "sending"].includes(x.status),
+    ),
+  );
+  assert.ok(store.user("admin"));
+
   assert.deepEqual(restored.document(first), original);
   assert.equal(
     sha256(restored.document(changed.contract)),
@@ -283,6 +314,12 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
       content.includes("지급액179,000원") &&
       content.includes("김일터"),
   );
+  await admin("retention", { worker, date: day(-1), revision: 0 });
+  await admin(
+    "purge",
+    { worker, revision: 1, approved: true, confirm: "김일터" },
+    400,
+  );
   await admin("disconnect");
   await api("phone/claim", {}, 400);
   assert.ok(store.logs().some((e) => e.event === "export"));
@@ -300,6 +337,8 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   );
   assert.equal(view.centers[0].workers[0].phone, "010****0001");
   assert.ok(view.jobs.every((j) => !j.body));
+  await admin("purge", {}, 403);
+  await admin("retention", {}, 403);
   await admin("pair", {}, 403);
   await admin("shift", { ...s, center: other }, 403);
   await api("admin/export/" + center, { password }, 403);
@@ -485,6 +524,9 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       "reissue",
       "center",
       "rate",
+      "purge",
+      "retention",
+      "reminder",
       "importShifts",
       "editWorker",
       "pair",
@@ -660,6 +702,29 @@ test("기기 서명 검증, 재사용 거부, 재시도와 발송 중지, 키 �
   const another = await claim();
   await report(another, "unknown");
   await manage("retry", { job: another.id }, 400);
+  await manage("shift", s);
+  const d = store.read(),
+    shift = d.centers[0].shifts[0].id;
+  d.centers[0].shifts[0].people.push({ id: worker, status: "확정" });
+  store.save(d);
+  await manage("reminder", { shift, at: s.date + "T12:00", previous: null });
+  const before = store.read().centers[0].shifts[0].notifyAt;
+  assert.equal((await claim()).id, undefined);
+  await manage("reminder", { shift, at: null, previous: before });
+  assert.equal(store.read().jobs[0].status, "cancelled");
+  await manage("reminder", { shift, at: s.date + "T11:00", previous: null });
+  const due = store.read();
+  due.jobs[0].sendAt = due.centers[0].shifts[0].notifyAt = Date.now() - 1000;
+  store.save(due);
+  const message = await claim();
+  assert.match(message.body, /출근 예정/);
+  assert.equal((await claim()).id, undefined);
+  await report(message, "sent");
+  await manage(
+    "reminder",
+    { shift, at: s.date + "T13:00", previous: due.jobs[0].sendAt },
+    400,
+  );
   await manage("block", { fingerprint: connected.fingerprint });
   await claim(sign("claim", {}, token), 400);
   const fresh = await manage("pair");
@@ -874,4 +939,53 @@ test("야간 지각과 조퇴 동시 판정 및 결근·미입력 구분", () =>
     early: 1,
     minutes: 320,
   });
+});
+
+test("연도 경계 월별 인건비와 개인별 지급 이력", () => {
+  const shifts = ["2025-12-31", "2026-01-01"].map((date, i) => ({
+    date,
+    people: [
+      {
+        id: "a",
+        pay: { total: 120, net: 100 },
+        paid: i ? { date, amount: 100 } : null,
+        closed: true,
+      },
+    ],
+  }));
+  const series = months(shifts, "2026-01-23");
+  assert.equal(series.length, 6);
+  assert.equal(series[4].unpaid, 100);
+  assert.equal(series[5].gross, 120);
+  const row = ledger(shifts)[0];
+  assert.equal(row.total, 200);
+  assert.equal(row.paid, 100);
+  assert.equal(row.items[0].paid, "2026-01-01");
+});
+test("파기 기한과 배정·발송 보호 및 다른 센터 보존", () => {
+  const w = { id: "W", phone: "01000000000", retainUntil: day() };
+  const a = { id: w.id, status: "확정" };
+  const c = { id: "A", workers: [w], shifts: [{ people: [a] }] };
+  const d = {
+    centers: [c],
+    jobs: ["A", "B"].map((center) => ({
+      center,
+      phone: w.phone,
+      status: "sent",
+      at: Date.now(),
+    })),
+  };
+  assert.throws(() => purge(d, c, w), /기한/);
+  w.retainUntil = day(-1);
+  assert.throws(() => purge(d, c, w), /24시간/);
+  d.jobs[0].at = 1;
+  assert.throws(() => purge(d, c, w), /계약/);
+  a.status = "거절";
+  purge(d, c, w);
+  assert.equal(c.workers.length, 0);
+  assert.equal(c.shifts[0].people.length, 0);
+  assert.deepEqual(
+    d.jobs.map((j) => j.center),
+    ["B"],
+  );
 });

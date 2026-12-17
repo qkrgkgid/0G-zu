@@ -451,3 +451,66 @@ details summary {
 [role="alert"] {
   color: #9a3412;
 }
+.trend header {
+  margin-bottom: 10px;
+}
+.bars {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  margin: 16px 0 8px;
+}
+.bars button.ghost {
+  display: grid;
+  padding: 5px 0;
+  font-size: 13px;
+  color: #38516d;
+  gap: 6px;
+  justify-items: center;
+}
+.bars span {
+  height: 75px;
+  width: 65%;
+  display: flex;
+  align-items: end;
+  border-bottom: 2px solid #dae4ea;
+}
+.bars i {
+  width: 100%;
+  background: #a0cec9;
+  border-radius: 5px 5px 0 0;
+}
+.bars button:last-child i {
+  background: #007d6c;
+}
+
+@media (max-width: 680px) {
+  main,
+  section,
+  .columns > div,
+  .line > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  header,
+  .actions {
+    flex-wrap: wrap;
+  }
+  .line {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .line .actions {
+    gap: 6px;
+    max-width: 100%;
+  }
+  nav {
+    z-index: 5;
+  }
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+    max-width: 100%;
+  }
+}

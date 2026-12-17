@@ -1,3 +1,5 @@
+import { disconnect } from "./phone.js";
+import { join } from "node:path";
 import { sha256 } from "./contracts.js";
 import { roleOf } from "./access.js";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -9,7 +11,7 @@ import {
   createHmac,
   timingSafeEqual,
 } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 
 export function derive(password, salt) {
   return argon2Sync("argon2id", {
@@ -227,8 +229,15 @@ export function vault(file, key) {
   }
   async function snapshot(parent) {
     read();
-    const path = mkdtempSync(parent + "/day-") + "/day.db";
+    const dir = mkdtempSync(join(parent, "day-"));
+    const path = join(dir, "incomplete.db");
     await backup(db, path);
+    verify(path);
+    const output = join(dir, "day.db");
+    renameSync(path, output);
+    return output;
+  }
+  function verify(path) {
     const copy = new DatabaseSync(path, { readOnly: true });
     try {
       if (copy.prepare("PRAGMA integrity_check").get().integrity_check !== "ok")
@@ -251,9 +260,37 @@ export function vault(file, key) {
     } finally {
       copy.close();
     }
-    return path;
+  }
+  function quarantine() {
+    const d = read();
+    for (const c of d.centers) {
+      disconnect(c);
+      c.paused = "백업 복구 후 확인 필요";
+      for (const w of c.workers) delete w.links;
+      for (const s of c.shifts) {
+        delete s.notifyAt;
+        for (const a of s.people) if (a.status === "요청") a.status = "만료";
+      }
+    }
+    for (const j of d.jobs) {
+      j.body = "";
+      if (j.status === "sending") j.status = "unknown";
+      else if (["queued", "failed"].includes(j.status)) j.status = "cancelled";
+    }
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("DELETE FROM accounts");
+      save(d);
+      audit("system", "restore");
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
   }
   return {
+    verify,
+    quarantine,
     read,
     save,
     add,
@@ -270,41 +307,78 @@ export function vault(file, key) {
     close: () => db.close(),
   };
 }
+export async function restore(source, parent, key) {
+  process.umask(0o077);
+  const dir = mkdtempSync(join(parent, "restore-"));
+  const path = join(dir, "incomplete.db");
+  const input = new DatabaseSync(source, { readOnly: true });
+  try {
+    await backup(input, path);
+  } finally {
+    input.close();
+  }
+  const verifier = vault(":memory:", key);
+  try {
+    verifier.verify(path);
+  } finally {
+    verifier.close();
+  }
+  const target = vault(path, key);
+  try {
+    target.quarantine();
+    target.verify(path);
+  } finally {
+    target.close();
+  }
+  const output = join(dir, "day.db");
+  renameSync(path, output);
+  return output;
+}
 export function localVault() {
   process.umask(0o077);
-  mkdirSync("data", { recursive: true });
-  return vault("data/day.db", process.env.DAY_KEY);
+  const dir = process.env.DAY_DATA || "data";
+  mkdirSync(dir, { recursive: true });
+  return vault(join(dir, "day.db"), process.env.DAY_KEY);
 }
 if (import.meta.main) {
   const [op, name, center, role] = process.argv.slice(2);
-  const store = localVault();
-  if (op === "migrate") store.migrate();
-  else {
-    const d = store.read();
-    if (op === "backup" && name) console.log(await store.snapshot(name));
-    else if (op === "centers")
-      console.table(d.centers.map(({ id, name }) => ({ id, name })));
-    else if (op === "audit") console.table(store.logs());
-    else if (op === "role") store.setRole(name, center);
-    else if (op === "remove") store.remove(name);
-    else if (op === "add" && (center === "owner" || center?.length === 48)) {
-      if (!process.stdout.isTTY)
-        throw Error("인증 키 등록에는 개인 터미널이 필요합니다.");
-      const u = account(
-        name,
-        process.env.NEW_PASSWORD,
-        center === "owner" ? null : center,
-        role,
-      );
-      store.add(u);
-      console.log(
-        "인증 앱 등록 키 (비공개, SHA1, 30초, 6자리)",
-        base32(u.seed),
-      );
-    } else
-      throw Error(
-        "add NAME owner|CENTER_ID [ROLE] / role NAME ROLE / remove NAME / centers / audit / migrate",
-      );
+  if (op === "restore") {
+    console.log(await restore(name, center, process.env.DAY_KEY));
+  } else {
+    if (
+      op === "backup" &&
+      !existsSync(join(process.env.DAY_DATA || "data", "day.db"))
+    )
+      throw Error("원본 DB가 없습니다.");
+    const store = localVault();
+    if (op === "migrate") store.migrate();
+    else {
+      const d = store.read();
+      if (op === "backup" && name) console.log(await store.snapshot(name));
+      else if (op === "centers")
+        console.table(d.centers.map(({ id, name }) => ({ id, name })));
+      else if (op === "audit") console.table(store.logs());
+      else if (op === "role") store.setRole(name, center);
+      else if (op === "remove") store.remove(name);
+      else if (op === "add" && (center === "owner" || center?.length === 48)) {
+        if (!process.stdout.isTTY)
+          throw Error("인증 키 등록에는 개인 터미널이 필요합니다.");
+        const u = account(
+          name,
+          process.env.NEW_PASSWORD,
+          center === "owner" ? null : center,
+          role,
+        );
+        store.add(u);
+        console.log(
+          "인증 앱 등록 키 (비공개, SHA1, 30초, 6자리)",
+          base32(u.seed),
+        );
+      } else
+        throw Error(
+          "add NAME owner|CENTER_ID [ROLE] / role NAME ROLE / remove NAME / centers / audit / migrate",
+        );
+    }
+    store.close();
   }
-  store.close();
 }

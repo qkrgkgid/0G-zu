@@ -15,6 +15,7 @@ const manager = [
   ...dispatch,
   ...field,
   ...payroll,
+  "reminder",
   "importShifts",
   "editWorker",
   "rate",
@@ -27,6 +28,8 @@ const manager = [
 const permissions = {
   owner: [
     ...manager,
+    "retention",
+    "purge",
     "center",
     "pair",
     "disconnect",
@@ -180,6 +183,7 @@ export function adminView(data, user) {
             "memo",
             "age",
             "revision",
+            ...(owner ? ["retainUntil"] : []),
             "gender",
           ]),
           phone: owner ? w.phone : mask(w.phone),
@@ -194,7 +198,7 @@ export function adminView(data, user) {
           (role === "dispatch" && ["희망일", "출근 요청"].includes(j.kind))),
     )
     .map((j) => ({
-      ...pick(j, ["id", "kind", "center", "created", "status"]),
+      ...pick(j, ["id", "kind", "center", "created", "status", "sendAt"]),
       retryable:
         owner &&
         retryable(

@@ -1,0 +1,27 @@
+[Unit]
+Description=Daycenter web
+After=network.target
+
+[Service]
+User=daycenter
+Group=daycenter
+WorkingDirectory=/opt/daycenter
+EnvironmentFile=/etc/daycenter.env
+Environment=DAY_DATA=/var/lib/daycenter HOST=127.0.0.1 PORT=3000 DAY_PROXY=loopback NODE_ENV=production
+StateDirectory=daycenter
+StateDirectoryMode=0700
+ExecStart=/usr/bin/env node server.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

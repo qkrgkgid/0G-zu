@@ -117,6 +117,7 @@ export function quota(jobs, now = Date.now()) {
   };
 }
 export function issue(c, jobs, j, now = Date.now()) {
+  if (j.sendAt && now < j.sendAt) throw Error("예약 시각 전입니다.");
   if (c.paused) throw Error("센터 발송이 중지되었습니다.");
   const { daily, recent } = quota(jobs, now);
   if (daily >= 200 || recent >= 15)
