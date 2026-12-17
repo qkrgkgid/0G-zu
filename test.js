@@ -1,3 +1,4 @@
+import { rosterVersion } from "./roster.js";
 import { plan } from "./planning.js";
 import { overview } from "./overview.js";
 import { staffing, payError, bounds, punch } from "./onsite.js";
@@ -560,6 +561,7 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       /01012345678|private|hidden|contract|history|signer|conditions/,
     );
     for (const op of [
+      "revise",
       "block",
       "pause",
       "resume",
@@ -585,6 +587,7 @@ test("직무별 허용 업무, 데이터 제한, 직무 변경 시 세션 폐기
       assert.deepEqual(view.jobs, []);
       await api("invite", 403);
       await api("candidates", 403);
+      await api("standby", 403);
       await api("importWorkers", 403);
     }
     if (role !== "field") {
@@ -839,7 +842,7 @@ test("주휴 추정 상한, 주 경계 및 마감 상태별 집계", () => {
   });
 });
 
-test("일괄 등록 검증, 연락처 수정, 결원 보충 및 센터 간 중복 배정 차단", async (t) => {
+async function adminFixture(t) {
   const store = vault(":memory:", randomBytes(32).toString("hex"));
   const password = "test-password-only";
   const admin = account("admin", password);
@@ -873,6 +876,109 @@ test("일괄 등록 검증, 연락처 수정, 결원 보충 및 센터 간 중�
   const manage = (op, args = {}, status) =>
     post("/admin/" + op, { center, ...args }, status);
 
+  return { store, manage, post, center };
+}
+
+test("배정 취소 검토, 증감원, 서명 보존과 예비 인력 우선 추천", async (t) => {
+  const { store, manage, post } = await adminFixture(t);
+  const data = store.read(),
+    c = data.centers[0],
+    shift = "work";
+  const link = randomBytes(24).toString("hex"),
+    session = "portal",
+    until = Date.now() + 600000;
+  c.workers = [1, 2, 3, 4].map((i) => ({
+    id: "w" + i,
+    name: "근로자" + i,
+    phone: "0100000000" + i,
+    days: { [s.date]: "가능" },
+  }));
+  c.workers[0].links = {
+    work: {
+      digest: sha256(link),
+      session: sha256(session),
+      sessionEnd: until,
+      expires: until,
+    },
+  };
+  const contract = { digest: "old", conditions: s.conditions, version: 1 };
+  c.shifts = [
+    {
+      ...s,
+      id: shift,
+      count: 2,
+      people: [
+        { id: "w1", status: "확정", contract },
+        { id: "w2", status: "요청", until },
+      ],
+    },
+  ];
+  store.save(data);
+  const current = () => store.read().centers[0].shifts[0];
+  const change = () => ({
+    shift,
+    count: current().count,
+    conditions: current().conditions,
+    reason: "내부 사유",
+    version: rosterVersion(current()),
+    keep: [],
+    cancelled: [],
+    approved: true,
+  });
+  const stale = change();
+  const request = { link, session, shift, reason: "일정 변경" };
+  await post("/portal/withdraw", request);
+  await post("/portal/withdraw", request, 400);
+  assert.equal(current().people[0].status, "확정");
+  await manage("revise", { ...stale, count: 3 }, 400);
+  await manage("revise", { ...change(), count: 1 }, 400);
+  await manage("revise", { ...change(), count: 3, keep: ["w1"] });
+  assert.equal(current().people[0].withdrawal, undefined);
+  assert.equal(current().count, 3);
+  await manage("standby", { shift, worker: "w4", add: true });
+  await manage("standby", { shift, worker: "w4", add: true }, 400);
+  assert.equal((await manage("candidates", { shift })).candidates[0].id, "w4");
+  const update = { ...change(), conditions: "정문에서 집합", count: 2 };
+  await manage("revise", update);
+  await manage("revise", update, 400);
+  assert.equal(current().people[0].change.conditions, update.conditions);
+  assert.deepEqual(current().people[0].contract, contract);
+  assert.equal(
+    store.read().jobs.filter((j) => j.status === "queued").length,
+    2,
+  );
+  await post("/portal/state", request, 400);
+  await manage("revise", { ...change(), cancelled: ["w1"] });
+  assert.equal(current().people[0].status, "취소");
+  assert.deepEqual(current().people[0].contract, contract);
+  assert.equal(current().people[0].change, undefined);
+  assert.equal(current().rosterLog.at(-1).actor, "admin");
+  assert.ok(store.read().jobs.every((j) => !j.body.includes("내부 사유")));
+  assert.deepEqual(
+    store
+      .read()
+      .jobs.filter((j) => j.status === "queued")
+      .map((j) => j.kind),
+    ["배정 취소", "근무조건 변경"],
+  );
+  await manage("invite", { shift, worker: "w4" });
+  assert.deepEqual(current().standby, []);
+  const d = store.read();
+  Object.assign(d.centers[0].shifts[0].people[2], {
+    status: "확정",
+    checkin: "15:00",
+  });
+  store.save(d);
+  await manage(
+    "revise",
+    { ...change(), cancelled: ["w2", "w4"], count: 0 },
+    400,
+  );
+  assert.equal(current().people[1].status, "요청");
+});
+
+test("일괄 등록 검증, 연락처 수정, 결원 보충 및 센터 간 중복 배정 차단", async (t) => {
+  const { store, manage, center, post } = await adminFixture(t);
   const rows = ["01", "02", "03", "04"].map((n) => ({
     name: "테스트" + n,
     phone: "010-0000-00" + n,

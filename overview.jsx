@@ -44,6 +44,9 @@ function Row({ r, open }) {
             {r.name} <ArrowUpRight />
           </b>
           <small>구직자 {r.registrations}명</small>
+          {r.withdrawals > 0 && (
+            <small className="attention">취소 요청 {r.withdrawals}건</small>
+          )}
         </>,
       )}
       {go(

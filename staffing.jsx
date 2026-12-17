@@ -244,6 +244,9 @@ export function Candidates({ c, s, call, run }) {
       .then((r) => {
         if (active) {
           set(r.candidates);
+          pick((ids) =>
+            ids.filter((id) => r.candidates.some((x) => x.id === id)),
+          );
           info("");
         }
       })
@@ -251,8 +254,17 @@ export function Candidates({ c, s, call, run }) {
     return () => {
       active = false;
     };
-  }, [c.id, s.id, call]);
+  }, [c.id, s, call]);
   const people = new Map(c.workers.map((w) => [w.id, w]));
+  const standby = s.standby || [];
+  async function reserve(worker, add) {
+    lock(true);
+    try {
+      await run("standby", { shift: s.id, worker, add });
+    } finally {
+      lock(false);
+    }
+  }
   async function invite(ids) {
     if (!confirm(ids.length + "명에게 출근 요청 문자를 등록할까요?")) return;
     lock(true);
@@ -279,8 +291,32 @@ export function Candidates({ c, s, call, run }) {
           {a.absent ? "결근" : a.status}
         </div>
       ))}
+      <h3>예비 명단 {standby.length}명</h3>
+      <small>예비 등록은 문자를 보내거나 자리를 예약하지 않습니다.</small>
+      {standby.map((id, i) => (
+        <div className="line" key={id}>
+          {i + 1}. {people.get(id)?.name} · {people.get(id)?.phone.slice(-4)}
+          {!message && !list.some((x) => x.id === id) && " · 요청 불가"}
+          <button
+            className="ghost"
+            disabled={busy}
+            onClick={() => reserve(id, false)}
+          >
+            예비 해제
+          </button>
+        </div>
+      ))}
       <h3>대체 인력 후보 {list.length}명</h3>
-      <small>희망 시간과 중복 근무 확인 · 같은 현장 근무 경험자 우선</small>
+      <small>희망 시간과 중복 근무 확인 · 예비 순번, 같은 현장 경험 순</small>
+      {max > 0 && list.length > 0 && (
+        <p>
+          우선 추천 ·{" "}
+          {list
+            .slice(0, max)
+            .map((x) => people.get(x.id)?.name)
+            .join(", ")}
+        </p>
+      )}
       {message && <p>{message}</p>}
       {max > 0 && (
         <div className="actions">
@@ -323,6 +359,15 @@ export function Candidates({ c, s, call, run }) {
                 {w.license}
               </small>
             </label>
+            {!standby.includes(id) && (
+              <button
+                className="ghost"
+                disabled={busy}
+                onClick={() => reserve(id, true)}
+              >
+                예비 등록
+              </button>
+            )}
             <button disabled={busy || !max} onClick={() => invite([id])}>
               출근 요청
             </button>

@@ -7,6 +7,7 @@ const dispatch = [
   "availability",
   "invite",
   "candidates",
+  "standby",
   "importWorkers",
 ];
 const field = ["qr", "checkin", "attend", "absence"];
@@ -16,6 +17,7 @@ const manager = [
   ...field,
   ...payroll,
   "reminder",
+  "revise",
   "importShifts",
   "editWorker",
   "rate",
@@ -128,6 +130,7 @@ function operationalView(c, role) {
           "employer",
         ]),
       );
+    if (roster) shift.standby = s.standby || [];
     shifts.push({ ...shift, people });
   }
   const workers = c.workers

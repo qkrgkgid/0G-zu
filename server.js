@@ -1,3 +1,4 @@
+import { ranked, record, canRelease, rosterVersion } from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
 import { available, reserved, vacancies } from "./staffing.js";
@@ -103,7 +104,7 @@ export function service(
     next();
   });
   app.use(
-    ["/admin/importWorkers", "/admin/importShifts"],
+    ["/admin/importWorkers", "/admin/importShifts", "/admin/revise"],
     express.json({ limit: "512kb" }),
   );
   app.use(express.json({ limit: "64kb" }));
@@ -196,6 +197,9 @@ export function service(
     }
     next();
   });
+  function shiftEnd(s) {
+    return (windowOf(s)[1] - 540) * minute;
+  }
   function clean() {
     const d = read(),
       now = Date.now();
@@ -203,6 +207,17 @@ export function service(
       for (const s of c.shifts)
         for (const a of s.people) {
           if (a.status === "요청" && a.until <= now) a.status = "만료";
+          if (a.withdrawal && (a.absent || shiftEnd(s) <= now)) {
+            record(
+              s,
+              "시스템",
+              a.absent
+                ? "결근 처리로 취소 검토 종료"
+                : "미처리 취소 요청 기한 종료",
+              { worker: a.id },
+            );
+            delete a.withdrawal;
+          }
         }
     for (const j of d.jobs) {
       if (
@@ -400,9 +415,6 @@ export function service(
       };
       return origin + "/#" + key;
     }
-    function shiftEnd(s) {
-      return (windowOf(s)[1] - 540) * minute;
-    }
     function blockedPhones(s) {
       const busy = new Set();
       for (const center of d.centers) {
@@ -520,7 +532,9 @@ export function service(
           w = person(),
           a = entry();
         check(
-          a.status === "확정" && a.contract && a.contract.digest === b.current,
+          (a.status === "확정" || (op === "reissue" && a.status === "취소")) &&
+            a.contract &&
+            a.contract.digest === b.current,
           "현재 계약을 다시 확인하세요.",
         );
         if (op === "amend") {
@@ -646,7 +660,7 @@ export function service(
                   ":00+09:00",
               );
         check(
-          at === null || (at > Date.now() && at < start),
+          at === null || (s.count > 0 && at > Date.now() && at < start),
           "현재 시각 이후, 출근 전으로 예약하세요.",
         );
         check(
@@ -784,25 +798,190 @@ export function service(
         });
         break;
       }
-      case "candidates": {
+      case "standby": {
         const s = schedule(),
-          busy = blockedPhones(s);
-        if (shiftEnd(s) <= Date.now()) return res.json({ candidates: [] });
-        const current = new Set(
-          s.people.filter((a) => a.status !== "만료").map((a) => a.id),
+          w = person();
+        s.standby ??= [];
+        const add = z.boolean().parse(b.add);
+        check(add !== s.standby.includes(w.id), "예비 명단을 다시 확인하세요.");
+        if (add) {
+          check(
+            shiftEnd(s) > Date.now() && s.count > 0,
+            "종료되거나 취소된 근무입니다.",
+          );
+          check(
+            ranked(c, s, blockedPhones(s)).some((x) => x.id === w.id),
+            "희망 일정과 중복 근무를 확인하세요.",
+          );
+          s.standby.push(w.id);
+        } else s.standby = s.standby.filter((id) => id !== w.id);
+        record(s, req.user.name, add ? "예비 등록" : "예비 해제", {
+          worker: w.id,
+        });
+        break;
+      }
+      case "revise": {
+        const s = schedule();
+        check(shiftEnd(s) > Date.now(), "이미 종료된 근무입니다.");
+        check(
+          b.version === rosterVersion(s),
+          "배정이 변경되었습니다. 창을 다시 열어 주세요.",
         );
-        const experienced = new Set(
-          c.shifts
-            .filter((x) => x.site === s.site && x.date < s.date)
-            .flatMap((x) => x.people.filter((a) => a.actual).map((a) => a.id)),
+        const count = z.number().int().min(0).max(500).parse(b.count);
+        const reason = str.parse(b.reason);
+        const conditions = note.min(1).parse(b.conditions);
+        const update = conditions !== s.conditions;
+        const cancelled = new Set(z.array(str).max(500).parse(b.cancelled));
+        const keep = new Set(z.array(str).max(500).parse(b.keep));
+        const active = s.people.filter(reserved);
+        check(b.approved === true, "변경 내용과 계약상 의무를 확인하세요.");
+        check(
+          count !== s.count || update || cancelled.size || keep.size,
+          "변경할 항목을 선택하세요.",
         );
-        const candidates = c.workers
-          .filter(
-            (w) => !current.has(w.id) && available(w, s) && !busy.has(w.phone),
-          )
-          .map((w) => ({ id: w.id, experienced: experienced.has(w.id) }))
-          .sort((a, b) => Number(b.experienced) - Number(a.experienced));
-        return res.json({ candidates });
+        for (const id of cancelled)
+          check(
+            canRelease(get(active, id)),
+            "근태 또는 정산 이력이 있는 배정입니다.",
+          );
+        for (const id of keep)
+          check(
+            !cancelled.has(id) && get(active, id).withdrawal,
+            "취소 요청을 확인하세요.",
+          );
+        check(
+          count >= active.length - cancelled.size,
+          "감원할 인원만큼 취소 대상을 직접 선택하세요.",
+        );
+        if (update) {
+          check(
+            count > 0 &&
+              Date.parse(s.date + "T" + s.start + ":00+09:00") > Date.now(),
+            "근무 시작 전 유효한 근무조만 조건을 변경할 수 있습니다.",
+          );
+          check(
+            !/(https?:\/\/|www\.)/i.test(conditions),
+            "추가 URL은 사용할 수 없습니다.",
+          );
+          check(
+            active.every(
+              (a) =>
+                cancelled.has(a.id) ||
+                (canRelease(a) &&
+                  !a.change &&
+                  (!a.contract || a.contract.conditions === s.conditions)),
+            ),
+            "개별 변경계약 또는 근태가 있는 대상자는 별도 검토하세요.",
+          );
+        }
+        const changes = {
+          reason,
+          before: s.count,
+          after: count,
+          cancelled: [...cancelled],
+          keep: [...keep],
+          messages: [],
+        };
+        if (update) {
+          changes.oldConditions = s.conditions;
+          changes.conditions = conditions;
+          s.conditions = conditions;
+          s.approval = { by: req.user.name, at: Date.now() };
+        }
+        s.count = count;
+        if (!count) s.notifyAt = null;
+        for (const a of active) {
+          const cancel = cancelled.has(a.id);
+          if (!cancel && !update && !keep.has(a.id)) continue;
+          const w = get(c.workers, a.id);
+          const previous = w.links?.[s.id]?.digest;
+          for (const j of d.jobs) {
+            if (
+              j.center !== c.id ||
+              j.phone !== w.phone ||
+              !["queued", "failed"].includes(j.status)
+            )
+              continue;
+            if (
+              (cancel && j.shift === s.id && j.kind === "출근 알림") ||
+              (previous &&
+                j.body &&
+                hash(j.body.split("/#").at(-1)) === previous)
+            ) {
+              j.status = "cancelled";
+              j.body = "";
+            }
+          }
+          let label, guide;
+          if (cancel) {
+            a.cancelled = { by: req.user.name, at: Date.now(), from: a.status };
+            a.status = "취소";
+            if (a.change) {
+              a.cancelled.change = a.change;
+              delete a.change;
+            }
+            label = "배정 취소";
+            guide =
+              "이번 배정은 취소되었습니다. 계약·정산 사항은 센터에 문의하세요.";
+          } else if (update) {
+            label = "근무조건 변경";
+            if (a.contract)
+              a.change = {
+                conditions,
+                reason: "근무조 조건 변경",
+                ...s.approval,
+              };
+            guide =
+              a.status === "요청"
+                ? "변경 내용을 확인하고 기한 내 응답하세요."
+                : "변경 내용을 확인하고 동의 시 서명하세요.";
+          } else {
+            label = "배정 유지";
+            guide =
+              "취소 요청 검토 후 기존 배정이 유지되었습니다. 센터에 문의하세요.";
+          }
+          if (keep.has(a.id) || cancel) delete a.withdrawal;
+          const url = link(w, s.id);
+          enqueue(
+            d,
+            c,
+            w,
+            label,
+            "[" +
+              c.name +
+              "] " +
+              s.date +
+              " " +
+              s.start +
+              " " +
+              s.site +
+              " · " +
+              label +
+              "\n" +
+              guide +
+              (update && keep.has(a.id)
+                ? " 취소 요청 검토 후 배정 유지."
+                : "") +
+              " " +
+              url,
+            a.status === "요청" ? a.until : undefined,
+          );
+          changes.messages.push({ worker: w.id, job: d.jobs[0].id, label });
+          if (a.contract)
+            logEvent(a, label + " 문자 등록", a.contract, d.jobs[0].id);
+        }
+        record(s, req.user.name, "배정 변경", changes);
+        response = { count: changes.messages.length };
+        break;
+      }
+      case "candidates": {
+        const s = schedule();
+        return res.json({
+          candidates:
+            shiftEnd(s) <= Date.now() || !s.count
+              ? []
+              : ranked(c, s, blockedPhones(s)),
+        });
       }
       case "invite": {
         const s = schedule(),
@@ -825,6 +1004,10 @@ export function service(
           check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
           busy.add(w.phone);
           const until = Math.min(shiftEnd(s), Date.now() + 120 * minute);
+          if (s.standby?.includes(w.id)) {
+            s.standby = s.standby.filter((id) => id !== w.id);
+            record(s, req.user.name, "예비 인력 출근 요청", { worker: w.id });
+          }
           s.people = s.people.filter((a) => a.id !== w.id);
           s.people.push({ id: w.id, status: "요청", until });
           enqueue(
@@ -870,7 +1053,9 @@ export function service(
             if (
               j.center === c.id &&
               j.phone === w.phone &&
-              ["출근 요청", "출근 확정"].includes(j.kind) &&
+              ["출근 요청", "출근 확정", "배정 유지", "근무조건 변경"].includes(
+                j.kind,
+              ) &&
               ["queued", "failed"].includes(j.status) &&
               hash(j.body.split("/#").at(-1)) === digest
             ) {
@@ -1104,7 +1289,10 @@ export function service(
       access = w.links[scope];
     if (scope !== "survey") {
       const entry = get(get(c.shifts, scope).people, w.id);
-      check(["확정", "요청"].includes(entry.status), "종료된 근무 요청입니다.");
+      check(
+        ["확정", "요청", "취소"].includes(entry.status),
+        "종료된 근무 요청입니다.",
+      );
     }
     if (op === "otp") {
       check(
@@ -1170,6 +1358,24 @@ export function service(
         (scope === "survey" ? op === "availability" : b.shift === scope),
       "링크의 권한을 확인하세요.",
     );
+    if (op === "withdraw") {
+      const s = get(c.shifts, scope),
+        a = get(s.people, w.id);
+      check(
+        a.status === "확정" &&
+          canRelease(a) &&
+          !a.withdrawal &&
+          Date.now() < Date.parse(s.date + "T" + s.start + ":00+09:00"),
+        "취소 요청이 불가능합니다. 센터에 문의하세요.",
+      );
+      a.withdrawal = { at: Date.now(), reason: str.parse(b.reason) };
+      record(s, "근로자", "취소 요청", {
+        worker: w.id,
+        reason: a.withdrawal.reason,
+      });
+      audit(w.id, "withdraw", c.id, s.id);
+      save(d);
+    }
     if (op === "punch") {
       limit("punch" + digest, 10);
       const mode = z.enum(["in", "out"]).parse(b.mode);
@@ -1271,6 +1477,19 @@ export function service(
         }
       } else {
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
+        for (const j of d.jobs) {
+          if (
+            j.center === c.id &&
+            j.phone === w.phone &&
+            ["출근 요청", "근무조건 변경"].includes(j.kind) &&
+            ["queued", "failed"].includes(j.status) &&
+            j.body &&
+            hash(j.body.split("/#").at(-1)) === digest
+          ) {
+            j.status = "cancelled";
+            j.body = "";
+          }
+        }
         a.status = op === "accept" ? "확정" : "거절";
         if (op === "accept")
           enqueue(
@@ -1313,13 +1532,23 @@ export function service(
               : undefined;
           return {
             id: s.id,
-            text: proposal?.text || contract?.text || terms(s),
+            text:
+              proposal?.text ||
+              contract?.text ||
+              (status === "취소"
+                ? s.date + " · " + s.site + " · 배정 취소"
+                : terms(s)),
             proposal,
             entry: {
               status: a.absent ? "결근" : status,
               checkin: a.checkin,
               checkout: a.actual?.end || a.checkout,
               recorded: !!a.actual,
+              withdrawal: !!a.withdrawal,
+              canWithdraw:
+                a.status === "확정" &&
+                canRelease(a) &&
+                Date.now() < Date.parse(s.date + "T" + s.start + ":00+09:00"),
               contract,
               previous,
               closed: !!a.closed,

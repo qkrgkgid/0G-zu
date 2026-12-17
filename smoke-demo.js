@@ -102,6 +102,10 @@ try {
   await page.getByText("한강 물류센터 · 김일터님").waitFor();
   await button("출근 수락");
   await page.getByText("근무 안내 · 확정").waitFor();
+  await page.getByText("배정 취소 요청", { exact: true }).click();
+  await page.locator("input[name=reason]").fill("개인 일정");
+  await button("취소 요청 제출");
+  await page.getByText(/취소 요청 검토 중/).waitFor();
   assert.equal(
     (await state(page)).centers[0].shifts[1].people[0].status,
     "확정",
@@ -111,13 +115,35 @@ try {
     "요청",
   );
   await page.getByRole("link", { name: "관리자" }).click();
+  await button("내일");
+  await page.getByText("취소 요청 1건", { exact: true }).waitFor();
+  await button("한강 물류센터 근무 배정");
+  await button("후보자 및 응답 보기");
+  await dialog.getByRole("button", { name: "예비 등록" }).first().click();
+  await dialog.getByText("예비 명단 1명").waitFor();
+  await button("닫기");
+  await button("배정 변경 · 취소 요청 1건");
+  await dialog.locator("select").first().selectOption("cancel");
+  await dialog.locator("input[name=reason]").fill("본인 요청 확인");
+  await dialog.getByRole("checkbox").check();
+  await button("변경 승인");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(
+    (await state(page)).centers[0].shifts[1].people[0].status,
+    "취소",
+  );
+  await button("후보자 및 응답 보기");
+  await dialog.getByText(/우선 추천/).waitFor();
+  await button("닫기");
   await button("구직자");
   await page.getByText(/등록 인원 8명/).waitFor();
   await button("로그아웃");
   await page.getByRole("button", { name: "체험 시작" }).waitFor();
   assert.equal((await page.request.get(root + "/admin/state")).status(), 401);
   assert.deepEqual(errors, []);
-  console.log("시범판 격리·발송 차단·모바일 인증·출근 수락·종료 통과");
+  console.log(
+    "시범판 격리·발송 차단·모바일 인증·출근 수락·취소 승인·예비 명단·대체 추천·종료 통과",
+  );
 } finally {
   await browser.close();
   server.close();

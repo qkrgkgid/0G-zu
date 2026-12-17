@@ -69,7 +69,10 @@ export function purge(d, c, w, now = Date.now()) {
           a.closed)
       )
         throw Error("근무·계약 이력 또는 진행 중인 배정이 있습니다.");
-  for (const s of c.shifts) s.people = s.people.filter((a) => a.id !== w.id);
+  for (const s of c.shifts) {
+    s.people = s.people.filter((a) => a.id !== w.id);
+    if (s.standby) s.standby = s.standby.filter((id) => id !== w.id);
+  }
   d.jobs = d.jobs.filter((j) => !linked(j));
   c.workers = c.workers.filter((x) => x.id !== w.id);
 }

@@ -1,3 +1,4 @@
+import { Revision } from "./roster.jsx";
 import { Overview } from "./overview.jsx";
 import { trial, Trial } from "./trial.jsx";
 import { staffing } from "./onsite.js";
@@ -511,7 +512,7 @@ function Admin() {
       }
       if (r.code) show(r.code);
       if (op === "disconnect" || op === "block") show("");
-      open(null);
+      if (op !== "standby") open(null);
       await refresh();
       if (message) alert(message);
     } catch (e) {
@@ -798,14 +799,30 @@ function Admin() {
                         {s.start} – {s.end}
                         {!dispatch && <> · 시급 {won(s.hourly)}</>}
                       </small>
-                      <progress max={s.count} value={n} />
+                      <progress max={s.count || 1} value={n} />
+                      <small>
+                        예비 {s.standby?.length || 0}명
+                        {s.count === 0 ? " · 전체 취소" : ""}
+                      </small>
+                      {!dispatch && (
+                        <button
+                          className="ghost"
+                          onClick={() => action("배정 변경", { shift: s.id })}
+                        >
+                          배정 변경
+                          {s.people.some((a) => a.withdrawal) &&
+                            " · 취소 요청 " +
+                              s.people.filter((a) => a.withdrawal).length +
+                              "건"}
+                        </button>
+                      )}
                       <button
                         className="ghost"
                         onClick={() => action("출근 요청", { shift: s.id })}
                       >
                         후보자 및 응답 보기 <ChevronRight />
                       </button>
-                      {!dispatch && (
+                      {!dispatch && s.count > 0 && (
                         <button
                           className="ghost"
                           onClick={() =>
@@ -1769,6 +1786,15 @@ function Admin() {
               </label>
             </Form>
           )}
+          {modal.kind === "배정 변경" && (
+            <Revision
+              s={s}
+              c={c}
+              run={run}
+              jobs={jobs}
+              archive={(id) => action("계약 관리", { shift: s.id, worker: id })}
+            />
+          )}
           {modal.kind === "출근 요청" && (
             <>
               <h3>
@@ -1909,6 +1935,7 @@ function Admin() {
                   {a.change.conditions}
                 </pre>
               ) : (
+                a.status === "확정" &&
                 !a.closed && (
                   <details>
                     <summary>변경계약 작성</summary>
@@ -2035,6 +2062,31 @@ function Portal() {
           {info.shifts.map(({ id, text, proposal, entry: a }) => (
             <section key={id}>
               <h3>근무 안내 · {a.status}</h3>
+              {a.status === "취소" && (
+                <p>배정이 취소되었습니다. 계약과 정산은 센터에 문의하세요.</p>
+              )}
+              {a.withdrawal ? (
+                <p>취소 요청 검토 중 · 승인 전까지 배정은 유지됩니다.</p>
+              ) : (
+                a.canWithdraw && (
+                  <details>
+                    <summary>배정 취소 요청</summary>
+                    <Form
+                      label="취소 요청 제출"
+                      submit={(v) =>
+                        act("withdraw", { shift: id, reason: v.reason })
+                      }
+                    >
+                      <Field
+                        title="취소 사유"
+                        name="reason"
+                        maxLength={100}
+                        placeholder="민감한 개인정보는 제외하세요"
+                      />
+                    </Form>
+                  </details>
+                )
+              )}
               {a.status === "확정" && <Scanner shift={id} act={act} a={a} />}
               {a.closed && (
                 <PayButton

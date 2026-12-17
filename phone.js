@@ -169,6 +169,9 @@ export function retryable(c, j, now = Date.now()) {
     const a = c.shifts
       .find((s) => s.id === scope)
       ?.people.find((a) => a.id === w.id);
+    if (j.kind === "근무조건 변경") return ["요청", "확정"].includes(a?.status);
+    if (a?.status === "취소")
+      return ["배정 취소", "계약서 재교부"].includes(j.kind);
     return a?.status === (j.kind === "출근 요청" ? "요청" : "확정");
   });
 }

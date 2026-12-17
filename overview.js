@@ -18,6 +18,9 @@ export function overview({ centers, jobs, now }, date) {
   const rows = centers.map((c) => {
     for (const w of c.workers) if (w.phone) phones.add(w.phone);
     const shifts = c.shifts.filter((s) => s.date === date);
+    const withdrawals = shifts
+      .flatMap((s) => s.people)
+      .filter((a) => a.withdrawal).length;
     const { required, confirmed, waiting, open, missing, lateOut } = staffing(
       shifts,
       now,
@@ -52,7 +55,9 @@ export function overview({ centers, jobs, now }, date) {
       failed,
       phone,
       offline: Number(phone !== "연결됨"),
+      withdrawals,
       attention: !!(
+        withdrawals ||
         open ||
         missing ||
         lateOut ||
