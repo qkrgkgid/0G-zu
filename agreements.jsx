@@ -95,7 +95,7 @@ function pendingPaper(a) {
     (doc) => doc?.paperRequested && !doc.paperDelivered,
   );
 }
-function status(a) {
+export function contractStatus(a) {
   if (!a) return "배정 전";
   if (a.absent) return "결근";
   if (a.status !== "확정") return a.status;
@@ -122,7 +122,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
         s,
         a,
         name: workers.get(a?.id) || "배정 전",
-        state: !s.count && !a ? "취소" : status(a),
+        state: !s.count && !a ? "취소" : contractStatus(a),
       })),
     )
     .filter(

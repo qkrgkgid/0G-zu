@@ -2299,3 +2299,76 @@ test("계약 정정 검토 중 서명 차단, 기존 조건 유지 때도 이전
       !changed.jobs[0].body.includes(review.reply),
   );
 });
+
+test("인사카드는 센터 권한을 지키며 이름·번호 변경 후 대면 재확인을 기록한다", async (t) => {
+  const { store, manage, center } = await adminFixture(t);
+  const { permitted, adminView } = await import("./access.js");
+  const worker = {
+    name: "카드 시험",
+    phone: "01000000001",
+    age: "",
+    gender: "",
+    memo: "",
+    license: "",
+  };
+  await manage("worker", worker);
+  const id = store.read().centers[0].workers[0].id;
+  const verify = (revision) => ({ worker: id, revision, confirmed: true });
+  await manage("inspect", { worker: id, card: true });
+  await manage("verifyIdentity", { ...verify(0), confirmed: false }, 400);
+  await manage("verifyIdentity", verify(0));
+  await manage("verifyIdentity", verify(0), 400);
+  await manage("verifyIdentity", verify(1), 400);
+  await manage("editWorker", {
+    ...worker,
+    worker: id,
+    revision: 1,
+    memo: "변경",
+  });
+  const manager = { center, role: "manager" };
+  assert.ok(permitted(manager, "verifyIdentity", center));
+  assert.ok(!permitted(manager, "verifyIdentity", "other"));
+  const view = (user) => adminView(store.read(), user).centers[0].workers[0];
+  assert.equal(view(manager).phone, "010****0001");
+  assert.equal(view(manager).identityLog.at(-1).type, "verified");
+  for (const role of ["dispatch", "payroll", "field"]) {
+    const user = { role, center };
+    assert.ok(!permitted(user, "inspect", center));
+    assert.ok(!permitted(user, "verifyIdentity", center));
+    assert.equal(view(user)?.identityLog, undefined);
+  }
+  await manage("editWorker", {
+    ...worker,
+    worker: id,
+    revision: 2,
+    name: "이름 수정",
+  });
+  assert.equal(view(manager).identityLog.at(-1).type, "name");
+  await manage("verifyIdentity", verify(3));
+  await manage("editWorker", {
+    ...worker,
+    name: "이름 수정",
+    worker: id,
+    revision: 4,
+    phone: "01000000002",
+    verified: true,
+  });
+  const data = store.read();
+  data.centers[0].shifts.push({
+    ...s,
+    id: "work",
+    people: [{ id, status: "확정", contract: { digest: "saved", version: 1 } }],
+  });
+  store.save(data);
+  const issue = { shift: "work", worker: id, current: "saved" };
+  await manage("reissue", issue, 400);
+  await manage("verifyIdentity", verify(4), 400);
+  await manage("verifyIdentity", verify(5));
+  await manage("reissue", issue);
+  const log = view(manager).identityLog;
+  assert.deepEqual(
+    log.map((e) => e.type),
+    ["verified", "name", "verified", "phone", "verified"],
+  );
+  assert.ok(log.every((e) => e.actor === "admin" && e.at && !e.phone));
+});

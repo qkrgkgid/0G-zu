@@ -1,0 +1,82 @@
+.veil > section:has(.personnel) {
+  width: min(740px, 100%);
+  min-width: 0;
+}
+.personnel {
+  overflow-wrap: anywhere;
+}
+.person-head,
+.person-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.person-head {
+  padding: 18px;
+  background: #f1f6fa;
+  border-radius: 14px;
+}
+.person-head strong {
+  font-size: 14px;
+  color: #894b07;
+}
+.person-head .checked {
+  color: #007d6c;
+}
+.person-tabs {
+  justify-content: flex-start;
+  margin: 18px 0;
+  gap: 6px;
+}
+.person-tabs button {
+  padding: 9px 12px;
+  font-size: 14px;
+}
+.personnel h3 {
+  margin: 20px 0 12px;
+}
+.personnel dl > div,
+.person-row {
+  border-bottom: 1px solid #dde6ef;
+  padding: 12px 0;
+}
+.personnel dl > div {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+  gap: 10px;
+}
+.personnel dt {
+  color: #506680;
+}
+.personnel dd {
+  margin: 0;
+}
+.person-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.person-days > div {
+  font-size: 14px;
+  padding: 8px;
+  background: #eff6f9;
+  border-radius: 8px;
+}
+.personnel small {
+  display: block;
+}
+.person-row button {
+  margin-top: 6px;
+}
+@media (max-width: 680px) {
+  .person-days {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .person-tabs button {
+    padding: 8px;
+    font-size: 13px;
+  }
+}

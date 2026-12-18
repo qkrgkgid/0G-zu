@@ -98,7 +98,12 @@ try {
   await button("구직자 등록");
   await fill(admin, { name: "김일터", phone: "01000000000" });
   await click(admin.getByRole("dialog"), "저장");
-  await button("근무 정보");
+  await button("인사카드");
+  const card = admin.getByRole("dialog");
+  await card.getByText("대면 미확인", { exact: true }).waitFor();
+  await click(card, "대면 확인 기록");
+  await card.getByText("대면 확인 완료", { exact: true }).first().waitFor();
+  await click(card, "자격증·근무 정보 관리");
   const profileBox = admin.getByRole("dialog");
   await profileBox.locator("select[name=skill]").selectOption("3");
   await button("자격증 추가");
@@ -481,6 +486,23 @@ try {
   await admin.locator(".bars button").last().click();
   await admin.getByText(/근로자별 급여 이력/).waitFor();
   await button("구직자");
+  await button("인사카드");
+  await card.getByText(/지게차운전기능사/).waitFor();
+  await click(card, "희망 일정");
+  await card.getByText(/가능 14일/).waitFor();
+  await click(card, "근태 이력");
+  await card.getByLabel("근무월").selectOption(day().slice(0, 7));
+  await card.getByText(/실제 15:00/).waitFor();
+  await click(card, "전자계약");
+  await card.getByText(/수령 확인/).waitFor();
+  const cardPdf = admin.waitForEvent("download");
+  await click(card, "제1판 PDF 저장");
+  assert.equal(await (await cardPdf).failure(), null);
+  await click(card, "급여 지급");
+  assert.equal(await card.getByLabel("근무월").inputValue(), day().slice(0, 7));
+  await card.getByText(/230,000원 · 지급 완료/).waitFor();
+  assert.ok(await card.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await click(card, "닫기");
   await button("구직자 엑셀");
   const save = admin.waitForEvent("download");
   await button("엑셀 양식 받기");
@@ -524,6 +546,14 @@ try {
   await admin.getByLabel("기록 필터").selectOption("personal");
   await admin
     .getByText(/근무 정보 열람/)
+    .first()
+    .waitFor();
+  await admin
+    .getByText(/인사카드 열람/)
+    .first()
+    .waitFor();
+  await admin
+    .getByText(/대면 본인확인/)
     .first()
     .waitFor();
   await button("센터 계정 초대");

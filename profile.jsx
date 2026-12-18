@@ -31,7 +31,7 @@ function Level({ value, name, title }) {
   );
 }
 
-function expiry(until) {
+export function expiry(until) {
   if (!until) return "기한 없음";
   return (
     until + (until < day() ? " 만료" : until <= day(30) ? " 만료 임박" : "")
@@ -53,7 +53,7 @@ export function summaryLabel(w) {
     .join(" · ");
 }
 
-function History({ c, w }) {
+export function History({ c, w, compact = false }) {
   const row = stats(c.shifts).workers.find((r) => r.id === w.id);
   const n = row ? row.present + row.absent : 0;
   const rate = (count) => Math.round((count * 1000) / n) / 10 + "%";
@@ -86,7 +86,7 @@ function History({ c, w }) {
             .join(" · ")}
         </p>
       )}
-      {n > 0 && (
+      {!compact && n > 0 && (
         <details>
           <summary>근태 이력 {n}건</summary>
           {row.history

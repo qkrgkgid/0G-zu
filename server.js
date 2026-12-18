@@ -135,6 +135,8 @@ const get = (list, key) => {
   return found;
 };
 
+const needsIdentityCheck = (w) =>
+  !!w.identityLog?.length && w.identityLog.at(-1).type !== "verified";
 const windowOf = (s) =>
   interval(s.start, s.end).map((m) => Date.parse(s.date) / 60000 + m);
 function overlap(a, b) {
@@ -781,6 +783,11 @@ export function service(
         const s = schedule(),
           w = person(),
           a = entry();
+        if (a.contract)
+          check(
+            !needsIdentityCheck(w),
+            "인사카드에서 대면 본인확인을 다시 기록한 후 계약 링크를 발급하세요.",
+          );
         if (op === "reviewCorrection") {
           const request = a.correction;
           check(
@@ -1070,8 +1077,30 @@ export function service(
       }
       case "inspect": {
         const w = person();
-        audit(req.user.name, "profile-view", c.id, w.id);
+        audit(
+          req.user.name,
+          b.card === true ? "card-view" : "profile-view",
+          c.id,
+          w.id,
+        );
         return res.json({});
+      }
+      case "verifyIdentity": {
+        const w = person();
+        check(
+          b.revision === (w.revision || 0) &&
+            b.confirmed === true &&
+            w.identityLog?.at(-1)?.type !== "verified",
+          "이미 확인했거나 등록 정보가 바뀌었습니다. 인사카드를 다시 확인하세요.",
+        );
+        w.identityLog ??= [];
+        w.identityLog.push({
+          type: "verified",
+          actor: req.user.name,
+          at: Date.now(),
+        });
+        w.revision = b.revision + 1;
+        break;
       }
       case "profile": {
         saveProfile(d, c, person(), b, req.user.name);
@@ -1147,6 +1176,19 @@ export function service(
             ),
             "계약 또는 마감 이력이 있는 이름은 변경할 수 없습니다.",
           );
+        if (phone !== w.phone || profile.name !== w.name) {
+          w.identityLog ??= [];
+          w.identityLog.push({
+            type:
+              phone !== w.phone
+                ? profile.name !== w.name
+                  ? "both"
+                  : "phone"
+                : "name",
+            actor: req.user.name,
+            at: Date.now(),
+          });
+        }
         Object.assign(w, profile, { phone, revision: b.revision + 1 });
         break;
       }
@@ -1835,6 +1877,11 @@ export function service(
       access = w.links[scope];
     if (scope !== "survey") {
       const entry = get(get(c.shifts, scope).people, w.id);
+      if (entry.contract)
+        check(
+          !needsIdentityCheck(w),
+          "정보 변경 후 대면 재확인이 필요합니다. 센터에 문의하세요.",
+        );
       check(
         ["확정", "요청", "취소"].includes(entry.status),
         "종료된 근무 요청입니다.",
@@ -2005,6 +2052,10 @@ export function service(
         a = get(s.people, w.id);
       if (op === "document") return serveDocument(d, c, a, b, res, w.id, true);
       if (op === "sign") {
+        check(
+          !needsIdentityCheck(w),
+          "정보 변경 후 대면 재확인이 필요합니다. 센터에 문의하세요.",
+        );
         const expected = draft(s, a);
         check(
           a.status === "확정" &&
@@ -2169,6 +2220,7 @@ export function service(
               status: a.absent ? "결근" : status,
               checkin: a.checkin,
               checkout: a.actual?.end || a.checkout,
+              recheck: needsIdentityCheck(w),
               recorded: !!a.actual,
               withdrawal: !!a.withdrawal,
               canWithdraw:

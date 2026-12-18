@@ -301,6 +301,8 @@ export function mountSecurity(
           : typeof target === "string" &&
               [
                 "profile-view",
+                "card-view",
+                "verifyIdentity",
                 "editWorker",
                 "profile",
                 "document",

@@ -28,6 +28,8 @@ const events = {
   "shift-denied": "근태 권한 거부",
   "reauth-failed": "재인증 실패",
   view: "세션 최초 자료 조회",
+  "card-view": "인사카드 열람",
+  verifyIdentity: "대면 본인확인",
   "profile-view": "근무 정보 열람",
   profile: "근무 정보 변경",
   editWorker: "구직자 수정",
@@ -385,6 +387,8 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
                 [
                   "view",
                   "profile-view",
+                  "card-view",
+                  "verifyIdentity",
                   "document",
                   "payslip",
                   "export",

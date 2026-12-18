@@ -43,6 +43,7 @@ import { ContractSheet, sheetData } from "./contract-sheet.js";
 import "./contract-sheet.css";
 import { day, won, clauseLabels } from "./domain.js";
 import "./web.css";
+import { PersonnelCard, identityLabel } from "./personnel.jsx";
 import { Agreements, Signature, Differences } from "./agreements.jsx";
 
 const pages = [
@@ -863,7 +864,7 @@ function Admin() {
       }
       if (r.code) show(r.code);
       if (op === "disconnect" || op === "block") show("");
-      if (op !== "standby") open(null);
+      if (op !== "standby" && op !== "verifyIdentity") open(null);
       await refresh();
       if (message) alert(message);
       return true;
@@ -990,6 +991,14 @@ function Admin() {
   const person = (key) => c.workers.find((w) => w.id === key);
   const close = () => open(null);
   const action = (kind, props = {}) => open({ kind, ...props });
+  async function inspectWorker(worker, card = false) {
+    try {
+      await call("admin/inspect", { center: c.id, worker, card });
+      action(card ? "인사카드" : "근무 정보", { worker });
+    } catch (e) {
+      alert(e.message);
+    }
+  }
   const line = (title, sub, buttons, key) => (
     <div className="line" key={key}>
       <div>
@@ -1336,6 +1345,7 @@ function Admin() {
                   w.phone,
                   w.license,
                   summaryLabel(w),
+                  !dispatch && identityLabel(w),
                   w.memo,
                   w.retainUntil &&
                     "보관 " +
@@ -1346,19 +1356,14 @@ function Admin() {
                   .join(" · "),
                 <>
                   {!dispatch && (
+                    <button onClick={() => inspectWorker(w.id, true)}>
+                      인사카드
+                    </button>
+                  )}
+                  {!dispatch && (
                     <button
                       className="ghost"
-                      onClick={async () => {
-                        try {
-                          await call("admin/inspect", {
-                            center: c.id,
-                            worker: w.id,
-                          });
-                          action("근무 정보", { worker: w.id });
-                        } catch (e) {
-                          alert(e.message);
-                        }
-                      }}
+                      onClick={() => inspectWorker(w.id)}
                     >
                       근무 정보
                     </button>
@@ -1971,6 +1976,19 @@ function Admin() {
           {modal.kind === "비밀번호 변경" && (
             <ChangePassword call={call} Form={Form} Field={Field} />
           )}
+          {modal.kind === "인사카드" &&
+            (data.owner || data.role === "manager") && (
+              <PersonnelCard
+                inspectWorker={inspectWorker}
+                key={w.id}
+                c={c}
+                w={w}
+                action={action}
+                run={run}
+                PayButton={PayButton}
+                PdfButton={PdfButton}
+              />
+            )}
           {modal.kind === "근무 정보" && (
             <Profile c={c} w={w} run={run} Form={Form} Field={Field} />
           )}
@@ -2266,7 +2284,8 @@ function Admin() {
               {w && data.owner && (
                 <label>
                   <input type="checkbox" name="verified" /> 번호 변경 시 본인
-                  확인 완료 · 기존 링크와 대기 문자가 취소됩니다.
+                  확인 완료 · 기존 링크와 대기 문자가 취소됩니다. 변경 후
+                  인사카드에서 대면 재확인을 기록하세요.
                 </label>
               )}
               <Field
@@ -2718,7 +2737,13 @@ function Portal() {
                     </details>
                   )
                 )}
-                {proposal && !correction && (
+                {proposal && a.recheck && (
+                  <p role="alert" className="correction-note">
+                    등록 정보 변경으로 서명 전 대면 재확인이 필요합니다. 센터
+                    담당자에게 문의한 후 링크를 다시 여세요.
+                  </p>
+                )}
+                {proposal && !correction && !a.recheck && (
                   <Form
                     submit={(v) =>
                       act("sign", {
