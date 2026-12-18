@@ -124,10 +124,15 @@
     padding: 0;
     box-shadow: none;
     font-size: 10pt;
+    line-height: 1.38;
   }
   .contract-sheet dt,
   .contract-sheet dd {
-    padding: 5px 9px;
+    padding: 3px 9px;
+  }
+  .sheet-sign {
+    min-height: 40px;
+    padding: 8px;
   }
   .sheet-title {
     margin: 8px 0;
@@ -136,7 +141,7 @@
     font-size: 8pt;
   }
   .contract-sheet dl > div {
-    break-inside: auto;
+    break-inside: avoid;
   }
   .contract-sheet dd {
     orphans: 2;

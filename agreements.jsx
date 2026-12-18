@@ -2,7 +2,7 @@ import React, { useState, useRef } from "react";
 import { ContractSheet, sheetData } from "./contract-sheet.js";
 import {
   sampleShift,
-  clauseLabels,
+  labelsFor,
   contractFields,
   correctionDiff,
 } from "./domain.js";
@@ -181,6 +181,9 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             모의 계약
           </button>
           <button onClick={() => action("근무조 등록")}>계약서 작성</button>
+          <button className="ghost" onClick={() => open("계약 양식")}>
+            계약 양식 · {c.contractForms?.length || 0}개
+          </button>
         </div>
       </header>
       <ol className="agreement-steps">
@@ -446,7 +449,55 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
       </section>
       {modal && (
         <Box title={modal} close={() => open("")}>
-          {modal === "모의 계약" ? (
+          {modal === "계약 양식" ? (
+            <div className="form-library">
+              <strong>{c.name} · 1회 근무용 양식</strong>
+              <small>
+                저장한 단가와 근로조건을 불러옵니다. 근무일과 인원은 작성할 때
+                지정하세요.
+              </small>
+              {manage && (
+                <button
+                  onClick={() => {
+                    open("");
+                    action("근무조 등록");
+                  }}
+                >
+                  새 양식 작성
+                </button>
+              )}
+              {!c.contractForms?.length && (
+                <p>총괄 관리자가 등록한 양식이 없습니다.</p>
+              )}
+              {c.contractForms?.map((f) => (
+                <div key={f.id} className="form-library">
+                  <strong>
+                    {f.name} · 제{f.version}판
+                  </strong>
+                  <span>
+                    {f.fields.employer} · {f.fields.site}
+                  </span>
+                  <span>
+                    {f.fields.start} ~ {f.fields.end} · 시급{" "}
+                    {f.fields.hourly.toLocaleString("ko-KR")}원
+                  </span>
+                  <small>
+                    최종 저장 {new Date(f.at).toLocaleDateString("ko-KR")} ·{" "}
+                    {f.by}
+                  </small>
+                  <button
+                    className="ghost"
+                    onClick={() => {
+                      open("");
+                      action("근무조 등록", { formId: f.id });
+                    }}
+                  >
+                    이 양식으로 작성
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : modal === "모의 계약" ? (
             <Form
               label="연습용 PDF 저장"
               submit={(v) =>
@@ -638,7 +689,7 @@ function ReviewCorrection({ s, a, name, run, Form, Box }) {
             }}
           >
             {after.clauses &&
-              Object.entries(clauseLabels).map(([key, title]) => (
+              Object.entries(labelsFor(after.clauses)).map(([key, title]) => (
                 <label key={key}>
                   {title}
                   <input

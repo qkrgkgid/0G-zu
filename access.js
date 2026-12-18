@@ -52,6 +52,8 @@ const permissions = {
     "export",
     "contractZip",
     "saveTemplate",
+    "saveForm",
+    "removeForm",
     "applyTemplate",
     "billing",
     "client",
@@ -203,6 +205,7 @@ export function adminView(data, user) {
           "paused",
           "warning",
           "templates",
+          "contractForms",
         ]),
         shifts: c.shifts.map(({ contractTemplate, ...s }) => {
           if (!contractTemplate) return s;

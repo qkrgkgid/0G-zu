@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import { ContractSheet, sheetData } from "./contract-sheet.js";
 import "./contract-sheet.css";
-import { day, won, clauseLabels } from "./domain.js";
+import { day, won, fullLabels, insuranceLabels } from "./domain.js";
 import "./web.css";
 import { PersonnelCard, identityLabel } from "./personnel.jsx";
 import { Agreements, Signature, Differences } from "./agreements.jsx";
@@ -338,34 +338,119 @@ const asRates = (b) => ({
   fixed: +b.fixed,
   premium: !!b.premium,
 });
-function RatePicker({ center }) {
+function RatePicker({ center, preset }) {
   const [index, select] = state(0);
-  const options = [{ rate: center.rate }, ...(center.rateHistory || [])];
+  const options = [
+    ...(preset ? [{ rate: preset, title: "양식 저장 단가" }] : []),
+    { rate: center.rate, title: "현재 기본 단가" },
+    ...(center.rateHistory || []),
+  ];
   return (
     <>
       <label>
         단가표
         <select value={index} onChange={(e) => select(+e.target.value)}>
-          {options.map(({ rate, at }, i) => (
+          {options.map(({ rate, at, title }, i) => (
             <option key={i} value={i}>
-              {i
-                ? new Date(at).toLocaleString("ko-KR") + " 이전"
-                : "현재 기본 단가"}{" "}
-              · {won(rate.hourly)}
+              {title || new Date(at).toLocaleString("ko-KR") + " 이전"} ·{" "}
+              {won(rate.hourly)}
             </option>
           ))}
         </select>
       </label>
       <Rates key={index} r={options[index].rate} />
       <label>
-        <input type="checkbox" name="holiday" />
+        <input
+          type="checkbox"
+          name="holiday"
+          defaultChecked={preset?.holiday}
+        />
         휴일 근무조 · 가산 적용 시 8시간 이내 50%, 초과분 100%
       </label>
     </>
   );
 }
 
-function ShiftEditor({ c, date, run, pick }) {
+function ShiftEditor({ c, date, run, pick, manage, formId }) {
+  const forms = c.contractForms || [];
+  const [selected, selectForm] = state(formId || "");
+  const [preset, setPreset] = state(null);
+  const [loaded, load] = state(null);
+  const [name, rename] = state("");
+  const [serial, remount] = state(0);
+  function apply(initial = false) {
+    const f = forms.find((x) => x.id === selected);
+    if (
+      !f ||
+      (!initial &&
+        !confirm("근무일과 인원은 유지하고 나머지 입력값을 양식으로 바꿀까요?"))
+    )
+      return;
+    const form = ref.current;
+    for (const [k, v] of Object.entries({ ...f.fields, ...f.fields.clauses })) {
+      const el = form.elements.namedItem(k);
+      if (el && el.type !== "checkbox") el.value = v;
+    }
+    setPreset(f.fields);
+    remount((n) => n + 1);
+    load(f);
+    rename(f.name);
+    approve(false);
+    requestAnimationFrame(update);
+  }
+  async function saveForm(mode) {
+    const remove = mode === "remove",
+      fresh = mode === "new";
+    if (busy || (!fresh && !loaded)) return;
+    if (!remove && !name.trim()) return alert("양식 이름을 입력하세요.");
+    if (!remove) {
+      for (const el of ref.current.querySelectorAll(
+        ".editor-fields input, .editor-fields textarea",
+      )) {
+        if (!["date", "count"].includes(el.name) && !el.reportValidity())
+          return;
+      }
+    }
+    const fields = values(Object.fromEntries(new FormData(ref.current)));
+    const message = remove
+      ? "‘" + loaded.name + "’ 양식을 삭제할까요? 기존 계약은 유지됩니다."
+      : (fresh ? "새 양식으로 등록" : "‘" + loaded.name + "’ 양식을 수정") +
+        "할까요? 이 센터의 관리자가 사용할 수 있습니다.";
+    if (!confirm(message)) return;
+    lock(true);
+    try {
+      const result = await run(
+        remove ? "removeForm" : "saveForm",
+        {
+          formId: fresh ? undefined : loaded.id,
+          version: fresh ? 0 : loaded.version,
+          approved: true,
+          ...(remove ? {} : { name, fields }),
+        },
+        remove
+          ? "양식을 삭제했습니다."
+          : "양식만 저장했습니다. 근무조는 생성되지 않았습니다.",
+      );
+      if (result) {
+        const key = remove ? "" : result.formId;
+        selectForm(key);
+        load(
+          remove
+            ? null
+            : {
+                id: key,
+                version: fresh ? 1 : loaded.version + 1,
+                name: name.trim(),
+                fields,
+              },
+        );
+        if (remove) rename("");
+        approve(false);
+      }
+    } finally {
+      lock(false);
+    }
+  }
   const [preview, setPreview] = state(null);
   const [approval, approve] = state(false);
   const [busy, lock] = state(false);
@@ -379,7 +464,7 @@ function ShiftEditor({ c, date, run, pick }) {
       operator: trimmed.operator || trimmed.employer,
       count: +v.count,
       clauses: Object.fromEntries(
-        Object.keys(clauseLabels).map((key) => [key, trimmed[key]]),
+        Object.keys(fullLabels).map((key) => [key, trimmed[key]]),
       ),
       conditions: trimmed.conditions || "별도 추가 조건 없음",
     };
@@ -407,7 +492,10 @@ function ShiftEditor({ c, date, run, pick }) {
       setPreview(null);
     }
   }
-  effect(update, []);
+  effect(() => {
+    if (formId) apply(true);
+    else update();
+  }, []);
   return (
     <form
       className="shift-editor"
@@ -456,6 +544,89 @@ function ShiftEditor({ c, date, run, pick }) {
         >
           계약서 미리보기로 이동 ↓
         </button>
+        <div className="form-library">
+          <strong>센터 계약 양식 · {forms.length}개</strong>
+          {forms.length > 0 && (
+            <>
+              <label>
+                등록 양식
+                <select
+                  value={selected}
+                  onChange={(e) => selectForm(e.target.value)}
+                >
+                  <option value="">양식 선택</option>
+                  {forms.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} · 제{f.version}판
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="ghost"
+                type="button"
+                disabled={!selected || busy}
+                onClick={() => apply()}
+              >
+                선택한 양식 불러오기
+              </button>
+            </>
+          )}
+          {loaded && (
+            <small>
+              현재 편집 중 · {loaded.name} 제{loaded.version}판
+            </small>
+          )}
+          {manage && (
+            <>
+              <small>
+                아래 계약 내용을 입력한 뒤 양식으로 저장하세요.
+                근무일·인원·서명·직인은 제외됩니다. 근로자 개인정보는 입력하지
+                마세요.
+              </small>
+              <label>
+                양식 이름
+                <input
+                  value={name}
+                  onChange={(e) => rename(e.target.value)}
+                  maxLength={50}
+                  placeholder="예) 동탄 야간 분류조"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => saveForm("new")}
+              >
+                새 양식으로 등록
+              </button>
+              {loaded && (
+                <div className="actions">
+                  <button
+                    className="ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => saveForm("edit")}
+                  >
+                    편집 중인 양식 수정
+                  </button>
+                  <button
+                    className="ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => saveForm("remove")}
+                  >
+                    양식 삭제
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          <small>
+            1회 근무용입니다. 저장한 단가와 보험 적용 여부는 계약마다 다시
+            확인하세요.
+          </small>
+        </div>
         <h3>1. 근무조와 계약 당사자</h3>
         <div className="two">
           <Field name="date" type="date" title="근무일" value={date} />
@@ -488,6 +659,9 @@ function ShiftEditor({ c, date, run, pick }) {
           <Field name="employer" title="실제 고용 사업주" />
           <Field name="signer" title="승인 권한자 성명" />
         </div>
+        {["representative", "address", "contact"].map((key) => (
+          <Field key={key} name={key} title={fullLabels[key]} maxLength={240} />
+        ))}
         <Field
           name="place"
           title="근무 장소"
@@ -502,7 +676,13 @@ function ShiftEditor({ c, date, run, pick }) {
         />
         <h3>2. 근로시간과 임금</h3>
         <Hours />
-        <RatePicker center={c} />
+        <RatePicker key={serial} center={c} preset={preset} />
+        <Field
+          name="bonus"
+          title={fullLabels.bonus}
+          maxLength={240}
+          placeholder="없으면 ‘없음’ 입력 · 별도 지급분은 정산 시 확인"
+        />
         <h3>3. 지급 조건과 휴일</h3>
         <Field
           name="payday"
@@ -518,17 +698,41 @@ function ShiftEditor({ c, date, run, pick }) {
         />
         <Field
           name="leave"
-          title="휴일·휴가"
+          title={fullLabels.leave}
           maxLength={240}
           placeholder="사업장 적용 기준 입력"
         />
+        <label>
+          연차 유급휴가
+          <input
+            name="annual"
+            required
+            maxLength={240}
+            placeholder="예) 근로기준법에 따른 연차 유급휴가 부여"
+          />
+        </label>
+        <h3>4. 사회보험과 추가 조건</h3>
+        <small>
+          근로자별 가입 요건을 확인하고 적용 여부 또는 적용 기준을 적으세요.
+        </small>
+        <div className="two">
+          {Object.entries(insuranceLabels).map(([key, title]) => (
+            <Field
+              key={key}
+              name={key}
+              title={title}
+              maxLength={240}
+              placeholder="적용 또는 미적용 사유"
+            />
+          ))}
+        </div>
         <label>
           추가 조건 (선택)
           <textarea name="conditions" maxLength={1000} />
         </label>
       </div>
       <div className="editor-preview">
-        <strong>4. 계약서 미리보기</strong>
+        <strong>5. 계약서 미리보기</strong>
         <small>
           근로자 성명은 배정 후 표시됩니다. 저장해도 문자는 발송되지 않습니다.
         </small>
@@ -864,10 +1068,11 @@ function Admin() {
       }
       if (r.code) show(r.code);
       if (op === "disconnect" || op === "block") show("");
-      if (op !== "standby" && op !== "verifyIdentity") open(null);
+      if (!["standby", "verifyIdentity", "saveForm", "removeForm"].includes(op))
+        open(null);
       await refresh();
       if (message) alert(message);
-      return true;
+      return op === "saveForm" ? r : true;
     } catch (e) {
       alert(e.message);
     }
@@ -2314,7 +2519,15 @@ function Admin() {
             />
           )}
           {modal.kind === "근무조 등록" && (
-            <ShiftEditor c={c} date={date} run={run} pick={pick} />
+            <ShiftEditor
+              key={c.id}
+              formId={modal.formId}
+              manage={data.owner && !trial}
+              c={c}
+              date={date}
+              run={run}
+              pick={pick}
+            />
           )}
           {modal.kind === "배정 변경" && (
             <Revision

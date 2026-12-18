@@ -17,7 +17,7 @@ import { account, vault, totp } from "./security.js";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pay, day, terms } from "./domain.js";
+import { pay, day, terms, sampleShift } from "./domain.js";
 import { service } from "./server.js";
 import Excel from "exceljs";
 const s = {
@@ -114,7 +114,7 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
       age: "",
       license: "",
     });
-  await admin("shift", s);
+  await admin("shift", { ...s, clauses: sampleShift.clauses });
   const current = async () => (await api("admin/state")).centers[0];
   const c = await current();
   const worker = c.workers[0].id,
@@ -817,7 +817,7 @@ test("기기 서명 검증, 재사용 거부, 재시도와 발송 중지, 키 �
   const another = await claim();
   await report(another, "unknown");
   await manage("retry", { job: another.id }, 400);
-  await manage("shift", s);
+  await manage("shift", { ...s, clauses: sampleShift.clauses });
   const d = store.read(),
     shift = d.centers[0].shifts[0].id;
   d.centers[0].shifts[0].people.push({ id: worker, status: "확정" });
@@ -2110,7 +2110,7 @@ test("표준 특약은 재인증 후 배정 전에만 적용하며 원본 서명
       ],
     ],
   };
-  await manage("shift", s);
+  await manage("shift", { ...s, clauses: sampleShift.clauses });
   const shift = store.read().centers[0].shifts[0];
   await manage("saveTemplate", { ...template, password: "wrong" }, 403);
   await manage(
@@ -2371,4 +2371,65 @@ test("인사카드는 센터 권한을 지키며 이름·번호 변경 후 대�
     ["verified", "name", "verified", "phone", "verified"],
   );
   assert.ok(log.every((e) => e.actor === "admin" && e.at && !e.phone));
+});
+
+test("센터 계약 양식은 권한과 버전을 검사하며 기존 계약에 소급하지 않는다", async (t) => {
+  const { adminView, permitted } = await import("./access.js");
+  const { store, manage, center } = await adminFixture(t);
+  const fields = {
+    ...s,
+    clauses: sampleShift.clauses,
+    people: ["비공개"],
+    contractTemplate: { seal: "복제 금지" },
+  };
+  const input = { fields, name: "야간조", version: 0, approved: true };
+  await manage("shift", s, 400);
+  await manage(
+    "saveForm",
+    {
+      ...input,
+      fields: { ...fields, clauses: { ...fields.clauses, pension: " " } },
+    },
+    400,
+  );
+  const { formId } = await manage("saveForm", input);
+  await manage("saveForm", input, 400);
+  const d = store.read(),
+    f = d.centers[0].contractForms[0];
+  for (const key of ["people", "contractTemplate", "date", "count"])
+    assert.ok(!(key in f.fields));
+  for (const role of ["manager", "dispatch", "field", "payroll"]) {
+    const user = { role, center };
+    for (const op of ["saveForm", "removeForm"])
+      assert.equal(permitted(user, op, center), false);
+    assert.equal(
+      !!adminView(d, user).centers[0].contractForms,
+      role === "manager",
+    );
+  }
+  await manage("shift", { ...f.fields, count: 1, date: "2028-02-29" });
+  const text = terms(store.read().centers[0].shifts[0]);
+  for (const word of [
+    "2028-03-01",
+    "고용보험",
+    "건강보험",
+    "국민연금",
+    "산재보험",
+    "연차 유급휴가",
+    "계약서 교부",
+    "성실 이행",
+    "상여금",
+  ])
+    assert.ok(text.includes(word), word);
+  await manage("saveForm", {
+    ...input,
+    formId,
+    version: 1,
+    fields: { ...fields, meal: 0 },
+  });
+  await manage("removeForm", { formId, version: 1, approved: true }, 400);
+  await manage("removeForm", { formId, version: 2, approved: true });
+  const c = store.read().centers[0];
+  assert.equal(c.contractForms.length, 0);
+  assert.equal(text, terms(c.shifts[0]));
 });

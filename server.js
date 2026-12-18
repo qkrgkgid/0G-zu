@@ -2,6 +2,7 @@ import { sheetData } from "./contract-sheet.js";
 import {
   sampleShift,
   clauseLabels,
+  fullLabels,
   contractFields,
   correctionDiff,
 } from "./domain.js";
@@ -101,6 +102,13 @@ const rates = z.object({
   fixed: cash,
   premium: z.boolean(),
 });
+const clauseSchema = (labels) =>
+  z.strictObject(
+    Object.fromEntries(
+      Object.keys(labels).map((key) => [key, note.min(1).max(240)]),
+    ),
+  );
+const complete = clauseSchema(fullLabels);
 const shift = hours.merge(rates).extend({
   site: str,
   operator: str.optional(),
@@ -110,14 +118,10 @@ const shift = hours.merge(rates).extend({
   employer: str,
   signer: str,
   conditions: note.min(1),
-  clauses: z
-    .object(
-      Object.fromEntries(
-        Object.keys(clauseLabels).map((key) => [key, note.min(1).max(240)]),
-      ),
-    )
-    .optional(),
+  clauses: clauseSchema(clauseLabels).optional(),
 });
+const newShift = shift.extend({ clauses: complete });
+const contractForm = newShift.omit({ date: true, count: true });
 const worker = z.object({
   name: str,
   phone: z.string().regex(/^010\d{8}$/),
@@ -812,7 +816,10 @@ export function service(
           const after = {
             conditions: note.min(1).parse(b.conditions),
             clauses: before.clauses
-              ? shift.shape.clauses.unwrap().strict().parse(b.clauses)
+              ? (before.clauses.address
+                  ? complete
+                  : shift.shape.clauses.unwrap()
+                ).parse(b.clauses)
               : undefined,
           };
           const differences = correctionDiff(before, after);
@@ -1327,8 +1334,43 @@ export function service(
         if (bulk) response = { id: batch, count: ids.length };
         break;
       }
+      case "saveForm":
+      case "removeForm": {
+        const forms = (c.contractForms ??= []);
+        const old = b.formId ? get(forms, str.parse(b.formId)) : null;
+        check(
+          b.version === (old?.version ?? 0) && b.approved === true,
+          "양식이 변경되었습니다. 다시 불러오세요.",
+        );
+        if (op === "removeForm") {
+          check(old, "삭제할 양식을 선택하세요.");
+          forms.splice(forms.indexOf(old), 1);
+          response.formId = old.id;
+        } else {
+          const name = str.max(50).parse(b.name);
+          check(
+            !forms.some((f) => f !== old && f.name === name),
+            "이미 등록한 양식 이름입니다.",
+          );
+          check(old || forms.length < 50, "센터별 양식은 최대 50개입니다.");
+          const fields = contractForm.parse(b.fields);
+          pay(fields, fields);
+          const item = {
+            id: old?.id ?? id(),
+            name,
+            version: b.version + 1,
+            fields,
+            by: req.user.name,
+            at: Date.now(),
+          };
+          if (old) forms[forms.indexOf(old)] = item;
+          else forms.unshift(item);
+          response = { formId: item.id };
+        }
+        break;
+      }
       case "shift": {
-        const s = shift.parse(b);
+        const s = newShift.parse(b);
         pay(s, s);
         c.shifts.unshift({
           ...s,
@@ -1838,7 +1880,7 @@ export function service(
       c.id,
       op === "invite"
         ? { shift: b.shift, workers: b.workers ?? [b.worker] }
-        : response.id || b.worker || b.job || b.shift,
+        : response.formId || response.id || b.worker || b.job || b.shift,
     );
     save(d);
     res.json(response);

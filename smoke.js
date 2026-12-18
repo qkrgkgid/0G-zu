@@ -170,11 +170,31 @@ try {
     payday: "금요일 지급",
     method: "계좌 이체",
     leave: "취업규칙에 따름",
+    address: "가상구 예시로 3",
+    contact: "02-000-0000",
+    representative: "김대표",
+    annual: "법령에 따라 부여",
+    bonus: "없음",
+    employment: "적용",
+    accident: "적용",
+    health: "미적용",
+    pension: "미적용",
     start: "15:00",
     end: "02:00",
     breaks: "19:00-20:00",
   });
+  await admin.getByPlaceholder("예) 동탄 야간 분류조").fill("동탄 야간조");
+  await button("새 양식으로 등록");
+  await admin.getByText("현재 편집 중 · 동탄 야간조 제1판").waitFor();
+  await button("닫기");
+  await button("전자계약");
+  await button("계약 양식 · 1개");
+  await button("이 양식으로 작성");
   await admin.locator(".editor-preview").getByText("금요일 지급").waitFor();
+  await fill(admin, { payday: "변경", hourly: "11000" });
+  await button("선택한 양식 불러오기");
+  await admin.locator(".editor-preview").getByText("금요일 지급").waitFor();
+  assert.equal(await admin.locator("[name=hourly]").inputValue(), "13000");
   await admin
     .getByRole("dialog")
     .locator("input[type=checkbox]")
@@ -283,6 +303,10 @@ try {
     .replace(/\s/g, "");
   for (const value of [
     "금요일지급",
+    "가상구예시로3",
+    "사회보험적용",
+    "연차유급휴가",
+    "계약서교부",
     "1동후문",
     "상품분류",
     "계좌이체",

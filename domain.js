@@ -79,7 +79,16 @@ export const sampleShift = {
     task: "입고 상품 검수 및 분류",
     payday: "근무일 다음 영업일",
     method: "근로자 본인 명의 계좌로 이체",
-    leave: "휴일 및 휴가는 관계 법령과 사업장 규정에 따름",
+    leave: "주휴일은 요건 충족 시 일요일, 그 외 법정 휴일은 관계 법령에 따름",
+    address: "서울시 가상구 예시로 1",
+    contact: "02-000-0000",
+    representative: "김예시",
+    annual: "근로기준법에 따른 연차 유급휴가 부여",
+    bonus: "없음",
+    employment: "적용",
+    accident: "적용",
+    health: "미적용 (예시)",
+    pension: "미적용 (예시)",
   },
   conditions: "근무 시작 전 1동 안내 데스크에서 담당자와 만납니다.",
 };
@@ -90,12 +99,54 @@ export const clauseLabels = {
   method: "지급 방법",
   leave: "휴일·휴가",
 };
+export const insuranceLabels = {
+  employment: "고용보험",
+  accident: "산재보험",
+  health: "건강보험",
+  pension: "국민연금",
+};
+export const fullLabels = {
+  ...clauseLabels,
+  leave: "휴일·주휴일",
+  annual: "연차 유급휴가",
+  bonus: "상여금·지급 조건",
+  ...insuranceLabels,
+  address: "사업체 소재지",
+  contact: "사업체 연락처",
+  representative: "대표자 성명",
+};
+export const labelsFor = (clauses) =>
+  clauses?.address ? fullLabels : clauseLabels;
 export function contractRows(s) {
+  const f = s.clauses?.address ? s.clauses : null;
+  const overnight = s.end < s.start;
+  const last =
+    f && overnight && s.date
+      ? new Date(Date.parse(s.date) + 86400000).toISOString().slice(0, 10)
+      : s.date;
   const p = pay(s, s),
     t = s.contractTemplate;
   return [
     ["사업주", s.employer + "  ·  승인 권한자 " + s.signer],
-    ["근로일", s.date + "  ·  " + s.site],
+    ...(f
+      ? [
+          [
+            "사업체 정보",
+            "대표자 " + f.representative + " · " + f.contact + "\n" + f.address,
+          ],
+          [
+            "근로계약 기간",
+            (s.date || "작성 전") +
+              " ~ " +
+              (last || "작성 전") +
+              " (해당 근무조 종료까지)",
+          ],
+          [
+            "소정근로일",
+            (s.date || "작성 전") + " 출근 · 1회 근무 · " + s.site,
+          ],
+        ]
+      : [["근로일", s.date + "  ·  " + s.site]]),
     ...(s.clauses
       ? [
           ["근무 장소", s.clauses.place],
@@ -115,6 +166,22 @@ export function contractRows(s) {
         "분",
     ],
     ["무급 휴게", s.breaks || "없음"],
+    ...(f
+      ? [
+          [
+            "소정근로시간",
+            Math.min(p.work, 480) +
+              "분 · 예정 연장 " +
+              p.overtime +
+              "분 (일 8시간 기준)",
+          ],
+          ["상여금·지급 조건", f.bonus],
+          [
+            "임금 계산",
+            "실근로 분수 × 시급 ÷ 60에 약정 수당 및 해당 가산액을 합산합니다.",
+          ],
+        ]
+      : []),
     [
       "임금 구성",
       "시급 " +
@@ -143,9 +210,32 @@ export function contractRows(s) {
     ],
     ["예상 일급", won(p.total) + "  ·  공제 전, 실제 근태에 따라 정산"],
     ...(s.clauses
-      ? Object.entries(clauseLabels)
-          .slice(2)
+      ? Object.entries(labelsFor(s.clauses))
+          .slice(2, 5)
           .map(([k, label]) => [label, s.clauses[k]])
+      : []),
+    ...(f
+      ? [
+          ["연차 유급휴가", f.annual],
+          [
+            "사회보험 적용",
+            Object.entries(insuranceLabels)
+              .map(([k, label]) => label + " · " + f[k])
+              .join("\n"),
+          ],
+          [
+            "계약서 교부",
+            "사업주는 계약 체결 시 근로자의 요구와 관계없이 계약서 사본을 교부합니다. 전자 교부에 동의한 경우 서명본을 저장할 수 있으며 종이 사본도 요청할 수 있습니다.",
+          ],
+          [
+            "성실 이행",
+            "사업주와 근로자는 근로계약, 취업규칙 및 적용되는 단체협약을 성실히 이행합니다.",
+          ],
+          [
+            "기타",
+            "이 계약에 정하지 않은 사항은 근로기준법 등 관계 법령에 따릅니다.",
+          ],
+        ]
       : []),
     [s.clauses ? "추가 조건" : "근로조건", s.conditions],
     ...(t
@@ -170,7 +260,7 @@ export function contractFields(s, a) {
   };
 }
 export function correctionDiff(before, after) {
-  const labels = before.clauses ? clauseLabels : {};
+  const labels = before.clauses ? labelsFor(before.clauses) : {};
   return [
     ...Object.entries(labels).map(([k, label]) => [
       label,

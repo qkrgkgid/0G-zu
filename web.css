@@ -786,3 +786,17 @@ details summary {
     display: block;
   }
 }
+.form-library {
+  display: grid;
+  gap: 10px;
+  background: #eff7f6;
+  border: 1px solid #c8e3de;
+  border-radius: 12px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.form-library select {
+  width: 100%;
+  min-width: 0;
+}
