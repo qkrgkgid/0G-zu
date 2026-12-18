@@ -56,7 +56,7 @@ export function Trial({ call, admin, portal }) {
             하루 업무를 체험하세요
           </h1>
           <p>
-            가상 센터 2곳과 구직자 14명이 준비되어 있습니다. 관리자와 근로자
+            가상 센터 2곳과 직원 14명이 준비되어 있습니다. 관리자와 근로자
             화면을 오가며 확인해 보세요.
           </p>
           <div className="tour-step">

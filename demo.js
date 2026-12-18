@@ -43,7 +43,7 @@ function sample() {
       age: "",
       gender: "",
       license: i % 3 === 1 ? "지게차운전기능사" : "",
-      memo: "가상 구직자",
+      memo: "가상 직원",
       profile: {
         skill: i % 4,
         hold: null,
@@ -332,7 +332,7 @@ export function demo(origin = "http://localhost:3000") {
         .json({ error: "체험이 종료되었습니다. 다시 시작하세요." });
     if (
       !/^\/(admin|portal)\/[a-zA-Z]+$/.test(req.path) ||
-      /^\/admin\/(manual|pair|block|disconnect|contractZip|saveForm|removeForm|saveTemplate|applyTemplate|export|control|password)$/i.test(
+      /^\/admin\/(saveBank|removeBank|manual|pair|block|disconnect|contractZip|saveForm|removeForm|saveTemplate|applyTemplate|export|control|password)$/i.test(
         req.path,
       )
     )

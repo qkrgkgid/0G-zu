@@ -14,8 +14,33 @@ const destination = z.object({
   account: z.string().regex(/^[0-9]{6,20}$/),
   holder: z.string().trim().min(1).max(100),
 });
-export function transferBook(c, shifts, values) {
-  const rows = z.array(destination).min(1).max(500).parse(values);
+export const bankDetails = destination.pick({
+  bank: true,
+  account: true,
+  holder: true,
+});
+export function transferBook(c, shifts, values, openBank) {
+  const people = new Map(c.workers.map((w) => [w.id, w]));
+  const requests = z
+    .array(
+      destination
+        .pick({ worker: true, amount: true, items: true })
+        .extend({ accountId: z.string().optional() })
+        .passthrough(),
+    )
+    .min(1)
+    .max(500)
+    .parse(values);
+  const rows = requests.map((v) => {
+    const w = people.get(v.worker),
+      saved = w?.payAccount;
+    if (!saved && !v.accountId) return destination.parse(v);
+    if (!saved || saved.disabled || saved.id !== v.accountId || !openBank)
+      throw Error(
+        "등록 계좌가 변경되었거나 재확인이 필요합니다. 직원 인사카드를 확인한 뒤 이체 명단을 다시 여세요.",
+      );
+    return destination.parse({ ...v, ...openBank(c.id, w) });
+  });
   const expected = payouts(shifts);
   if (rows.length !== expected.length)
     throw Error("미지급 명단을 다시 확인하세요.");

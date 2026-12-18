@@ -208,7 +208,16 @@ export function Finance({ centers, c, period, shifts, action, trial }) {
       ) : (
         <button
           disabled={!targets.length}
-          onClick={() => action("이체용 엑셀", { targets, period })}
+          onClick={() =>
+            action("이체용 엑셀", {
+              targets: targets.map((r) => ({
+                ...r,
+                accountId: c.workers.find((w) => w.id === r.worker)?.payAccount
+                  ?.id,
+              })),
+              period,
+            })
+          }
         >
           이체용 엑셀
         </button>
@@ -219,6 +228,17 @@ export function Finance({ centers, c, period, shifts, action, trial }) {
 
 export function Transfer({ c, modal, close, Form, Field }) {
   const { targets, period } = modal;
+  const changed = targets.some((r) => {
+    const w = c.workers.find((w) => w.id === r.worker);
+    return !w || w.payAccount?.disabled || w.payAccount?.id !== r.accountId;
+  });
+  if (changed)
+    return (
+      <p role="alert">
+        계좌가 변경되었거나 사용 중지된 직원이 있습니다. 직원 인사카드에서
+        계좌를 확인한 후 이체 명단을 다시 여세요.
+      </p>
+    );
   async function submit(v) {
     const transfer = targets.map((r, i) => ({
       ...r,
@@ -250,9 +270,9 @@ export function Transfer({ c, modal, close, Form, Field }) {
         {c.name} · {period} · 마감 후 미지급분 {targets.length}명
       </p>
       <small>
-        계좌는 서버에 저장하지 않습니다. 파일은 암호화되지 않으므로 안전하게
-        보관하세요. 은행 양식 확인 후 직접 이체하고 지급 완료를 별도로
-        기록하세요.
+        등록 계좌는 자동 반영되며 여기서 직접 입력하는 계좌는 저장하지 않습니다.
+        파일은 암호화되지 않으므로 안전하게 보관하세요. 은행 양식 확인 후 직접
+        이체하고 지급 완료를 별도로 기록하세요.
       </small>
       {targets.map((r, i) => {
         const w = c.workers.find((x) => x.id === r.worker);
@@ -262,15 +282,24 @@ export function Transfer({ c, modal, close, Form, Field }) {
               {w.name} · {w.phone.slice(-4)} · {r.items.length}건 ·{" "}
               {won(r.amount)}
             </h3>
-            <Field title="은행" name={"bank" + i} autoComplete="off" />
-            <Field
-              title="계좌번호 (숫자만)"
-              name={"account" + i}
-              inputMode="numeric"
-              pattern="[0-9]{6,20}"
-              autoComplete="off"
-            />
-            <Field title="예금주" name={"holder" + i} autoComplete="off" />
+            {w.payAccount ? (
+              <p>
+                등록 계좌 · {w.payAccount.bank} **** {w.payAccount.last} ·{" "}
+                {w.name}
+              </p>
+            ) : (
+              <>
+                <Field title="은행" name={"bank" + i} autoComplete="off" />
+                <Field
+                  title="계좌번호 (숫자만)"
+                  name={"account" + i}
+                  inputMode="numeric"
+                  pattern="[0-9]{6,20}"
+                  autoComplete="off"
+                />
+                <Field title="예금주" name={"holder" + i} autoComplete="off" />
+              </>
+            )}
           </div>
         );
       })}

@@ -205,7 +205,7 @@ export function Schedule({ c, edit }) {
         <table>
           <thead>
             <tr>
-              <th>구직자</th>
+              <th>직원</th>
               {dates.map((d) => (
                 <th key={d}>
                   {d.slice(5)}

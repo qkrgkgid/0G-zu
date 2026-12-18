@@ -23,7 +23,129 @@ export function identityLabel(w) {
 const stamp = (at) =>
   new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
 
+function BankPanel({ w, run, Form, Field }) {
+  const [mode, change] = useState("");
+  const account = w.payAccount,
+    remove = mode === "remove";
+  return (
+    <section className="bank-panel">
+      <h3>급여 계좌</h3>
+      <p>
+        {account
+          ? account.bank + " · **** " + account.last + " · " + w.name
+          : "미등록 · 이체 파일을 만들 때 한 번만 입력할 수도 있습니다."}
+      </p>
+      {account?.disabled && (
+        <p role="alert">
+          직원 정보 변경으로 사용이 중지됐습니다. 대면 재확인 후 계좌를 다시
+          등록하세요.
+        </p>
+      )}
+      {!mode ? (
+        <div className="actions">
+          <button type="button" onClick={() => change("save")}>
+            {account ? "계좌 변경" : "급여 계좌 등록"}
+          </button>
+          {account && (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => change("remove")}
+            >
+              계좌 삭제
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <Form
+            label={remove ? "재인증 후 계좌 삭제" : "재인증 후 계좌 저장"}
+            submit={async (v) => {
+              if (
+                !remove &&
+                (v.holder.trim() !== w.name || v.account !== v.repeat)
+              )
+                throw Error(
+                  "직원 성명과 예금주, 두 계좌번호가 일치하는지 확인하세요.",
+                );
+              if (
+                await run(
+                  remove ? "removeBank" : "saveBank",
+                  {
+                    ...v,
+                    worker: w.id,
+                    revision: w.revision || 0,
+                    confirmed: true,
+                  },
+                  remove
+                    ? "등록 계좌를 삭제했습니다."
+                    : "급여 계좌를 저장했습니다.",
+                )
+              )
+                change("");
+            }}
+          >
+            {!remove && (
+              <>
+                <small>
+                  급여 이체용으로 암호화해 저장합니다. 은행의 실명 조회는
+                  지원하지 않습니다. 주민등록번호와 통장 비밀번호는 입력하지
+                  마세요.
+                </small>
+                <Field
+                  title="은행"
+                  name="bank"
+                  maxLength={30}
+                  autoComplete="off"
+                />
+                <Field
+                  title="예금주"
+                  name="holder"
+                  autoComplete="off"
+                  placeholder="직원 본인 성명"
+                />
+                <Field
+                  title="계좌번호 (숫자만)"
+                  name="account"
+                  inputMode="numeric"
+                  pattern="[0-9]{6,20}"
+                  autoComplete="off"
+                />
+                <Field
+                  title="계좌번호 다시 입력"
+                  name="repeat"
+                  inputMode="numeric"
+                  pattern="[0-9]{6,20}"
+                  autoComplete="off"
+                />
+              </>
+            )}
+            <label>
+              <input type="checkbox" required />
+              {remove
+                ? "해당 직원의 등록 계좌를 삭제합니다."
+                : "직원 본인에게 예금주와 계좌번호를 확인했습니다."}
+            </label>
+            <Field
+              title="총괄 관리자 비밀번호"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+            />
+          </Form>
+          <button className="ghost" type="button" onClick={() => change("")}>
+            취소
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function PersonnelCard({
+  manageBank,
+  Form,
+  Field,
   c,
   w,
   action,
@@ -139,7 +261,7 @@ export function PersonnelCard({
             <button
               className="ghost"
               onClick={() =>
-                action("구직자 수정", {
+                action("직원 수정", {
                   worker: w.id,
                   revision: w.revision || 0,
                 })
@@ -151,6 +273,16 @@ export function PersonnelCard({
               자격증·근무 정보 관리
             </button>
           </div>
+          {manageBank && (
+            <button className="ghost" onClick={() => select("급여 지급")}>
+              급여 계좌 관리 ·{" "}
+              {w.payAccount?.disabled
+                ? "재확인 필요"
+                : w.payAccount
+                  ? "등록됨"
+                  : "미등록"}
+            </button>
+          )}
           <h3>대면 본인확인</h3>
           {identity === "대면 재확인 필요" && (
             <p className="correction-note">
@@ -296,6 +428,15 @@ export function PersonnelCard({
       )}
       {tab === "급여 지급" && (
         <>
+          {manageBank && (
+            <BankPanel
+              key={w.revision || 0}
+              w={w}
+              run={run}
+              Form={Form}
+              Field={Field}
+            />
+          )}
           <h3>{month || "전체 기간"} · 공제 후 금액</h3>
           <dl>
             {[

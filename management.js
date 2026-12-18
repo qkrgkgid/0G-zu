@@ -303,6 +303,8 @@ export function mountSecurity(
                 "profile-view",
                 "card-view",
                 "verifyIdentity",
+                "saveBank",
+                "removeBank",
                 "editWorker",
                 "profile",
                 "document",

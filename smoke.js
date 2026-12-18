@@ -94,8 +94,8 @@ try {
   await draw(admin);
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("새 버전 저장");
-  await button("구직자");
-  await button("구직자 등록");
+  await button("직원");
+  await button("직원 등록");
   await fill(admin, { name: "김일터", phone: "01000000000" });
   await click(admin.getByRole("dialog"), "저장");
   await button("인사카드");
@@ -103,6 +103,20 @@ try {
   await card.getByText("대면 미확인", { exact: true }).waitFor();
   await click(card, "대면 확인 기록");
   await card.getByText("대면 확인 완료", { exact: true }).first().waitFor();
+  await click(card, "급여 지급");
+  await click(card, "급여 계좌 등록");
+  await fill(card, {
+    bank: "가상은행",
+    holder: "김일터",
+    account: "001234567890",
+    repeat: "001234567890",
+    password,
+  });
+  await card.getByRole("checkbox").check();
+  await click(card, "재인증 후 계좌 저장");
+  await card.getByText(/가상은행 · .*7890/).waitFor();
+  assert.ok(!(await card.innerText()).includes("001234567890"));
+  await click(card, "기본정보");
   await click(card, "자격증·근무 정보 관리");
   const profileBox = admin.getByRole("dialog");
   await profileBox.locator("select[name=skill]").selectOption("3");
@@ -442,7 +456,7 @@ try {
       await click(page, "후보자 및 응답 보기");
       await page.getByText("김일터", { exact: true }).waitFor();
     } else {
-      assert.equal(await page.getByText("구직자").count(), 0);
+      assert.equal(await page.getByText("직원").count(), 0);
       if (role === "field") {
         await click(page, "근태 입력");
         await page
@@ -516,12 +530,9 @@ try {
   await button("입금 저장");
   await admin.getByText(/운영사·청구 관리 · 미수 180,000원/).waitFor();
   await button("이체용 엑셀");
-  await fill(admin, {
-    bank0: "은행",
-    account0: "001234567890",
-    holder0: "김일터",
-    password,
-  });
+  await admin.getByText(/등록 계좌 · 가상은행 .*7890/).waitFor();
+  assert.equal(await admin.locator("[name=account0]").count(), 0);
+  await fill(admin, { password });
   await admin.getByRole("dialog").getByRole("checkbox").check();
   const transfer = admin.waitForEvent("download");
   await button("재인증 후 이체 파일 생성");
@@ -552,7 +563,7 @@ try {
   );
   await admin.locator(".bars button").last().click();
   await admin.getByText(/근로자별 급여 이력/).waitFor();
-  await button("구직자");
+  await button("직원");
   await button("인사카드");
   await card.getByText(/지게차운전기능사/).waitFor();
   await click(card, "희망 일정");
@@ -570,7 +581,7 @@ try {
   await card.getByText(/230,000원 · 지급 완료/).waitFor();
   assert.ok(await card.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await click(card, "닫기");
-  await button("구직자 엑셀");
+  await button("직원 엑셀");
   const save = admin.waitForEvent("download");
   await button("엑셀 양식 받기");
   const book = new Excel.Workbook();

@@ -98,6 +98,18 @@ export function vault(file, key) {
       Buffer.concat([cipher.update(b.subarray(28)), cipher.final()]).toString(),
     );
   }
+  const bankScope = (center, worker, id) =>
+    JSON.stringify(["pay-account", center, worker, id]);
+  function lockBank(center, worker, id, details) {
+    return seal(bankScope(center, worker, id), details);
+  }
+  function openBank(center, w) {
+    const row = w.payAccount;
+    const value = open(bankScope(center, w.id, row.id), row.cipher);
+    if (value.bank !== row.bank || value.account.slice(-4) !== row.last)
+      throw Error("급여 계좌 검증 실패");
+    return value;
+  }
   const db = new DatabaseSync(file);
   db.exec(`PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY,body TEXT NOT NULL);
@@ -304,6 +316,8 @@ export function vault(file, key) {
         "state",
         copy.prepare("SELECT body FROM state WHERE k=1").get().body,
       );
+      for (const c of snapshotState.centers)
+        for (const w of c.workers) if (w.payAccount) openBank(c.id, w);
       const seen = new Set();
       for (const c of snapshotState.centers)
         for (const { layout } of [...(c.contractForms || []), ...c.shifts]) {
@@ -356,6 +370,8 @@ export function vault(file, key) {
   }
   return {
     verify,
+    lockBank,
+    openBank,
     quarantine,
     read,
     save,

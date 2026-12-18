@@ -2651,3 +2651,101 @@ test("계약 사전검사 · 실제 근태 차이는 허용하고 서명 당시 
   );
   assert.ok(!store.read().centers[0].shifts[0].people[0].closed);
 });
+
+test("급여 계좌는 총괄 재인증 후 저장하고 이체 시 변경과 사용 중지를 다시 검사한다", async (t) => {
+  const { store, manage, center } = await adminFixture(t);
+  const { permitted, adminView } = await import("./access.js");
+  const profile = {
+    name: "테스트",
+    phone: "01000000001",
+    memo: "",
+    age: "",
+    gender: "",
+    license: "",
+  };
+  await manage("worker", profile);
+  const view = () => store.read().centers[0];
+  const worker = view().workers[0].id;
+  const account = "001234567891";
+  const save = {
+    worker,
+    revision: 0,
+    password: "test-password-only",
+    confirmed: true,
+    bank: "가상은행",
+    holder: profile.name,
+    account,
+    repeat: account,
+  };
+  await manage("saveBank", { ...save, password: "wrong" }, 403);
+  await manage("saveBank", { ...save, repeat: "12" }, 400);
+  await manage("saveBank", { ...save, holder: "다른 사람" }, 400);
+  await manage("saveBank", save);
+  await manage("saveBank", save, 400);
+  const w = view().workers[0];
+  assert.throws(() => store.openBank("other", w));
+  assert.throws(() => store.openBank(center, { ...w, id: "other" }));
+  const state = store.read();
+  const owner = adminView(state, { role: "owner", center: null });
+  const shown = owner.centers[0].workers[0].payAccount;
+  assert.equal(shown.last, "7891");
+  assert.equal(shown.cipher, undefined);
+  for (const role of ["manager", "dispatch", "field", "payroll"]) {
+    const user = { role, center };
+    for (const op of ["saveBank", "removeBank"])
+      assert.equal(permitted(user, op, center), false);
+    assert.ok(!JSON.stringify(adminView(state, user)).includes("payAccount"));
+  }
+  assert.ok(!JSON.stringify([state, owner, store.logs()]).includes(account));
+  const shifts = [
+    {
+      ...s,
+      id: "shift",
+      people: [
+        { id: worker, status: "확정", actual: s, pay: settle(s, s), closed: 1 },
+      ],
+    },
+  ];
+  const row = { ...payouts(shifts)[0], accountId: shown.id };
+  const book = (r) => transferBook(view(), shifts, [r], store.openBank);
+  assert.equal(book(row).worksheets[0].getCell("B2").value, account);
+  const next = "001234567892";
+  await manage("saveBank", {
+    ...save,
+    revision: 1,
+    account: next,
+    repeat: next,
+  });
+  assert.throws(() => book(row), /변경/);
+  const updated = { ...row, accountId: view().workers[0].payAccount.id };
+  assert.equal(book(updated).worksheets[0].getCell("B2").value, next);
+  await manage("editWorker", {
+    ...profile,
+    worker,
+    phone: "01000000002",
+    revision: 2,
+    verified: true,
+  });
+  assert.ok(view().workers[0].payAccount.disabled);
+  assert.throws(() => book(updated), /재확인/);
+  await manage("saveBank", { ...save, revision: 3 }, 400);
+  await manage("removeBank", {
+    worker,
+    revision: 3,
+    password: save.password,
+    confirmed: true,
+  });
+  assert.equal(view().workers[0].payAccount, undefined);
+  assert.throws(() => book(updated), /변경/);
+  assert.equal(
+    book({
+      ...row,
+      accountId: undefined,
+      bank: save.bank,
+      account,
+      holder: profile.name,
+    }).worksheets[0].getCell("B2").value,
+    account,
+  );
+  assert.ok(!JSON.stringify(store.logs()).includes(next));
+});

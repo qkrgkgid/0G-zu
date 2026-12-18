@@ -51,7 +51,7 @@ import { Agreements, Signature, Differences } from "./agreements.jsx";
 
 const pages = [
   "근무 배정",
-  "구직자",
+  "직원",
   "근태·정산",
   "문자 발송",
   "센터 설정",
@@ -1123,7 +1123,16 @@ function Admin() {
       }
       if (r.code) show(r.code);
       if (op === "disconnect" || op === "block") show("");
-      if (!["standby", "verifyIdentity", "saveForm", "removeForm"].includes(op))
+      if (
+        ![
+          "standby",
+          "verifyIdentity",
+          "saveBank",
+          "removeBank",
+          "saveForm",
+          "removeForm",
+        ].includes(op)
+      )
         open(null);
       await refresh();
       if (message) alert(message);
@@ -1269,9 +1278,9 @@ function Admin() {
     </div>
   );
   const newWorker = (
-    <button onClick={() => action("구직자 등록")}>
+    <button onClick={() => action("직원 등록")}>
       <Plus />
-      구직자 등록
+      직원 등록
     </button>
   );
   const dates = (
@@ -1356,8 +1365,8 @@ function Admin() {
             </div>
           ) : page === 1 ? (
             <div className="actions">
-              <button className="ghost" onClick={() => action("구직자 엑셀")}>
-                구직자 엑셀
+              <button className="ghost" onClick={() => action("직원 엑셀")}>
+                직원 엑셀
               </button>
               {newWorker}
             </div>
@@ -1645,7 +1654,7 @@ function Admin() {
                     <button
                       className="ghost"
                       onClick={() =>
-                        action("구직자 수정", {
+                        action("직원 수정", {
                           worker: w.id,
                           revision: w.revision || 0,
                         })
@@ -2239,6 +2248,9 @@ function Admin() {
           {modal.kind === "인사카드" &&
             (data.owner || data.role === "manager") && (
               <PersonnelCard
+                manageBank={data.owner && !trial}
+                Form={Form}
+                Field={Field}
                 inspectWorker={inspectWorker}
                 key={w.id}
                 c={c}
@@ -2357,7 +2369,7 @@ function Admin() {
                 <>
                   <h3>기한 경과 · 영구 파기</h3>
                   <p>
-                    이 센터의 구직자 정보, 희망일, 만료·거절 이력과 해당 번호의
+                    이 센터의 직원 정보, 희망일, 만료·거절 이력과 해당 번호의
                     문자 내역을 삭제합니다. 감사 기록과 백업은 별도로
                     관리합니다.
                   </p>
@@ -2373,7 +2385,7 @@ function Admin() {
                       })
                     }
                   >
-                    <Field name="confirm" title="구직자 이름 입력" />
+                    <Field name="confirm" title="직원 이름 입력" />
                     <label>
                       <input required type="checkbox" name="approved" />
                       보존 의무 종료를 확인했습니다.
@@ -2494,10 +2506,10 @@ function Admin() {
               />
             </Form>
           )}
-          {["구직자 엑셀", "운영사 TO 엑셀"].includes(modal.kind) && (
+          {["직원 엑셀", "운영사 TO 엑셀"].includes(modal.kind) && (
             <Bulk
               center={c}
-              people={modal.kind === "구직자 엑셀"}
+              people={modal.kind === "직원 엑셀"}
               call={call}
               run={run}
             />
@@ -2519,7 +2531,7 @@ function Admin() {
               <Field title="사유" name="reason" />
             </Form>
           )}
-          {["구직자 등록", "구직자 수정"].includes(modal.kind) && (
+          {["직원 등록", "직원 수정"].includes(modal.kind) && (
             <Form
               submit={(v) =>
                 run(w ? "editWorker" : "worker", {
@@ -2531,6 +2543,10 @@ function Admin() {
                 })
               }
             >
+              <small>
+                주민등록번호나 계좌번호를 메모에 남기지 마세요. 급여 계좌는 등록
+                후 총괄 관리자가 인사카드에서 관리합니다.
+              </small>
               <Field name="name" title="이름" value={w?.name} />
               {(!w || data.owner) && (
                 <Field

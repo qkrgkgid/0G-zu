@@ -139,7 +139,7 @@ try {
   await button("후보자 및 응답 보기");
   await dialog.getByText(/우선 추천/).waitFor();
   await button("닫기");
-  await button("구직자");
+  await button("직원");
   await page.getByText(/등록 인원 8명/).waitFor();
   await button("문자 발송");
   await button("문자 템플릿");

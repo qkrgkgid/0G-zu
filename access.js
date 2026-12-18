@@ -55,6 +55,8 @@ const permissions = {
     "contractZip",
     "saveTemplate",
     "saveForm",
+    "saveBank",
+    "removeBank",
     "removeForm",
     "applyTemplate",
     "billing",
@@ -254,6 +256,16 @@ export function adminView(data, user) {
             ...(owner ? ["retainUntil"] : []),
             "gender",
           ]),
+          ...(owner && w.payAccount
+            ? {
+                payAccount: pick(w.payAccount, [
+                  "id",
+                  "bank",
+                  "last",
+                  "disabled",
+                ]),
+              }
+            : {}),
           phone: owner ? w.phone : mask(w.phone),
         })),
       };

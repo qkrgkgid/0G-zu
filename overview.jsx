@@ -45,7 +45,7 @@ function Row({ r, open }) {
           <b>
             {r.name} <ArrowUpRight />
           </b>
-          <small>구직자 {r.registrations}명</small>
+          <small>직원 {r.registrations}명</small>
           {r.withdrawals > 0 && (
             <small className="attention">취소 요청 {r.withdrawals}건</small>
           )}
@@ -262,7 +262,7 @@ function Daily({ data, date, open }) {
           <div>
             <h2>센터별 운영 현황</h2>
             <small>
-              전체 구직자 등록 {t.registrations}건 · 중복 제외 연락처{" "}
+              전체 직원 등록 {t.registrations}건 · 중복 제외 연락처{" "}
               {t.contacts}개
             </small>
           </div>

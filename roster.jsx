@@ -12,7 +12,7 @@ export function Revision({ s, c, run, archive, jobs }) {
   const people = new Map(
     c.workers.map((w) => [w.id, w.name + " · " + w.phone.slice(-4)]),
   );
-  const name = (id) => people.get(id) || "삭제된 구직자";
+  const name = (id) => people.get(id) || "삭제된 직원";
   const active = base.people.filter(reserved);
   const ids = (mode) =>
     active.filter((a) => choices[a.id] === mode).map((a) => a.id);

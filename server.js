@@ -22,7 +22,7 @@ import {
 } from "./invoicing.js";
 import { price } from "./sales.js";
 import { insurance } from "./finance.js";
-import { transferBook } from "./transfer.js";
+import { transferBook, bankDetails } from "./transfer.js";
 import { ranked, record, canRelease, rosterVersion } from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
@@ -1074,10 +1074,7 @@ export function service(
       case "retention":
       case "purge": {
         const w = person();
-        check(
-          (w.revision || 0) === b.revision,
-          "구직자 정보를 다시 확인하세요.",
-        );
+        check((w.revision || 0) === b.revision, "직원 정보를 다시 확인하세요.");
         if (op === "retention") {
           w.retainUntil = z.iso.date().parse(b.date);
           w.revision = b.revision + 1;
@@ -1165,6 +1162,40 @@ export function service(
         setCriteria(s, b, req.user.name);
         break;
       }
+      case "saveBank":
+      case "removeBank": {
+        const w = person();
+        limit("reauth:" + req.user.name, 8);
+        if (!matches(req.user, b.password)) {
+          audit(req.user.name, "reauth-failed", c.id);
+          return res.status(403).json({ error: "재인증에 실패했습니다." });
+        }
+        check(
+          b.confirmed === true && (w.revision || 0) === b.revision,
+          "직원 정보와 본인 계좌 확인 여부를 다시 확인하세요.",
+        );
+        if (op === "removeBank") {
+          check(w.payAccount, "등록한 계좌가 없습니다.");
+          delete w.payAccount;
+        } else {
+          check(
+            !needsIdentityCheck(w),
+            "성명·연락처 변경 후 인사카드에서 대면 재확인을 먼저 기록하세요.",
+          );
+          const details = bankDetails.parse(b);
+          check(details.holder === w.name, "예금주와 직원 성명이 다릅니다.");
+          check(details.account === b.repeat, "계좌번호가 일치하지 않습니다.");
+          const key = id();
+          w.payAccount = {
+            id: key,
+            bank: details.bank,
+            last: details.account.slice(-4),
+            cipher: store.lockBank(c.id, w.id, key, details),
+          };
+        }
+        w.revision = b.revision + 1;
+        break;
+      }
       case "editWorker": {
         const w = person();
         check(
@@ -1230,6 +1261,7 @@ export function service(
             "계약 또는 마감 이력이 있는 이름은 변경할 수 없습니다.",
           );
         if (phone !== w.phone || profile.name !== w.name) {
+          if (w.payAccount) w.payAccount.disabled = true;
           w.identityLog ??= [];
           w.identityLog.push({
             type:
@@ -1707,7 +1739,7 @@ export function service(
           const w = get(c.workers, key);
           check(
             !s.people.some((a) => a.id === key && a.status !== "만료"),
-            "이미 요청한 구직자입니다.",
+            "이미 요청한 직원입니다.",
           );
           check(available(w, s), "희망 일정과 배정 요건을 다시 확인하세요.");
           check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
@@ -2428,13 +2460,14 @@ export function service(
         period && req.body.confirmed === true,
         "기간과 이체 대상을 확인하세요.",
       );
-      const book = transferBook(c, selected, req.body.transfer);
+      const book = transferBook(c, selected, req.body.transfer, store.openBank);
       const bytes = await book.xlsx.writeBuffer();
       const fresh = get(read().centers, c.id);
       transferBook(
         fresh,
         fresh.shifts.filter((s) => s.date.startsWith(period)),
         req.body.transfer,
+        store.openBank,
       );
       audit(req.user.name, "transfer-export", c.id, {
         period,

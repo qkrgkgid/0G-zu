@@ -80,3 +80,17 @@
     font-size: 13px;
   }
 }
+.bank-panel {
+  background: #eff7f6;
+  padding: 16px;
+  border: 1px solid #cce4df;
+  border-radius: 12px;
+  min-width: 0;
+}
+.bank-panel form {
+  margin-bottom: 12px;
+}
+.bank-panel input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
