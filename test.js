@@ -2173,3 +2173,26 @@ test("미서명 재요청은 기존 세션을 폐기하고 중복 등록과 서�
     400,
   );
 });
+
+test("희망 시간은 근무 전체를 포함해야 하며 자정 경계와 유효한 시각을 검사한다", async (t) => {
+  const { available } = await import("./staffing.js");
+  const { store, manage } = await adminFixture(t);
+  const data = store.read();
+  data.centers[0].workers = [{ id: "w", days: {}, phone: "01000000000" }];
+  store.save(data);
+  const save = (value, status) =>
+    manage("availability", { worker: "w", days: { [s.date]: value } }, status);
+  for (const value of ["09:00-09:00", "24:00-10:00", "22:60-05:00", "09:00-"])
+    await save(value, 400);
+  for (const [value, match] of [
+    ["15:00-02:00", true],
+    ["14:30-01:59", false],
+    ["15:01-03:00", false],
+    ["14:30-03:00", true],
+    ["주간", true],
+    ["야간", false],
+  ]) {
+    await save(value);
+    assert.equal(available(store.read().centers[0].workers[0], s), match);
+  }
+});

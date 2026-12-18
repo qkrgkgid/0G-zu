@@ -17,7 +17,7 @@ import { staffing } from "./onsite.js";
 import { Board, Checks, Scanner, Display } from "./onsite.jsx";
 import { kst, Trend, History } from "./operations.jsx";
 import { Bulk, Schedule, Candidates, Statistics } from "./staffing.jsx";
-import { attendance } from "./staffing.js";
+import { attendance, customHours, willing } from "./staffing.js";
 import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -155,22 +155,26 @@ function Box({ title, children, close }) {
 function Days({ days, submit, preference, version }) {
   const [picked, change] = state(days);
   const dates = Array.from({ length: 14 }, (_, i) => day(i));
-  const count = dates.filter((d) =>
-    ["가능", "주간", "야간"].includes(picked[d]),
-  ).length;
+  const count = dates.filter((d) => willing(picked[d])).length;
   function fill(value) {
     change(Object.fromEntries(dates.map((d) => [d, value])));
   }
   return (
     <Form
-      submit={({ preference: choice, ...days }) =>
-        submit({ days, preference: choice, version })
-      }
+      submit={({ preference: choice }) => {
+        const days = Object.fromEntries(
+          dates.map((d) => [d, picked[d] || "미정"]),
+        );
+        if (Object.values(days).some((v) => v.includes("-") && !customHours(v)))
+          throw Error("시작·종료 시각을 다르게 입력하세요.");
+        return submit({ days, preference: choice, version });
+      }}
       label="희망일 저장"
     >
       <small>
         주간은 06~18시 전 시작, 야간은 그 외 시간입니다. 모두 가능하면 가능을
-        선택하세요.
+        선택하세요. 시간 지정은 해당 날짜에 시작해 종료까지 가능한 근무만
+        포함합니다. 종료가 더 이르면 다음 날입니다.
       </small>
       <div className="actions">
         <b aria-live="polite">가능 {count}일 / 14일</b>
@@ -182,22 +186,82 @@ function Days({ days, submit, preference, version }) {
         </button>
       </div>
       <div className="days">
-        {dates.map((d) => (
-          <label key={d}>
-            {dateLabel(d)}
-            <select
-              name={d}
-              value={picked[d] || "미정"}
-              onChange={(e) => change({ ...picked, [d]: e.target.value })}
-            >
-              <option>미정</option>
-              <option>가능</option>
-              <option>주간</option>
-              <option>야간</option>
-              <option>불가</option>
-            </select>
-          </label>
-        ))}
+        {dates.map((d) => {
+          const value = picked[d] || "미정",
+            timed = value.includes("-");
+          const [start, end] = value.split("-");
+          return (
+            <div key={d}>
+              <label>
+                {dateLabel(d)}
+                <select
+                  name={d}
+                  value={timed ? "시간 지정" : value}
+                  onChange={(e) =>
+                    change({
+                      ...picked,
+                      [d]:
+                        e.target.value === "시간 지정"
+                          ? "09:00-18:00"
+                          : e.target.value,
+                    })
+                  }
+                >
+                  <option>미정</option>
+                  <option>가능</option>
+                  <option>주간</option>
+                  <option>야간</option>
+                  <option>불가</option>
+                  <option>시간 지정</option>
+                </select>
+              </label>
+              {timed && (
+                <div className="time-choice">
+                  <label>
+                    시작
+                    <input
+                      required
+                      type="time"
+                      value={start}
+                      onChange={(e) =>
+                        change({ ...picked, [d]: e.target.value + "-" + end })
+                      }
+                    />
+                  </label>
+                  <label>
+                    종료 {end && start && end < start ? "(다음 날)" : ""}
+                    <input
+                      required
+                      type="time"
+                      value={end}
+                      onChange={(e) =>
+                        change({ ...picked, [d]: start + "-" + e.target.value })
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={!customHours(value)}
+                    onClick={() =>
+                      confirm("미정인 날짜에만 이 시간을 복사할까요?") &&
+                      change({
+                        ...picked,
+                        ...Object.fromEntries(
+                          dates
+                            .filter((x) => !picked[x] || picked[x] === "미정")
+                            .map((x) => [x, value]),
+                        ),
+                      })
+                    }
+                  >
+                    미정일에 복사
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
       {preference && (
         <>
@@ -918,9 +982,7 @@ function Admin() {
                     [
                       Users,
                       "출근 가능",
-                      c.workers.filter((w) =>
-                        ["가능", "주간", "야간"].includes(w.days[date]),
-                      ).length,
+                      c.workers.filter((w) => willing(w.days[date])).length,
                       1,
                     ],
                     [

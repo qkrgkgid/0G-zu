@@ -2,7 +2,7 @@ import { contractZip } from "./archive.js";
 import { mountSecurity } from "./management.js";
 import { kinds, renderNote, invitation } from "./messaging.js";
 import { saveProfile, setCriteria } from "./profiles.js";
-import { eligible } from "./suitability.js";
+
 import {
   contractRate,
   issueInvoice,
@@ -15,7 +15,7 @@ import { transferBook } from "./transfer.js";
 import { ranked, record, canRelease, rosterVersion } from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
-import { available, reserved, vacancies } from "./staffing.js";
+import { available, reserved, vacancies, willing } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
 import { authenticate, disconnect, issue, report, retryable } from "./phone.js";
 import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
@@ -1710,8 +1710,9 @@ export function service(
         dates.map((d) => [
           d,
           z
-            .enum(["가능", "주간", "야간", "불가", "미정"])
-            .parse(days[d] || "미정"),
+            .string()
+            .refine((v) => willing(v) || v === "미정" || v === "불가")
+            .parse(days[d] ?? "미정"),
         ]),
       ),
     };
@@ -1936,8 +1937,8 @@ export function service(
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
         if (op === "accept")
           check(
-            eligible(w, s),
-            "배정 요건이 변경되었습니다. 센터에 문의하세요.",
+            available(w, s),
+            "희망 시간이나 배정 요건이 변경되었습니다. 센터에 문의하세요.",
           );
         for (const j of d.jobs) {
           if (

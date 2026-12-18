@@ -692,3 +692,20 @@ details summary {
     margin-left: 0;
   }
 }
+.time-choice {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.time-choice input,
+.time-choice button {
+  min-width: 0;
+  width: 100%;
+  padding: 7px;
+  font-size: 13px;
+}
+.grid-scroll td[data-day*=":"] {
+  background: #edf5ff;
+  white-space: nowrap;
+}

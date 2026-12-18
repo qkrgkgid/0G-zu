@@ -1,7 +1,7 @@
 import { levels, requirements, eligible } from "./suitability.js";
 import React, { useState, useEffect } from "react";
 import { day, won } from "./domain.js";
-import { stats, vacancies } from "./staffing.js";
+import { stats, vacancies, willing } from "./staffing.js";
 
 const workers = {
   name: "이름",
@@ -202,12 +202,7 @@ export function Schedule({ c, edit }) {
                 <th key={d}>
                   {d.slice(5)}
                   <br />
-                  {
-                    c.workers.filter((w) =>
-                      ["주간", "야간", "가능"].includes(w.days[d]),
-                    ).length
-                  }
-                  명
+                  {c.workers.filter((w) => willing(w.days[d])).length}명
                 </th>
               ))}
             </tr>

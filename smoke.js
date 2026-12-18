@@ -130,7 +130,17 @@ try {
   await mobile.locator("[name=code]").waitFor();
   await fill(mobile, { code: (await phone("claim")).body.match(/\d{6}/)[0] });
   await click(mobile, "인증하기");
-  await mobile.locator("select").first().selectOption({ label: "가능" });
+  await mobile.locator("select").first().selectOption({ label: "시간 지정" });
+  const times = mobile.locator(".time-choice input");
+  await times.first().fill("14:30");
+  await times.last().fill("02:00");
+  await click(mobile, "미정일에 복사");
+  assert.equal(await mobile.locator(".time-choice").count(), 14);
+  assert.ok(
+    await mobile.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
   await mobile.locator("select[name=preference]").selectOption("희망");
   await click(mobile, "희망일 저장");
   await button("근무 배정");

@@ -4,7 +4,23 @@ import { interval, minutes } from "./domain.js";
 export const reserved = (a) => !a.absent && ["확정", "요청"].includes(a.status);
 export const vacancies = (s) =>
   Math.max(0, s.count - s.people.filter(reserved).length);
+const timeRange = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+export function customHours(value) {
+  return (
+    typeof value === "string" &&
+    timeRange.test(value) &&
+    value.slice(0, 5) !== value.slice(6)
+  );
+}
+export const willing = (value) =>
+  ["가능", "주간", "야간"].includes(value) || customHours(value);
 export function available(w, s) {
+  const choice = w.days[s.date];
+  if (customHours(choice)) {
+    const [from, to] = interval(...choice.split("-"));
+    const [start, end] = interval(s.start, s.end);
+    return eligible(w, s) && start >= from && end <= to;
+  }
   const start = minutes(s.start);
   return (
     eligible(w, s) &&
