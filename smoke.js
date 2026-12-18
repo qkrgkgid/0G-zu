@@ -215,6 +215,39 @@ try {
     "179,000원",
   ])
     assert.ok((await sheet.innerText()).includes(value), value);
+  await mobile.getByText("서명 전 정정 요청", { exact: true }).click();
+  await mobile.locator("textarea[name=reason]").fill("근무 장소 확인 요청");
+  await click(mobile, "정정 요청 제출");
+  await mobile.getByText("정정 검토 중", { exact: true }).waitFor();
+  assert.equal(
+    await mobile.getByRole("button", { name: "전자서명", exact: true }).count(),
+    0,
+  );
+  await admin.reload();
+  await button("전자계약");
+  await button("정정 검토");
+  const review = admin.getByRole("dialog");
+  await fill(review, {
+    place: "1동 후문",
+    reply: "집합 장소를 후문으로 수정합니다.",
+  });
+  await review
+    .locator(".contract-diff")
+    .getByText("1동 후문", { exact: true })
+    .waitFor();
+  await review.locator("input[type=checkbox]").check();
+  await button("수정안 승인 및 문자 요청");
+  await review.waitFor({ state: "hidden" });
+  const revised = await phone("claim");
+  assert.match(revised.body, /계약 정정 검토 완료/);
+  await mobile.goto("about:blank");
+  await mobile.goto(base + "/#" + revised.body.split("#")[1]);
+  await click(mobile, "인증번호 받기");
+  await mobile.locator("[name=code]").waitFor();
+  await fill(mobile, { code: (await phone("claim")).body.match(/\d{6}/)[0] });
+  await click(mobile, "인증하기");
+  await mobile.getByText("정정 검토 결과").waitFor();
+  await sheet.getByText("1동 후문", { exact: true }).waitFor();
   await fill(mobile, { name: "김일터" });
   for (const el of await mobile.locator("input[type=checkbox]").all())
     await el.check();
@@ -245,7 +278,7 @@ try {
     .replace(/\s/g, "");
   for (const value of [
     "금요일지급",
-    "1동정문",
+    "1동후문",
     "상품분류",
     "계좌이체",
     "김일터",

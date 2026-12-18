@@ -14,6 +14,7 @@ export function rosterVersion(s) {
         a.until,
         a.contract?.digest,
         a.change?.at,
+        a.correction?.id,
         a.withdrawal?.at,
         a.checkin,
         a.closed,

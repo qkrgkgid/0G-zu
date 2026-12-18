@@ -1,6 +1,11 @@
 import React, { useState, useRef } from "react";
 import { ContractSheet, sheetData } from "./contract-sheet.js";
-import { sampleShift } from "./domain.js";
+import {
+  sampleShift,
+  clauseLabels,
+  contractFields,
+  correctionDiff,
+} from "./domain.js";
 import { rosterVersion } from "./roster.js";
 import "./agreements.css";
 
@@ -94,6 +99,7 @@ function status(a) {
   if (!a) return "배정 전";
   if (a.absent) return "결근";
   if (a.status !== "확정") return a.status;
+  if (a.correction) return "정정 검토 중";
   if (a.change) return "재서명 대기";
   if (!a.contract) return "미서명";
   return a.contract.received
@@ -125,6 +131,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
         (name + " " + s.site).toLowerCase().includes(q.trim().toLowerCase()),
     )
     .sort((a, b) => b.s.date.localeCompare(a.s.date));
+  const pendingReviews = rows.filter((r) => r.state === "정정 검토 중").length;
   const shown = rows.filter(
     (r) =>
       !filter ||
@@ -185,6 +192,18 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
       <section>
         <header>
           <h2>계약 현황 · {shown.length}건</h2>
+          {pendingReviews > 0 && (
+            <button
+              className="ghost"
+              onClick={() =>
+                select(filter === "정정 검토 중" ? "" : "정정 검토 중")
+              }
+            >
+              {filter === "정정 검토 중"
+                ? "전체 상태 보기"
+                : "정정 요청 " + pendingReviews + "건 보기"}
+            </button>
+          )}
           {manage && (
             <button
               className="ghost"
@@ -272,6 +291,20 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                 <small>종이 교부 기록 완료</small>
               )}
               <div className="actions">
+                {state === "정정 검토 중" &&
+                  (s.contractTemplate && !owner ? (
+                    <small>총괄 관리자 승인 필요</small>
+                  ) : (
+                    <ReviewCorrection
+                      key={a.correction.id}
+                      s={s}
+                      a={a}
+                      name={name}
+                      run={run}
+                      Form={Form}
+                      Box={Box}
+                    />
+                  ))}
                 {a?.contract && (
                   <button
                     onClick={() =>
@@ -324,12 +357,31 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               ) : (
                 <ContractSheet
                   sheet={sheetData(
-                    { ...s, conditions: a?.change?.conditions ?? s.conditions },
+                    { ...s, ...contractFields(s, a) },
                     a ? name : undefined,
                   )}
                   stage={a?.change ? "변경안 · 미서명" : state}
                 />
               )}
+              {(a?.correction || a?.cancelled?.correction) && (
+                <p className="correction-note">
+                  정정 요청 · {(a.correction || a.cancelled.correction).reason}
+                </p>
+              )}
+              {a?.corrections?.map((r) => (
+                <details key={r.id}>
+                  <summary>
+                    제{r.version}판 정정 검토 ·{" "}
+                    {new Date(r.at).toLocaleString("ko-KR")} · {r.by}
+                  </summary>
+                  <p>
+                    요청 · {new Date(r.requestedAt).toLocaleString("ko-KR")} ·{" "}
+                    {r.reason}
+                  </p>
+                  <Differences items={r.differences} />
+                  <p>답변 · {r.reply}</p>
+                </details>
+              ))}
               {a?.cancelled && (
                 <p>
                   배정 취소 · {a.cancelled.by} ·{" "}
@@ -506,5 +558,141 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
         </Box>
       )}
     </main>
+  );
+}
+
+export function Differences({ items }) {
+  if (!items.length) return <p>기존 조건을 유지합니다.</p>;
+  return (
+    <div className="contract-diff">
+      {items.map(([label, before, after]) => (
+        <div key={label}>
+          <strong>{label}</strong>
+          <div>
+            <small>수정 전</small>
+            <span>{before}</span>
+          </div>
+          <div>
+            <small>수정 후</small>
+            <span>{after}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReviewCorrection({ s, a, name, run, Form, Box }) {
+  const [show, toggle] = useState(false);
+  const before = contractFields(s, a);
+  const [after, change] = useState(before);
+  const [reply, setReply] = useState("");
+  const items = correctionDiff(before, after);
+
+  return (
+    <>
+      <button onClick={() => toggle(true)}>정정 검토</button>
+      {show && (
+        <Box
+          title="계약서 정정 검토"
+          close={() => {
+            toggle(false);
+            change(before);
+            setReply("");
+          }}
+        >
+          <h3>
+            {name} · {s.date} · {s.site}
+          </h3>
+          <p className="correction-note">요청 사유 · {a.correction.reason}</p>
+          <p>
+            이 근로자의 계약에만 적용합니다. 근무일, 시간, 시급 등 급여 계산
+            항목이 틀렸다면 배정과 단가부터 확인하세요.
+          </p>
+          <Form
+            label={
+              items.length
+                ? "수정안 승인 및 문자 요청"
+                : "기존 조건 유지 및 문자 요청"
+            }
+            submit={(v) => {
+              if (
+                !confirm(
+                  "이전 링크가 만료되고 새 인증 링크가 문자 대기열에 등록됩니다. 계속할까요?",
+                )
+              )
+                return;
+              return run(
+                "reviewCorrection",
+                {
+                  shift: s.id,
+                  worker: a.id,
+                  request: a.correction.id,
+                  ...after,
+                  reply: v.reply,
+                  decision: items.length ? "edit" : "keep",
+                  approved: true,
+                },
+                "검토 결과를 저장하고 안내 문자를 등록했습니다.",
+              );
+            }}
+          >
+            {after.clauses &&
+              Object.entries(clauseLabels).map(([key, title]) => (
+                <label key={key}>
+                  {title}
+                  <input
+                    required
+                    maxLength={240}
+                    name={key}
+                    value={after.clauses[key]}
+                    onChange={(e) =>
+                      change({
+                        ...after,
+                        clauses: { ...after.clauses, [key]: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+              ))}
+            <label>
+              {after.clauses ? "추가 조건" : "근로조건"}
+              <textarea
+                required
+                maxLength={1000}
+                value={after.conditions}
+                onChange={(e) =>
+                  change({ ...after, conditions: e.target.value })
+                }
+              />
+            </label>
+            <h3>수정 전후 비교</h3>
+            <Differences items={items} />
+            <details>
+              <summary>검토 중인 계약서 전체 보기</summary>
+              <ContractSheet
+                sheet={sheetData({ ...s, ...after }, name)}
+                stage="승인 전"
+              />
+            </details>
+            <label>
+              근로자에게 전달할 답변 · 서명본에 기록됩니다
+              <textarea
+                name="reply"
+                value={reply}
+                onChange={(e) => setReply(e.target.value)}
+                required
+                maxLength={100}
+                placeholder="수정 내용 또는 유지 사유를 적어 주세요."
+              />
+            </label>
+            <label key={JSON.stringify([after, reply])}>
+              <input type="checkbox" required />
+              권한자로서 계약 내용과 답변을 확인했습니다.
+            </label>
+          </Form>
+        </Box>
+      )}
+    </>
   );
 }

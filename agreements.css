@@ -96,3 +96,34 @@
     font-size: 12px;
   }
 }
+.correction-note {
+  background: #fff6e4;
+  color: #764311;
+  border-radius: 10px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.contract-diff > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.contract-diff strong {
+  grid-column: span 2;
+}
+.contract-diff > div > div {
+  border-radius: 8px;
+  padding: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f0f4f8;
+}
+.contract-diff > div > div:last-child {
+  background: #e2f7ef;
+  color: #00604e;
+}
+.contract-diff small {
+  display: block;
+  margin-bottom: 4px;
+}

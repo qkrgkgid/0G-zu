@@ -43,7 +43,7 @@ import { ContractSheet, sheetData } from "./contract-sheet.js";
 import "./contract-sheet.css";
 import { day, won, clauseLabels } from "./domain.js";
 import "./web.css";
-import { Agreements, Signature } from "./agreements.jsx";
+import { Agreements, Signature, Differences } from "./agreements.jsx";
 
 const pages = [
   "근무 배정",
@@ -2601,140 +2601,186 @@ function Portal() {
           <h2>
             {info.center} · {info.name}님
           </h2>
-          {info.shifts.map(({ id, text, sheet, proposal, entry: a }) => (
-            <section key={id}>
-              <h3>근무 안내 · {a.status}</h3>
-              {a.status === "취소" && (
-                <p>배정이 취소되었습니다. 계약과 정산은 센터에 문의하세요.</p>
-              )}
-              {a.withdrawal ? (
-                <p>취소 요청 검토 중 · 승인 전까지 배정은 유지됩니다.</p>
-              ) : (
-                a.canWithdraw && (
-                  <details>
-                    <summary>배정 취소 요청</summary>
-                    <Form
-                      label="취소 요청 제출"
-                      submit={(v) =>
-                        act("withdraw", { shift: id, reason: v.reason })
-                      }
-                    >
-                      <Field
-                        title="취소 사유"
-                        name="reason"
-                        maxLength={100}
-                        placeholder="민감한 개인정보는 제외하세요"
-                      />
-                    </Form>
-                  </details>
-                )
-              )}
-              {a.status === "확정" && <Scanner shift={id} act={act} a={a} />}
-              {a.closed && (
-                <PayButton
-                  path="portal"
-                  params={{ shift: id, session, link }}
-                />
-              )}
-              {proposal?.reason && (
-                <>
-                  <h2>변경계약 · 제{proposal.version}판</h2>
-                  <p>변경 사유 · {proposal.reason}</p>
-                  <p>
-                    아래에 기존 서명본이 있습니다. 변경에 동의하지 않으면 서명
-                    전에 담당자에게 문의하세요.
-                  </p>
-                </>
-              )}
-              {(!a.contract || proposal) &&
-                (sheet ? (
-                  <ContractSheet
-                    sheet={sheet}
-                    stage={
-                      proposal
-                        ? "서명 전 · 제" + proposal.version + "판"
-                        : "수락 전"
-                    }
-                  />
+          {info.shifts.map(
+            ({ id, text, sheet, proposal, correction, review, entry: a }) => (
+              <section key={id}>
+                <h3>근무 안내 · {a.status}</h3>
+                {a.status === "취소" && (
+                  <p>배정이 취소되었습니다. 계약과 정산은 센터에 문의하세요.</p>
+                )}
+                {a.withdrawal ? (
+                  <p>취소 요청 검토 중 · 승인 전까지 배정은 유지됩니다.</p>
                 ) : (
-                  <pre>{text}</pre>
-                ))}
-              {a.status === "요청" && (
-                <div className="actions">
-                  {["accept", "decline"].map((op) => (
-                    <button
-                      key={op}
-                      onClick={() =>
-                        act(op, { shift: id }).catch((e) => alert(e.message))
-                      }
-                    >
-                      {op === "accept" ? "출근 수락" : "거절"}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {proposal && (
-                <Form
-                  submit={(v) =>
-                    act("sign", {
-                      shift: id,
-                      name: v.name,
-                      agree: true,
-                      electronic: true,
-                      proposal: proposal.digest,
-                      mark: v.ink ? JSON.parse(v.ink) : undefined,
-                    })
-                  }
-                  key={proposal.digest}
-                  label={a.contract ? "변경계약 전자서명" : "전자서명"}
-                >
-                  <Field name="name" title="본인 성명 입력" />
-                  <Signature />
-                  <label>
-                    <input required type="checkbox" /> 위 근로조건과 전자서명에
-                    동의합니다.
-                  </label>
-                  <label>
-                    <input required type="checkbox" /> 전자문서로 받겠습니다.
-                  </label>
-                </Form>
-              )}
-              {a.contract && (
-                <>
-                  <Archive
-                    entry={a}
-                    path="portal"
-                    paper={(doc) =>
-                      act("requestPaper", {
-                        shift: id,
-                        document: doc.id,
-                      }).catch((e) => alert(e.message))
-                    }
-                    params={{ link, session, shift: id }}
-                    after={() => act("state")}
-                  />
-                  {!a.contract.received && (
-                    <>
-                      <p>
-                        서명본을 저장하고 내용을 확인한 뒤 수령을 확인하세요.
-                      </p>
-                      <button
-                        disabled={!!a.contract.id && !a.contract.opened}
-                        onClick={() =>
-                          act("receive", {
-                            shift: id,
-                            document: a.contract.id,
-                          }).catch((e) => alert(e.message))
+                  a.canWithdraw && (
+                    <details>
+                      <summary>배정 취소 요청</summary>
+                      <Form
+                        label="취소 요청 제출"
+                        submit={(v) =>
+                          act("withdraw", { shift: id, reason: v.reason })
                         }
                       >
-                        계약서 수령 확인
+                        <Field
+                          title="취소 사유"
+                          name="reason"
+                          maxLength={100}
+                          placeholder="민감한 개인정보는 제외하세요"
+                        />
+                      </Form>
+                    </details>
+                  )
+                )}
+                {a.status === "확정" && <Scanner shift={id} act={act} a={a} />}
+                {a.closed && (
+                  <PayButton
+                    path="portal"
+                    params={{ shift: id, session, link }}
+                  />
+                )}
+                {review && (
+                  <>
+                    <h3>정정 검토 결과</h3>
+                    <Differences items={review.differences} />
+                    <p>담당자 답변 · {review.reply}</p>
+                  </>
+                )}
+                {proposal?.reason && !review && (
+                  <>
+                    <h2>변경계약 · 제{proposal.version}판</h2>
+                    <p>변경 사유 · {proposal.reason}</p>
+                    <p>
+                      아래에 기존 서명본이 있습니다. 변경에 동의하지 않으면 서명
+                      전에 담당자에게 문의하세요.
+                    </p>
+                  </>
+                )}
+                {(!a.contract || proposal) &&
+                  (sheet ? (
+                    <ContractSheet
+                      sheet={sheet}
+                      stage={
+                        proposal
+                          ? "서명 전 · 제" + proposal.version + "판"
+                          : "수락 전"
+                      }
+                    />
+                  ) : (
+                    <pre>{text}</pre>
+                  ))}
+                {a.status === "요청" && (
+                  <div className="actions">
+                    {["accept", "decline"].map((op) => (
+                      <button
+                        key={op}
+                        onClick={() =>
+                          act(op, { shift: id }).catch((e) => alert(e.message))
+                        }
+                      >
+                        {op === "accept" ? "출근 수락" : "거절"}
                       </button>
-                    </>
-                  )}
-                </>
-              )}
-            </section>
-          ))}
+                    ))}
+                  </div>
+                )}
+                {correction ? (
+                  <div className="correction-note">
+                    <strong>정정 검토 중</strong>
+                    <p>{correction.reason}</p>검토가 끝나면 새 문자 링크에서
+                    답변과 계약 내용을 확인하세요. 출근 확정은 유지됩니다.
+                  </div>
+                ) : (
+                  proposal && (
+                    <details>
+                      <summary>서명 전 정정 요청</summary>
+                      <Form
+                        label="정정 요청 제출"
+                        submit={(v) =>
+                          act("requestCorrection", {
+                            shift: id,
+                            proposal: proposal.digest,
+                            reason: v.reason,
+                          })
+                        }
+                      >
+                        <label>
+                          확인이 필요한 내용
+                          <textarea
+                            required
+                            maxLength={100}
+                            name="reason"
+                            placeholder="개인정보를 제외하고 잘못된 항목을 적어 주세요."
+                          />
+                        </label>
+                        <small>
+                          검토 중에는 서명할 수 없습니다. 출근 확정은
+                          유지됩니다.
+                        </small>
+                      </Form>
+                    </details>
+                  )
+                )}
+                {proposal && !correction && (
+                  <Form
+                    submit={(v) =>
+                      act("sign", {
+                        shift: id,
+                        name: v.name,
+                        agree: true,
+                        electronic: true,
+                        proposal: proposal.digest,
+                        mark: v.ink ? JSON.parse(v.ink) : undefined,
+                      })
+                    }
+                    key={proposal.digest}
+                    label={a.contract ? "변경계약 전자서명" : "전자서명"}
+                  >
+                    <Field name="name" title="본인 성명 입력" />
+                    <Signature />
+                    <label>
+                      <input required type="checkbox" /> 위 근로조건과
+                      전자서명에 동의합니다.
+                    </label>
+                    <label>
+                      <input required type="checkbox" /> 전자문서로 받겠습니다.
+                    </label>
+                  </Form>
+                )}
+                {a.contract && (
+                  <>
+                    <Archive
+                      entry={a}
+                      path="portal"
+                      paper={(doc) =>
+                        act("requestPaper", {
+                          shift: id,
+                          document: doc.id,
+                        }).catch((e) => alert(e.message))
+                      }
+                      params={{ link, session, shift: id }}
+                      after={() => act("state")}
+                    />
+                    {!a.contract.received && (
+                      <>
+                        <p>
+                          서명본을 저장하고 내용을 확인한 뒤 수령을 확인하세요.
+                        </p>
+                        <button
+                          disabled={!!a.contract.id && !a.contract.opened}
+                          onClick={() =>
+                            act("receive", {
+                              shift: id,
+                              document: a.contract.id,
+                            }).catch((e) => alert(e.message))
+                          }
+                        >
+                          계약서 수령 확인
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </section>
+            ),
+          )}
           {info.days && (
             <section>
               <h2>2주간 희망일</h2>

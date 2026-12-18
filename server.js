@@ -1,5 +1,10 @@
 import { sheetData } from "./contract-sheet.js";
-import { sampleShift, clauseLabels } from "./domain.js";
+import {
+  sampleShift,
+  clauseLabels,
+  contractFields,
+  correctionDiff,
+} from "./domain.js";
 import { contractZip } from "./archive.js";
 import { mountSecurity } from "./management.js";
 import { kinds, renderNote, invitation } from "./messaging.js";
@@ -769,25 +774,84 @@ export function service(
         }
         break;
       }
+      case "reviewCorrection":
       case "remindSign":
       case "reissue":
       case "amend": {
         const s = schedule(),
           w = person(),
           a = entry();
-        check(
-          op === "remindSign"
-            ? a.status === "확정" &&
-                !a.absent &&
-                !a.closed &&
-                (!a.contract || a.change) &&
-                (!a.contract || a.contract.digest === b.current)
-            : (a.status === "확정" ||
-                (op === "reissue" && a.status === "취소")) &&
-                a.contract &&
-                a.contract.digest === b.current,
-          "현재 계약을 다시 확인하세요.",
-        );
+        if (op === "reviewCorrection") {
+          const request = a.correction;
+          check(
+            request &&
+              request.id === b.request &&
+              request.proposal === draft(s, a).digest &&
+              a.status === "확정" &&
+              !a.absent &&
+              (!a.contract || a.change) &&
+              b.approved === true,
+            "검토 중인 정정 요청을 다시 확인하세요.",
+          );
+          check(
+            !s.contractTemplate || roleOf(req.user) === "owner",
+            "표준 특약이 적용된 계약은 총괄 관리자만 변경할 수 있습니다.",
+          );
+          const before = contractFields(s, a);
+          check(
+            before.clauses || b.clauses === undefined,
+            "근로조건 형식을 다시 확인하세요.",
+          );
+          const after = {
+            conditions: note.min(1).parse(b.conditions),
+            clauses: before.clauses
+              ? shift.shape.clauses.unwrap().strict().parse(b.clauses)
+              : undefined,
+          };
+          const differences = correctionDiff(before, after);
+          check(
+            b.decision === (differences.length ? "edit" : "keep"),
+            "변경 내용을 다시 확인하세요.",
+          );
+          const reply = str.parse(b.reply);
+          const approval = {
+            by: req.user.name,
+            at: Date.now(),
+            requestId: request.id,
+          };
+          a.corrections ??= [];
+          a.corrections.push({
+            ...request,
+            requestedAt: request.at,
+            ...approval,
+            before,
+            after,
+            reply,
+            differences,
+          });
+          a.change = { ...after, ...approval, reason: reply };
+          delete a.correction;
+          logEvent(
+            a,
+            differences.length ? "정정안 재승인" : "기존 조건 유지 승인",
+            draft(s, a),
+          );
+          response.id = request.id;
+        } else
+          check(
+            op === "remindSign"
+              ? !a.correction &&
+                  a.status === "확정" &&
+                  !a.absent &&
+                  !a.closed &&
+                  (!a.contract || a.change) &&
+                  (!a.contract || a.contract.digest === b.current)
+              : (a.status === "확정" ||
+                  (op === "reissue" && a.status === "취소")) &&
+                  a.contract &&
+                  a.contract.digest === b.current,
+            "현재 계약을 다시 확인하세요.",
+          );
         if (op === "amend") {
           check(
             !s.contractTemplate || roleOf(req.user) === "owner",
@@ -865,11 +929,13 @@ export function service(
         }
         const url = link(w, s.id);
         const label =
-          op === "remindSign"
-            ? "미서명 요청"
-            : op === "amend"
-              ? "변경계약 서명 요청"
-              : "계약서 재교부";
+          op === "reviewCorrection"
+            ? "계약 정정 검토 완료"
+            : op === "remindSign"
+              ? "미서명 요청"
+              : op === "amend"
+                ? "변경계약 서명 요청"
+                : "계약서 재교부";
         enqueue(
           d,
           c,
@@ -1305,6 +1371,7 @@ export function service(
                 cancelled.has(a.id) ||
                 (canRelease(a) &&
                   !a.change &&
+                  !a.correction &&
                   (!a.contract || a.contract.conditions === s.conditions)),
             ),
             "개별 변경계약 또는 근태가 있는 대상자는 별도 검토하세요.",
@@ -1352,6 +1419,11 @@ export function service(
           if (cancel) {
             a.cancelled = { by: req.user.name, at: Date.now(), from: a.status };
             a.status = "취소";
+            if (a.correction) {
+              a.cancelled.correction = a.correction;
+              logEvent(a, "배정 취소로 정정 검토 종료", draft(s, a));
+              delete a.correction;
+            }
             if (a.change) {
               a.cancelled.change = a.change;
               delete a.change;
@@ -1871,6 +1943,31 @@ export function service(
       const s = get(c.shifts, scope);
       return payslip(res, w.id, c, s, w, get(s.people, w.id));
     }
+    if (op === "requestCorrection") {
+      const s = get(c.shifts, scope),
+        a = get(s.people, w.id);
+      const proposal = draft(s, a);
+      check(
+        access.verified &&
+          a.status === "확정" &&
+          !a.absent &&
+          (!a.contract || a.change) &&
+          !a.correction &&
+          b.proposal === proposal.digest,
+        "서명 대상과 정정 요청 상태를 다시 확인하세요.",
+      );
+      limit("correction" + w.id, 5);
+      a.correction = {
+        id: id(),
+        at: Date.now(),
+        proposal: proposal.digest,
+        version: proposal.version,
+        reason: str.parse(b.reason),
+      };
+      logEvent(a, "근로자 정정 요청", proposal);
+      audit(w.id, op, c.id, a.correction.id);
+      save(d);
+    }
     if (op === "requestPaper") {
       const a = get(get(c.shifts, scope).people, w.id);
       const doc = a.contract;
@@ -1914,6 +2011,7 @@ export function service(
             !a.absent &&
             (!a.contract || a.change) &&
             access.verified &&
+            !a.correction &&
             b.proposal === expected.digest &&
             b.name === w.name &&
             b.agree === true &&
@@ -2052,12 +2150,20 @@ export function service(
                 ? s.date + " · " + s.site + " · 배정 취소"
                 : terms(s)),
             proposal,
+            correction:
+              proposal && a.correction
+                ? { reason: a.correction.reason, at: a.correction.at }
+                : undefined,
+            review:
+              proposal && a.change?.requestId
+                ? {
+                    differences: a.corrections.at(-1).differences,
+                    reply: a.corrections.at(-1).reply,
+                  }
+                : undefined,
             sheet:
               proposal || (!contract && status === "요청")
-                ? sheetData(
-                    { ...s, conditions: proposal?.conditions ?? s.conditions },
-                    w.name,
-                  )
+                ? sheetData({ ...s, ...contractFields(s, a) }, w.name)
                 : undefined,
             entry: {
               status: a.absent ? "결근" : status,

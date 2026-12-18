@@ -2220,3 +2220,82 @@ test("희망 시간은 근무 전체를 포함해야 하며 자정 경계와 유
     assert.equal(available(store.read().centers[0].workers[0], s), match);
   }
 });
+
+test("계약 정정 검토 중 서명 차단, 기존 조건 유지 때도 이전 인증과 서명안 폐기", async (t) => {
+  const { store, manage, post, center } = await adminFixture(t);
+  const { adminView, permitted } = await import("./access.js");
+  const data = store.read(),
+    c = data.centers[0],
+    shift = "work",
+    worker = "w1";
+  const session = "session",
+    link = randomBytes(24).toString("hex"),
+    until = Date.now() + 600000;
+  c.workers = [
+    {
+      id: worker,
+      name: "가상",
+      phone: "01000000000",
+      days: {},
+      links: {
+        work: {
+          digest: sha256(link),
+          verified: Date.now(),
+          session: sha256(session),
+          sessionEnd: until,
+          expires: until,
+        },
+      },
+    },
+  ];
+  c.shifts = [{ ...s, id: shift, people: [{ id: worker, status: "확정" }] }];
+  store.save(data);
+  const portal = (op, b = {}, status) =>
+    post("/portal/" + op, { link, session, shift, ...b }, status);
+  const proposal = (await portal("state")).shifts[0].proposal.digest;
+  const request = { proposal, reason: "지급일 확인 요청" };
+  await portal("requestCorrection", { ...request, shift: "other" }, 400);
+  await portal("requestCorrection", { ...request, proposal: "old" }, 400);
+  await portal("requestCorrection", request);
+  await portal("requestCorrection", request, 400);
+  await portal(
+    "sign",
+    { proposal, name: "가상", agree: true, electronic: true },
+    400,
+  );
+  await manage("remindSign", { worker, shift }, 400);
+  const pending = store.read(),
+    a = pending.centers[0].shifts[0].people[0];
+  for (const role of ["dispatch", "field", "payroll"]) {
+    const user = { role, center };
+    assert.equal(permitted(user, "reviewCorrection", center), false);
+    assert.ok(
+      !JSON.stringify(adminView(pending, user)).includes(request.reason),
+    );
+  }
+  const review = {
+    shift,
+    worker,
+    request: a.correction.id,
+    approved: true,
+    decision: "keep",
+    conditions: s.conditions,
+    reply: "금요일 지급 유지",
+  };
+  await manage("reviewCorrection", { ...review, approved: false }, 400);
+  await manage("reviewCorrection", { ...review, request: "wrong" }, 400);
+  await manage("reviewCorrection", { ...review, decision: "edit" }, 400);
+  await manage("reviewCorrection", review);
+  await manage("reviewCorrection", review, 400);
+  await portal("state", {}, 400);
+  const changed = store.read(),
+    row = changed.centers[0].shifts[0];
+  const { draft } = await import("./contracts.js");
+  assert.notEqual(draft(row, row.people[0]).digest, proposal);
+  assert.equal(row.people[0].corrections[0].by, "admin");
+  assert.equal(changed.jobs.length, 1);
+  assert.ok(
+    !changed.jobs[0].body.includes(request.reason) &&
+      !changed.jobs[0].body.includes(review.reply),
+  );
+});

@@ -161,3 +161,26 @@ export const terms = (s) =>
   contractRows(s)
     .map((row) => row.join(" "))
     .join("\n");
+
+// Individual terms survive subsequent amendments without changing the shift or other workers.
+export function contractFields(s, a) {
+  return {
+    clauses: a?.change?.clauses ?? a?.contract?.clauses ?? s.clauses,
+    conditions: a?.change?.conditions ?? s.conditions,
+  };
+}
+export function correctionDiff(before, after) {
+  const labels = before.clauses ? clauseLabels : {};
+  return [
+    ...Object.entries(labels).map(([k, label]) => [
+      label,
+      before.clauses[k],
+      after.clauses[k],
+    ]),
+    [
+      before.clauses ? "추가 조건" : "근로조건",
+      before.conditions,
+      after.conditions,
+    ],
+  ].filter(([, old, next]) => old !== next);
+}

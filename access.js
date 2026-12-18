@@ -32,6 +32,7 @@ const manager = [
   "document",
   "deliverPaper",
   "amend",
+  "reviewCorrection",
   "reissue",
   "remindSign",
   "practice",

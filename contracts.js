@@ -8,14 +8,14 @@ const sheetCSS = readFileSync(
 );
 import { chromium } from "playwright-core";
 import { createHash, randomUUID } from "node:crypto";
-import { terms } from "./domain.js";
+import { terms, contractFields } from "./domain.js";
 
 export const sha256 = (value) =>
   createHash("sha256").update(value).digest("hex");
 export function draft(s, a) {
   const version = (a.previous?.length || 0) + (a.contract ? 2 : 1);
-  const conditions = a.change?.conditions ?? s.conditions;
-  const text = terms({ ...s, conditions });
+  const { conditions, clauses } = contractFields(s, a);
+  const text = terms({ ...s, conditions, clauses });
   const reason = a.change?.reason;
   const approval = a.change || s.approval;
   const previous = a.contract?.digest;
@@ -29,6 +29,7 @@ export function draft(s, a) {
       approval?.by,
       approval?.at,
       previous,
+      ...(approval?.requestId ? [approval.requestId] : []),
     ]),
   );
   return { version, conditions, text, reason, digest, previous };
@@ -59,7 +60,8 @@ export function signedDocument(s, a, w, access, mark) {
     .join("\n");
   const text = proposal.text + "\n" + evidence;
   return {
-    sheet: sheetData({ ...s, conditions: proposal.conditions }, w.name),
+    sheet: sheetData({ ...s, ...contractFields(s, a) }, w.name),
+    clauses: contractFields(s, a).clauses,
     evidence,
     id,
     version: proposal.version,
