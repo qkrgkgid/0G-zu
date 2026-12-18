@@ -60,3 +60,39 @@
     grid-column: span 2;
   }
 }
+.agreement-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 0;
+  list-style: none;
+  counter-reset: steps;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+.agreement-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.agreement-steps li:before {
+  counter-increment: steps;
+  content: counter(steps);
+  background: #daf6ee;
+  color: #00695a;
+  border-radius: 50%;
+  padding: 4px 10px;
+}
+.agreement-empty .contract-sheet {
+  text-align: left;
+  width: 100%;
+}
+@media (max-width: 760px) {
+  .agreement-steps {
+    grid-template-columns: 1fr 1fr;
+  }
+  .agreement-steps li {
+    font-size: 12px;
+  }
+}

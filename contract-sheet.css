@@ -1,0 +1,145 @@
+.contract-sheet {
+  box-sizing: border-box;
+  max-width: 780px;
+  margin: 12px auto;
+  padding: clamp(14px, 3vw, 36px);
+  color: #172f46;
+  background: white;
+  border: 1px solid #ccd8e2;
+  box-shadow: 0 5px 18px #192f4610;
+  line-height: 1.55;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  letter-spacing: 0;
+}
+.sheet-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 3px solid #173650;
+  padding-top: 10px;
+  color: #006d61;
+  font-weight: 700;
+  font-size: 12px;
+}
+.sheet-title {
+  text-align: center;
+  font-size: clamp(20px, 3vw, 26px);
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  margin: 14px 0;
+}
+.contract-sheet p {
+  margin: 0 0 14px;
+  color: inherit;
+  font-size: inherit;
+}
+.contract-sheet dl {
+  margin: 0;
+  border-top: 1px solid #889cad;
+}
+.contract-sheet dl > div {
+  display: grid;
+  grid-template-columns: 26% minmax(0, 1fr);
+  border-bottom: 1px solid #ccd8e2;
+  break-inside: avoid;
+}
+.contract-sheet dt,
+.contract-sheet dd {
+  margin: 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+}
+.contract-sheet dt {
+  font-weight: 650;
+  background: #f0f4f8;
+}
+.contract-sheet .sheet-total > * {
+  background: #e4f6f0;
+  color: #006455;
+  font-weight: 700;
+}
+.sheet-sigs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid #bccad6;
+  margin-top: 16px;
+  break-inside: avoid;
+}
+.sheet-sign {
+  padding: 12px;
+  min-height: 62px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sheet-sign + .sheet-sign {
+  border-left: 1px solid #bccad6;
+}
+.sheet-sign span {
+  color: #536779;
+  font-size: 0.9em;
+}
+.sheet-sign svg {
+  width: 95px;
+  height: 30px;
+}
+.sheet-sign em {
+  font-style: normal;
+  color: #9e3434;
+  border: 2px solid;
+  padding: 3px;
+  font-weight: bold;
+}
+.sheet-evidence {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  font-size: 11px;
+  color: #42556a;
+  margin-top: 9px;
+}
+@media screen and (max-width: 580px) {
+  .contract-sheet {
+    font-size: 13px;
+    padding: 12px;
+  }
+  .contract-sheet dt,
+  .contract-sheet dd {
+    padding: 7px 5px;
+  }
+  .sheet-sign {
+    padding: 8px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .sheet-top {
+    font-size: 11px;
+  }
+}
+@media print {
+  .contract-sheet {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    box-shadow: none;
+    font-size: 10pt;
+  }
+  .contract-sheet dt,
+  .contract-sheet dd {
+    padding: 5px 9px;
+  }
+  .sheet-title {
+    margin: 8px 0;
+  }
+  .sheet-evidence {
+    font-size: 8pt;
+  }
+  .contract-sheet dl > div {
+    break-inside: auto;
+  }
+  .contract-sheet dd {
+    orphans: 2;
+    widows: 2;
+  }
+}

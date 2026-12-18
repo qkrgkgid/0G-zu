@@ -62,45 +62,102 @@ export const day = (offset = 0) =>
     .toISOString()
     .slice(0, 10);
 export const won = (n) => n.toLocaleString("ko-KR") + "원";
+export const sampleShift = {
+  date: day(1),
+  site: "가상 물류센터",
+  employer: "예시물류",
+  signer: "김예시",
+  start: "09:00",
+  end: "18:00",
+  breaks: "12:00-13:00",
+  hourly: 13000,
+  meal: 10000,
+  fixed: 0,
+  premium: true,
+  clauses: {
+    place: "가상 물류센터 1동",
+    task: "입고 상품 검수 및 분류",
+    payday: "근무일 다음 영업일",
+    method: "근로자 본인 명의 계좌로 이체",
+    leave: "휴일 및 휴가는 관계 법령과 사업장 규정에 따름",
+  },
+  conditions: "근무 시작 전 1동 안내 데스크에서 담당자와 만납니다.",
+};
+export const clauseLabels = {
+  place: "근무 장소",
+  task: "담당 업무",
+  payday: "임금 지급일",
+  method: "지급 방법",
+  leave: "휴일·휴가",
+};
+export function contractRows(s) {
+  const p = pay(s, s),
+    t = s.contractTemplate;
+  return [
+    ["사업주", s.employer + "  ·  승인 권한자 " + s.signer],
+    ["근로일", s.date + "  ·  " + s.site],
+    ...(s.clauses
+      ? [
+          ["근무 장소", s.clauses.place],
+          ["담당 업무", s.clauses.task],
+        ]
+      : []),
+    [
+      "근로시간",
+      s.start +
+        " ~ " +
+        (s.end < s.start ? "다음 날 " : "") +
+        s.end +
+        "  ·  실근무 예정 " +
+        Math.floor(p.work / 60) +
+        "시간 " +
+        (p.work % 60) +
+        "분",
+    ],
+    ["무급 휴게", s.breaks || "없음"],
+    [
+      "임금 구성",
+      "시급 " +
+        won(s.hourly) +
+        "  ·  기본급 " +
+        won(p.base) +
+        "  ·  식대 " +
+        won(s.meal) +
+        "\n교통비 " +
+        won(s.transport || 0) +
+        "  ·  기타수당 " +
+        won(s.allowance || 0) +
+        "  ·  고정 야간수당 " +
+        won(s.fixed),
+    ],
+    [
+      "가산 기준",
+      (s.premium
+        ? "일 8시간 초과 50% 가산 · 야간(22~06시) 50%와 고정 야간수당 중 큰 금액 지급"
+        : "추가 가산 없음") +
+        (s.holiday
+          ? s.premium
+            ? "\n휴일 근무 · 실근무 전체 50% 추가 가산"
+            : "\n휴일 근무 · 가산 미적용"
+          : ""),
+    ],
+    ["예상 일급", won(p.total) + "  ·  공제 전, 실제 근태에 따라 정산"],
+    ...(s.clauses
+      ? Object.entries(clauseLabels)
+          .slice(2)
+          .map(([k, label]) => [label, s.clauses[k]])
+      : []),
+    [s.clauses ? "추가 조건" : "근로조건", s.conditions],
+    ...(t
+      ? [
+          ["센터 특약", "제" + t.version + "판 · " + t.body],
+          ...(t.seal ? [["전자직인 문구", t.seal]] : []),
+          ...(t.markHash ? [["사업주 손서명 SHA-256", t.markHash]] : []),
+        ]
+      : []),
+  ];
+}
 export const terms = (s) =>
-  [
-    s.date + " · " + s.site,
-    s.start + " ~ " + s.end + " / 휴게 " + (s.breaks || "없음"),
-    "시급 " +
-      won(s.hourly) +
-      " · 식대 " +
-      won(s.meal) +
-      " · 고정 야간수당 " +
-      won(s.fixed),
-    ...(s.transport || s.allowance
-      ? [
-          "교통비 " +
-            won(s.transport || 0) +
-            " · 기타수당 " +
-            won(s.allowance || 0),
-        ]
-      : []),
-    s.premium
-      ? "일 8시간 초과 50% 가산 · 야간(22~06시) 50%와 고정 야간수당 중 큰 금액 지급"
-      : "추가 가산 없음",
-    ...(s.holiday
-      ? [
-          s.premium
-            ? "휴일 근무 · 실근무 전체 50% 추가 가산"
-            : "휴일 근무 · 가산 미적용",
-        ]
-      : []),
-    "예상 일급 " + won(pay(s, s).total),
-    s.employer + " / " + s.signer,
-    s.conditions,
-    ...(s.contractTemplate
-      ? [
-          "센터 표준 특약 · 제" + s.contractTemplate.version + "판",
-          s.contractTemplate.body,
-          s.contractTemplate.seal &&
-            "전자직인 문구 · " + s.contractTemplate.seal,
-          s.contractTemplate.markHash &&
-            "사업주 손서명 SHA-256 · " + s.contractTemplate.markHash,
-        ].filter(Boolean)
-      : []),
-  ].join("\n");
+  contractRows(s)
+    .map((row) => row.join(" "))
+    .join("\n");

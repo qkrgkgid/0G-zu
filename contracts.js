@@ -1,3 +1,11 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { ContractSheet, sheetData } from "./contract-sheet.js";
+const sheetCSS = readFileSync(
+  new URL("./contract-sheet.css", import.meta.url),
+  "utf8",
+);
 import { chromium } from "playwright-core";
 import { createHash, randomUUID } from "node:crypto";
 import { terms } from "./domain.js";
@@ -31,11 +39,11 @@ export function signedDocument(s, a, w, access, mark) {
   const signed = Date.now(),
     id = randomUUID();
   const approval = a.change || s.approval;
-  const text = [
+  const evidence = [
     "문서 번호 " + id + "  ·  제" + proposal.version + "판",
     proposal.previous && "직전 서명본 SHA-256  " + proposal.previous,
     proposal.reason && "변경 사유  " + proposal.reason,
-    proposal.text,
+
     approval
       ? "사업주 측 승인 계정  " +
         approval.by +
@@ -49,7 +57,10 @@ export function signedDocument(s, a, w, access, mark) {
   ]
     .filter(Boolean)
     .join("\n");
+  const text = proposal.text + "\n" + evidence;
   return {
+    sheet: sheetData({ ...s, conditions: proposal.conditions }, w.name),
+    evidence,
     id,
     version: proposal.version,
     conditions: proposal.conditions,
@@ -74,52 +85,35 @@ export async function renderPdf(doc, title = "일용 근로계약서") {
       executablePath: process.env.CHROME || "/usr/bin/chromium",
     });
     const page = await browser.newPage({ offline: true });
+    const body = doc.sheet
+      ? renderToStaticMarkup(
+          createElement(ContractSheet, {
+            sheet: doc.sheet,
+            stage: doc.signed
+              ? "전자서명 완료 · 제" + doc.version + "판"
+              : "모의 계약 · 연습용",
+            evidence: doc.evidence,
+            digest: doc.digest,
+            workerMark: doc.workerMark,
+            employerMark: doc.employerMark,
+            seal: doc.seal,
+          }),
+        )
+      : renderToStaticMarkup(
+          createElement(
+            "main",
+            null,
+            createElement("h1", null, title),
+            createElement("pre", null, doc.text),
+            createElement("footer", null, "본문 SHA-256 · " + doc.digest),
+          ),
+        );
     await page.setContent(`<!doctype html><html lang="ko"><meta charset="utf-8">
- <style>
- @page{size:A4;margin:20mm}
- body{font:11pt/1.8 "Noto Sans CJK KR",sans-serif;color:#152b43}
- h1{border-top:5px solid #007d6c;padding-top:16px;font-size:22pt}
- pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
- footer{border-top:1px solid #ccd6de;padding-top:10px;overflow-wrap:anywhere;font-size:9pt}
- </style><h1>일용 근로계약서</h1><pre></pre><footer></footer></html>`);
-    await page.evaluate(
-      ({ text, digest, title, workerMark, employerMark, seal }) => {
-        document.querySelector("h1").textContent = title;
-        document.querySelector("pre").textContent = text;
-        const footer = document.querySelector("footer");
-        for (const [label, paths] of [
-          ["사업주", employerMark],
-          ["근로자", workerMark],
-        ]) {
-          if (!paths && !(label === "사업주" && seal)) continue;
-          const canvas = document.createElement("canvas");
-          canvas.width = 640;
-          canvas.height = 120;
-          canvas.style.width = "320px";
-          canvas.style.display = "block";
-          const ctx = canvas.getContext("2d");
-          ctx.font = "22px sans-serif";
-          ctx.fillText(label, 0, 65);
-          ctx.lineWidth = 3;
-          ctx.lineCap = "round";
-          for (const path of paths || []) {
-            ctx.beginPath();
-            for (const [x, y] of path) ctx.lineTo(x + 90, y + 4);
-            ctx.stroke();
-          }
-          if (label === "사업주" && seal) {
-            ctx.strokeStyle = ctx.fillStyle = "#af2525";
-            ctx.strokeRect(500, 8, 130, 104);
-            ctx.fillText("전자직인", 523, 46);
-            ctx.fillText(seal, 508, 85, 114);
-          }
-          footer.before(canvas);
-        }
-        document.querySelector("footer").textContent =
-          "본문 SHA-256 · " + digest + "\n";
-      },
-      { ...doc, title },
-    );
+    <style>@page{size:A4;margin:15mm}body{margin:0;font:11pt/1.8 "Noto Sans CJK KR",sans-serif;color:#152b43}
+    h1{border-top:5px solid #007d6c;padding-top:16px;font-size:22pt}
+    pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+    footer{border-top:1px solid #ccd6de;padding-top:10px;overflow-wrap:anywhere;font-size:9pt}
+    ${sheetCSS}</style><body>${body}</body></html>`);
     return await page.pdf({ preferCSSPageSize: true, printBackground: true });
   } catch {
     throw Error("PDF 생성 실패 · 서버 설정을 확인하세요.");

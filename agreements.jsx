@@ -1,5 +1,6 @@
 import React, { useState, useRef } from "react";
-import { terms } from "./domain.js";
+import { ContractSheet, sheetData } from "./contract-sheet.js";
+import { sampleShift } from "./domain.js";
 import { rosterVersion } from "./roster.js";
 import "./agreements.css";
 
@@ -106,6 +107,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
     [date, pick] = useState(""),
     [filter, select] = useState(""),
     [modal, open] = useState("");
+  const [practice, choose] = useState("");
   const t = c.contractTemplate;
   const workers = new Map(c.workers.map((w) => [w.id, w.name]));
   const rows = c.shifts
@@ -162,9 +164,24 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               표준 특약 및 직인
             </button>
           )}
-          <button onClick={() => open("모의 계약")}>모의 계약</button>
+          <button
+            className="ghost"
+            onClick={() => {
+              choose("");
+              open("모의 계약");
+            }}
+          >
+            모의 계약
+          </button>
+          <button onClick={() => action("근무조 등록")}>계약서 작성</button>
         </div>
       </header>
+      <ol className="agreement-steps">
+        <li>계약 조건 작성</li>
+        <li>대상자 배정·출근 요청</li>
+        <li>본인 인증·서명</li>
+        <li>사본 교부·수령 확인</li>
+      </ol>
       <section>
         <header>
           <h2>계약 현황 · {shown.length}건</h2>
@@ -220,17 +237,18 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             <h3>
               {c.shifts.length
                 ? "일치하는 계약이 없습니다"
-                : "등록한 근무조가 없습니다"}
+                : "첫 계약서를 작성해 보세요"}
             </h3>
             {!c.shifts.length && (
               <>
                 <p>
-                  근무조에 입력한 근로조건으로 계약서가 만들어집니다. 출근 수락
-                  후 서명할 수 있습니다.
+                  아래는 작성 예시입니다. 계약서 작성에서 근무조를 등록하거나
+                  모의 계약에서 서명과 PDF 저장을 연습하세요.
                 </p>
-                <button onClick={() => action("근무조 등록")}>
-                  근무조 등록
-                </button>
+                <ContractSheet
+                  sheet={sheetData(sampleShift, "홍길동")}
+                  stage="양식 예시 · 가상 정보"
+                />
               </>
             )}
           </div>
@@ -292,15 +310,26 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               </div>
             </div>
             <details>
-              <summary>계약 내용 및 이력</summary>
-              <pre>
-                {a?.contract && !a.change
-                  ? a.contract.text
-                  : terms({
-                      ...s,
-                      conditions: a?.change?.conditions ?? s.conditions,
-                    })}
-              </pre>
+              <summary>계약서 보기 · 변경 이력</summary>
+              {a?.contract && !a.change ? (
+                a.contract.sheet ? (
+                  <ContractSheet
+                    sheet={a.contract.sheet}
+                    stage={"서명 완료 · 제" + a.contract.version + "판"}
+                    evidence={a.contract.evidence}
+                  />
+                ) : (
+                  <pre>{a.contract.text}</pre>
+                )
+              ) : (
+                <ContractSheet
+                  sheet={sheetData(
+                    { ...s, conditions: a?.change?.conditions ?? s.conditions },
+                    a ? name : undefined,
+                  )}
+                  stage={a?.change ? "변경안 · 미서명" : state}
+                />
+              )}
               {a?.cancelled && (
                 <p>
                   배정 취소 · {a.cancelled.by} ·{" "}
@@ -330,7 +359,10 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                 t.version !== s.contractTemplate?.version && (
                   <details>
                     <summary>표준 특약 제{t.version}판 적용</summary>
-                    <pre>{terms({ ...s, contractTemplate: t })}</pre>
+                    <ContractSheet
+                      sheet={sheetData({ ...s, contractTemplate: t })}
+                      stage="특약 적용 전 검토"
+                    />
                     {s.employer === t.employer && s.signer === t.signer ? (
                       <Form
                         label="이 근무조에 적용"
@@ -379,7 +411,11 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               </p>
               <label>
                 계약 조건
-                <select name="shift">
+                <select
+                  name="shift"
+                  value={practice}
+                  onChange={(e) => choose(e.target.value)}
+                >
                   <option value="">
                     예시 · 분류 업무 · 09시~18시 · 시급 13,000원
                   </option>
@@ -390,6 +426,13 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                   ))}
                 </select>
               </label>
+              <ContractSheet
+                sheet={sheetData(
+                  c.shifts.find((s) => s.id === practice) || sampleShift,
+                  "홍길동",
+                )}
+                stage="모의 계약 · 연습용"
+              />
               <Signature />
             </Form>
           ) : modal === "서명본 일괄 저장" ? (

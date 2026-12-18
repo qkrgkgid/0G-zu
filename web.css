@@ -709,3 +709,80 @@ details summary {
   background: #edf5ff;
   white-space: nowrap;
 }
+.veil > section:has(.shift-editor) {
+  width: min(1220px, 100%);
+  min-width: 0;
+}
+.veil:has(.shift-editor) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.shift-editor {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 24px;
+}
+.editor-fields,
+.editor-preview {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.editor-fields h3 {
+  margin-top: 12px;
+}
+.editor-preview {
+  padding: 16px;
+  background: #f1f5f8;
+  border-radius: 12px;
+  position: sticky;
+  top: 0;
+  max-height: 76dvh;
+  overflow: auto;
+}
+.editor-preview .contract-sheet {
+  margin: 0;
+  width: 100%;
+}
+.editor-preview button {
+  width: 100%;
+}
+@media (max-width: 840px) {
+  .shift-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor-preview {
+    position: static;
+    max-height: none;
+    padding: 8px;
+  }
+  .editor-fields input {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .editor-fields .two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.mobile-jump {
+  display: none;
+}
+.editor-fields input[type="date"] {
+  display: block;
+  width: 100%;
+}
+@media (min-width: 841px) {
+  .editor-preview {
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    max-height: 75dvh;
+    gap: 10px;
+  }
+  .preview-page {
+    overflow: auto;
+    min-height: 120px;
+  }
+}
+@media (max-width: 840px) {
+  .mobile-jump {
+    display: block;
+  }
+}

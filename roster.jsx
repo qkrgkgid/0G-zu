@@ -102,7 +102,9 @@ export function Revision({ s, c, run, archive, jobs }) {
           </label>
         ))}
         <label>
-          공통 근무조건
+          {s.clauses
+            ? "공통 추가 조건 · 기본 계약 항목은 유지됩니다"
+            : "공통 근무조건"}
           <textarea
             required
             maxLength={1000}

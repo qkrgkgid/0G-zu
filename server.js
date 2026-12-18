@@ -1,3 +1,5 @@
+import { sheetData } from "./contract-sheet.js";
+import { sampleShift, clauseLabels } from "./domain.js";
 import { contractZip } from "./archive.js";
 import { mountSecurity } from "./management.js";
 import { kinds, renderNote, invitation } from "./messaging.js";
@@ -103,6 +105,13 @@ const shift = hours.merge(rates).extend({
   employer: str,
   signer: str,
   conditions: note.min(1),
+  clauses: z
+    .object(
+      Object.fromEntries(
+        Object.keys(clauseLabels).map((key) => [key, note.min(1).max(240)]),
+      ),
+    )
+    .optional(),
 });
 const worker = z.object({
   name: str,
@@ -665,19 +674,17 @@ export function service(
       case "practice": {
         limit("practice" + req.user.name, 5);
         const mark = signature.optional().parse(b.mark);
-        const text = [
-          "모의 계약 · 실제 계약 및 본인 인증 아님",
-          b.shift
-            ? terms(schedule())
-            : "가상센터 · 분류 업무 · 09:00 ~ 18:00 · 휴게 12:00 ~ 13:00\n시급 13,000원 · 식대 10,000원 · 금요일 지급",
-          "근로자 · 연습용 홍길동",
-        ].join("\n");
+        const practice = b.shift ? schedule() : sampleShift;
+        const sheet = sheetData(practice, "홍길동");
+        const evidence =
+          "모의 계약 · 실제 계약 및 본인 인증 아님 · 가상 근로자 홍길동";
+        const text = terms(practice) + "\n" + evidence;
         const key = Symbol();
         check(rendering.size < 2, "PDF 생성 중입니다.");
         rendering.add(key);
         try {
           const bytes = await renderPdf(
-            { text, digest: sha256(text), workerMark: mark },
+            { sheet, evidence, text, digest: sha256(text), workerMark: mark },
             "연습용 · 서명 시험",
           );
           return res.attachment("practice.pdf").send(bytes);
@@ -2045,6 +2052,13 @@ export function service(
                 ? s.date + " · " + s.site + " · 배정 취소"
                 : terms(s)),
             proposal,
+            sheet:
+              proposal || (!contract && status === "요청")
+                ? sheetData(
+                    { ...s, conditions: proposal?.conditions ?? s.conditions },
+                    w.name,
+                  )
+                : undefined,
             entry: {
               status: a.absent ? "결근" : status,
               checkin: a.checkin,

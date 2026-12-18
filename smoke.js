@@ -66,6 +66,16 @@ try {
     await pad.locator("polyline").waitFor({ state: "attached" });
   }
   await button("전자계약");
+  await admin.setViewportSize({ width: 375, height: 820 });
+  await button("계약서 작성");
+  await admin.locator(".editor-preview .contract-sheet").waitFor();
+  assert.ok(
+    await admin
+      .locator(".veil section")
+      .evaluate((e) => e.scrollWidth <= e.clientWidth),
+  );
+  await button("닫기");
+  await admin.setViewportSize({ width: 1280, height: 850 });
   await button("모의 계약");
   await draw(admin);
   const practice = admin.waitForEvent("download");
@@ -149,19 +159,25 @@ try {
     site: "분류 1동",
     employer: "일터",
     signer: "테스트",
-    conditions: "금요일 지급",
+    conditions: "안전화 착용",
+    place: "1동 정문",
+    task: "상품 분류",
+    payday: "금요일 지급",
+    method: "계좌 이체",
+    leave: "취업규칙에 따름",
     start: "15:00",
     end: "02:00",
     breaks: "19:00-20:00",
   });
+  await admin.locator(".editor-preview").getByText("금요일 지급").waitFor();
   await admin
     .getByRole("dialog")
     .locator("input[type=checkbox]")
     .last()
     .check();
-  await click(admin.getByRole("dialog"), "저장");
+  await click(admin.getByRole("dialog"), "근무조 및 계약 조건 저장");
   await button("전자계약");
-  await admin.getByText("계약 내용 및 이력").click();
+  await admin.getByText("계약서 보기 · 변경 이력").click();
   await admin.getByText("표준 특약 제1판 적용").click();
   await admin.locator("main input[type=checkbox]").check();
   await fill(admin.locator("main"), { password });
@@ -188,6 +204,17 @@ try {
   await fill(mobile, { code: (await phone("claim")).body.match(/\d{6}/)[0] });
   await click(mobile, "인증하기");
   await click(mobile, "출근 수락");
+  const sheet = mobile.locator(".contract-sheet");
+  for (const value of [
+    "금요일 지급",
+    "1동 정문",
+    "상품 분류",
+    "계좌 이체",
+    "김일터",
+    "다음 날 02:00",
+    "179,000원",
+  ])
+    assert.ok((await sheet.innerText()).includes(value), value);
   await fill(mobile, { name: "김일터" });
   for (const el of await mobile.locator("input[type=checkbox]").all())
     await el.check();
@@ -211,6 +238,22 @@ try {
   await admin.locator('select[aria-label="계약 상태"]').selectOption("");
   await admin.getByText("종이 교부 기록 완료").waitFor();
   const doc = store.read().centers[0].shifts[0].people[0].contract;
+  const pdfText = execFileSync("pdftotext", ["-", "-"], {
+    input: store.document(doc),
+  })
+    .toString()
+    .replace(/\s/g, "");
+  for (const value of [
+    "금요일지급",
+    "1동정문",
+    "상품분류",
+    "계좌이체",
+    "김일터",
+    "다음날02:00",
+    "179,000원",
+    "보호장구제공",
+  ])
+    assert.ok(pdfText.includes(value), value);
   assert.match(doc.text, /사업주 손서명 SHA-256/);
   assert.match(doc.text, /근로자 손서명 SHA-256/);
   await button("서명본 ZIP · 1건 / 최대 20건");

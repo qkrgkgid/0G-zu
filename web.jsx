@@ -39,7 +39,9 @@ import {
   Download,
   Clock3,
 } from "lucide-react";
-import { day, won, terms } from "./domain.js";
+import { ContractSheet, sheetData } from "./contract-sheet.js";
+import "./contract-sheet.css";
+import { day, won, clauseLabels } from "./domain.js";
 import "./web.css";
 import { Agreements, Signature } from "./agreements.jsx";
 
@@ -362,6 +364,205 @@ function RatePicker({ center }) {
   );
 }
 
+function ShiftEditor({ c, date, run, pick }) {
+  const [preview, setPreview] = state(null);
+  const [approval, approve] = state(false);
+  const [busy, lock] = state(false);
+  const [error, warn] = state("");
+  function values(v) {
+    const trimmed = Object.fromEntries(
+      Object.entries(v).map(([key, val]) => [key, val.trim()]),
+    );
+    return {
+      ...asRates(trimmed),
+      operator: trimmed.operator || trimmed.employer,
+      count: +v.count,
+      clauses: Object.fromEntries(
+        Object.keys(clauseLabels).map((key) => [key, trimmed[key]]),
+      ),
+      conditions: trimmed.conditions || "별도 추가 조건 없음",
+    };
+  }
+  const ref = React.useRef(null);
+  function update() {
+    const form = ref.current;
+    if (!form) return;
+    const s = values(Object.fromEntries(new FormData(form)));
+    const empty = "작성 전";
+    try {
+      const sheet = sheetData({
+        ...s,
+        site: s.site || empty,
+        employer: s.employer || empty,
+        signer: s.signer || empty,
+        clauses: Object.fromEntries(
+          Object.entries(s.clauses).map(([k, v]) => [k, v || empty]),
+        ),
+      });
+      setPreview(sheet);
+      warn("");
+    } catch (e) {
+      warn(e.message);
+      setPreview(null);
+    }
+  }
+  effect(update, []);
+  return (
+    <form
+      className="shift-editor"
+      ref={ref}
+      onChange={(e) => {
+        if (e.target.name === "approve") return;
+        approve(false);
+        requestAnimationFrame(update);
+      }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const s = values(Object.fromEntries(new FormData(e.currentTarget)));
+        if (
+          !approval ||
+          !preview ||
+          JSON.stringify(sheetData(s)) !== JSON.stringify(preview)
+        ) {
+          update();
+          approve(false);
+          alert("미리보기 내용을 확인한 후 다시 승인하세요.");
+          return;
+        }
+        if (busy) return;
+        lock(true);
+        try {
+          if (
+            await run(
+              "shift",
+              s,
+              "근무조를 등록했습니다. 후보자 및 응답 보기에서 출근 요청을 보낼 수 있습니다.",
+            )
+          )
+            pick(s.date);
+        } finally {
+          lock(false);
+        }
+      }}
+    >
+      <div className="editor-fields">
+        <button
+          type="button"
+          className="ghost mobile-jump"
+          onClick={() =>
+            ref.current.querySelector(".editor-preview").scrollIntoView()
+          }
+        >
+          계약서 미리보기로 이동 ↓
+        </button>
+        <h3>1. 근무조와 계약 당사자</h3>
+        <div className="two">
+          <Field name="date" type="date" title="근무일" value={date} />
+          <Field
+            name="count"
+            title="필요 인원"
+            type="number"
+            min="1"
+            max="500"
+            value={1}
+          />
+        </div>
+        <Field
+          name="site"
+          title="현장 이름"
+          placeholder="예) 동탄 물류센터 1동"
+        />
+        <Field
+          name="operator"
+          title="운영사 (생략 시 사업주)"
+          list="clients"
+          optional
+        />
+        <datalist id="clients">
+          {c.clients?.map((x) => (
+            <option key={x.id} value={x.name} />
+          ))}
+        </datalist>
+        <div className="two">
+          <Field name="employer" title="실제 고용 사업주" />
+          <Field name="signer" title="승인 권한자 성명" />
+        </div>
+        <Field
+          name="place"
+          title="근무 장소"
+          maxLength={240}
+          placeholder="주소와 집합 위치"
+        />
+        <Field
+          name="task"
+          title="담당 업무"
+          maxLength={240}
+          placeholder="예) 상품 분류 및 포장"
+        />
+        <h3>2. 근로시간과 임금</h3>
+        <Hours />
+        <RatePicker center={c} />
+        <h3>3. 지급 조건과 휴일</h3>
+        <Field
+          name="payday"
+          title="임금 지급일"
+          maxLength={240}
+          placeholder="예) 근무일 다음 영업일"
+        />
+        <Field
+          name="method"
+          title="지급 방법"
+          maxLength={240}
+          placeholder="예) 본인 명의 계좌 입금"
+        />
+        <Field
+          name="leave"
+          title="휴일·휴가"
+          maxLength={240}
+          placeholder="사업장 적용 기준 입력"
+        />
+        <label>
+          추가 조건 (선택)
+          <textarea name="conditions" maxLength={1000} />
+        </label>
+      </div>
+      <div className="editor-preview">
+        <strong>4. 계약서 미리보기</strong>
+        <small>
+          근로자 성명은 배정 후 표시됩니다. 저장해도 문자는 발송되지 않습니다.
+        </small>
+        <div className="preview-page">
+          {preview ? (
+            <ContractSheet sheet={preview} stage="작성 중 · 미서명" />
+          ) : (
+            <p role="alert">{error}</p>
+          )}
+        </div>
+        <button
+          type="button"
+          className="ghost mobile-jump"
+          onClick={() => ref.current.scrollIntoView()}
+        >
+          입력란으로 이동 ↑
+        </button>
+        <label>
+          <input
+            type="checkbox"
+            name="approve"
+            required
+            checked={approval}
+            onChange={(e) => approve(e.target.checked)}
+          />
+          권한자로서 계약 내용을 검토하고 승인합니다.
+        </label>
+        <button disabled={!preview || busy}>
+          {busy ? "저장 중…" : "근무조 및 계약 조건 저장"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function PayButton({ path = "admin", params }) {
   return (
     <button
@@ -536,7 +737,18 @@ function ContractRecord({ doc, paper, current = false, ...props }) {
   return (
     <article>
       <h3>서명본 · 제{doc.version || 1}판</h3>
-      <pre>{doc.text}</pre>
+      {doc.sheet ? (
+        <>
+          <ContractSheet
+            sheet={doc.sheet}
+            stage={"서명 완료 · 제" + doc.version + "판"}
+            evidence={doc.evidence}
+          />
+          <small>손서명과 직인은 아래 PDF 원본에서 확인하세요.</small>
+        </>
+      ) : (
+        <pre>{doc.text}</pre>
+      )}
       {doc.pdfHash && (
         <details>
           <summary>검증 정보</summary>
@@ -1748,9 +1960,11 @@ function Admin() {
       {modal && (!modal.shift || s) && (!modal.worker || w) && (
         <Box
           title={
-            modal.kind === "근태 입력" && (payroll || a?.closed)
-              ? "근태 상세"
-              : modal.kind
+            modal.kind === "근무조 등록"
+              ? "근무조 등록 · 계약서 작성"
+              : modal.kind === "근태 입력" && (payroll || a?.closed)
+                ? "근태 상세"
+                : modal.kind
           }
           close={close}
         >
@@ -2081,49 +2295,7 @@ function Admin() {
             />
           )}
           {modal.kind === "근무조 등록" && (
-            <Form
-              submit={(v) =>
-                run("shift", {
-                  ...asRates(v),
-                  operator: v.operator || v.employer,
-                  count: +v.count,
-                  date,
-                })
-              }
-            >
-              <h3>{dateLabel(date)}</h3>
-              <Field
-                name="operator"
-                title="운영사 (생략 시 사업주)"
-                list="clients"
-                optional
-              />
-              <datalist id="clients">
-                {c.clients?.map((x) => (
-                  <option key={x.id} value={x.name} />
-                ))}
-              </datalist>
-              <Field name="site" title="현장 · 직무" />
-              <Field
-                name="count"
-                title="필요 인원"
-                type="number"
-                min="1"
-                value={1}
-              />
-              <Hours />
-              <RatePicker center={c} />
-              <Field name="employer" title="실제 고용 사업주" />
-              <Field name="signer" title="승인 권한자 성명" />
-              <label>
-                근로조건 전문 · 지급일, 지급 방법, 휴일, 휴가, 집합 장소 등
-                <textarea required name="conditions" />
-              </label>
-              <label>
-                <input required type="checkbox" /> 권한자로서 위 근로조건을
-                승인합니다.
-              </label>
-            </Form>
+            <ShiftEditor c={c} date={date} run={run} pick={pick} />
           )}
           {modal.kind === "배정 변경" && (
             <Revision
@@ -2139,11 +2311,16 @@ function Admin() {
               <h3>
                 {c.name} · {s.site}
               </h3>
-              <pre>
-                {dispatch
-                  ? s.site + " · " + s.date + " " + s.start + " ~ " + s.end
-                  : terms(s)}
-              </pre>
+              {dispatch ? (
+                <pre>
+                  {s.site + " · " + s.date + " " + s.start + " ~ " + s.end}
+                </pre>
+              ) : (
+                <details>
+                  <summary>발송 전 계약서 미리보기</summary>
+                  <ContractSheet sheet={sheetData(s)} />
+                </details>
+              )}
               <Candidates
                 c={c}
                 s={s}
@@ -2324,7 +2501,9 @@ function Admin() {
                       </p>
                       <Field title="변경 사유" name="reason" maxLength={100} />
                       <label>
-                        변경 후 조건 전문
+                        {s.clauses
+                          ? "변경할 추가 조건 · 지급일과 지급 방법 등 기본 항목은 유지됩니다"
+                          : "변경 후 조건 전문"}
                         <textarea
                           name="conditions"
                           required
@@ -2422,7 +2601,7 @@ function Portal() {
           <h2>
             {info.center} · {info.name}님
           </h2>
-          {info.shifts.map(({ id, text, proposal, entry: a }) => (
+          {info.shifts.map(({ id, text, sheet, proposal, entry: a }) => (
             <section key={id}>
               <h3>근무 안내 · {a.status}</h3>
               {a.status === "취소" && (
@@ -2467,7 +2646,19 @@ function Portal() {
                   </p>
                 </>
               )}
-              {(!a.contract || proposal) && <pre>{text}</pre>}
+              {(!a.contract || proposal) &&
+                (sheet ? (
+                  <ContractSheet
+                    sheet={sheet}
+                    stage={
+                      proposal
+                        ? "서명 전 · 제" + proposal.version + "판"
+                        : "수락 전"
+                    }
+                  />
+                ) : (
+                  <pre>{text}</pre>
+                ))}
               {a.status === "요청" && (
                 <div className="actions">
                   {["accept", "decline"].map((op) => (
