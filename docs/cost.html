@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>일터 · 로컬 서버 운영비 계산기</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f1f5f7;
+      color: #153142;
+      font:
+        16px/1.55 system-ui,
+        sans-serif;
+      word-break: keep-all;
+    }
+    main {
+      max-width: 1060px;
+      margin: auto;
+      padding: 32px 18px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0 0 12px;
+    }
+    h1 {
+      font-size: 28px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    header b {
+      color: #007462;
+    }
+    article {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    section,
+    aside {
+      padding: 22px;
+      background: white;
+      border-radius: 16px;
+      margin: 14px 0;
+    }
+    section {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    section h2,
+    section small {
+      grid-column: 1/-1;
+    }
+    label,
+    small {
+      font-size: 14px;
+      color: #415c6c;
+    }
+    input,
+    button {
+      font: inherit;
+      border: 1px solid #bacdd5;
+      background: white;
+      border-radius: 8px;
+      padding: 9px;
+      color: #183e4e;
+    }
+    input {
+      width: 100%;
+      display: block;
+      margin-top: 4px;
+      font-size: 16px;
+    }
+    button {
+      cursor: pointer;
+      margin: 4px 4px 0 0;
+    }
+    button:hover {
+      background: #ddf3ef;
+    }
+    .total {
+      background: #103a42;
+      color: white;
+    }
+    .total strong {
+      display: block;
+      color: #87ebcd;
+      font-size: 32px;
+    }
+    .line {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 0;
+      border-bottom: 1px solid #d9e3e8;
+    }
+    .line b {
+      text-align: right;
+    }
+    .warn {
+      color: #913900;
+      background: #fff4e2;
+      padding: 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      margin: 12px 0;
+    }
+    footer {
+      font-size: 14px;
+      color: #415c6c;
+    }
+    form,
+    div,
+    label {
+      min-width: 0;
+    }
+    @media (max-width: 760px) {
+      article {
+        display: flex;
+        flex-direction: column-reverse;
+        gap: 0;
+      }
+      main {
+        padding: 16px 12px;
+      }
+      section,
+      aside {
+        padding: 15px;
+      }
+      section {
+        gap: 10px;
+      }
+      .line {
+        font-size: 14px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <b>일터 / 운영 계획</b>
+      <h1>로컬 서버 운영비 계산기</h1>
+      <p>
+        기본값은 견적용 가정입니다. 실제 계약 요금으로 변경하세요. 입력값은
+        저장하거나 전송하지 않습니다.
+      </p>
+      <button type="button" data-plan="1,20">1센터 시험</button>
+      <button type="button" data-plan="3,30">3센터 운영</button>
+      <button type="button" data-plan="5,50">5센터 운영</button>
+      <button type="reset" form="cost">초기화</button>
+    </header>
+    <article>
+      <form id="cost"></form>
+      <div id="summary" aria-live="polite"></div>
+    </article>
+    <footer>
+      센터들은 서버 한 대를 공유합니다. 동일 기기를 여러 센터에 동시 연결할 수
+      없습니다. 단말 구매는 첫해 합계에 한 번만 반영합니다. 통신사 자동 발송
+      허용 여부, 분할 문자 과금, 백업 전송·요청 비용, 관리 인건비는 별도로
+      확인하세요. 첫해 이후에는 누적 데이터로 다시 계산하세요.
+    </footer>
+  </main>
+  <script>
+    const form = document.querySelector("form"),
+      output = document.querySelector("#summary");
+    const groups = [
+      [
+        "센터와 발송폰",
+        [
+          ["centers", "센터 수", 1, 1, 100],
+          ["people", "센터당 하루 계약 건", 20, 0, 10000],
+          ["days", "월 근무일", 22, 1, 31],
+          ["sms", "계약당 문자 인계 건", 5, 0, 100],
+          ["line", "센터당 월 추가 통신비 (원)", 0, 0, 10000000],
+          ["device", "센터당 단말 구입비 (원)", 0, 0, 10000000],
+        ],
+        "기존 폰과 허용된 요금제를 사용하면 추가 비용을 0원으로 둘 수 있습니다. 기존 PC와 인터넷 회선을 사용하며, 센터 수를 바꿔도 서버는 한 대입니다.",
+      ],
+      [
+        "서버와 도메인",
+        [
+          ["watts", "평균 추가 전력 (W)", 15, 0, 10000, 0.1],
+          ["kwh", "전기 단가 (원/kWh)", 200, 0, 10000, 0.1],
+          ["hardware", "PC·UPS 등 구입비 (원)", 0, 0, 100000000],
+          ["disk", "서버 디스크 (GB)", 256, 1, 100000],
+          ["fx", "환율 (원/달러)", 1500, 1, 100000],
+          ["vat", "달러 요금 부가세 (%)", 10, 0, 100, 0.1],
+          ["domain", "연간 도메인 (원)", 0, 0, 10000000],
+          ["other", "기타 월 비용 (원)", 0, 0, 100000000],
+        ],
+        "원화 입력값은 세금 포함입니다. 무료 DDNS와 HTTPS를 가정합니다. 회선 추가 요금은 기타 월 비용에 입력하세요. 전기는 365일 24시간 기준입니다.",
+      ],
+      [
+        "계약서와 백업",
+        [
+          ["kb", "계약당 DB 증가량 (KB)", 250, 1, 100000],
+          ["base", "현재 DB (GB)", 0, 0, 100000, 0.01],
+          ["local", "로컬 보관본 수", 2, 0, 365],
+          ["remote", "원격 보관본 수", 7, 1, 365],
+          ["rate", "원격 GB당 월 달러", 0.03, 0, 100, 0.001],
+          ["minimum", "원격 월 최소 달러", 1, 0, 10000, 0.01],
+        ],
+        "각 월말 DB 용량을 기준으로 전체 사본을 계산합니다. 원격 월 요금은 최소액과 사용량 요금 중 큰 값입니다.",
+      ],
+    ];
+    for (const [title, fields, help] of groups) {
+      const section = document.createElement("section");
+      section.innerHTML =
+        "<h2>" +
+        title +
+        "</h2>" +
+        fields
+          .map(
+            ([id, text, value, min, max, step = 1]) =>
+              "<label>" +
+              text +
+              '<input required type="number" name="' +
+              id +
+              '" min="' +
+              min +
+              '" max="' +
+              max +
+              '" step="' +
+              step +
+              '" value="' +
+              value +
+              '"></label>',
+          )
+          .join("") +
+        "<small>" +
+        help +
+        "</small>";
+      form.append(section);
+    }
+    const won = (n) => Math.round(n).toLocaleString("ko-KR") + "원",
+      gb = (n) => n.toFixed(2) + " GB";
+    const row = (text, value) =>
+      '<div class="line"><span>' + text + "</span><b>" + value + "</b></div>";
+    function calculate() {
+      if (!form.checkValidity()) {
+        output.innerHTML =
+          '<p class="warn">입력값의 단위와 범위를 확인하세요.</p>';
+        return;
+      }
+      const x = Object.fromEntries(
+        [...new FormData(form)].map(([k, v]) => [k, Number(v)]),
+      );
+      const growth = (x.centers * x.people * x.days * x.kb) / 1e6,
+        end = x.base + growth * 12;
+      const fx = x.fx * (1 + x.vat / 100),
+        power = (x.watts * 24 * 365 * x.kwh) / 1000,
+        fixed = power / 12 + x.domain / 12 + x.other + x.line * x.centers;
+      const backup = (m) =>
+        Math.max(x.minimum, (x.base + growth * m) * x.remote * x.rate) * fx;
+      const annual =
+        12 * fixed +
+        Array.from({ length: 12 }, (_, i) => backup(i + 1)).reduce(
+          (a, b) => a + b,
+          0,
+        );
+      const upfront = x.device * x.centers + x.hardware,
+        sms = x.people * x.sms,
+        required = 15 + end * (2 + x.local);
+      const unmanaged = 15 + end * 2 + (365 * (x.base + end)) / 2;
+      output.innerHTML =
+        '<aside class="total">월 평균 운영비 · 장비 구입 제외<strong>' +
+        won(annual / 12) +
+        "</strong>첫해 총예산 · 구입비 포함 " +
+        won(annual + upfront) +
+        "</aside>" +
+        "<aside><h2>첫해 항목별 비용</h2>" +
+        row("전기료", won(power)) +
+        row("서버 장비 구입", won(x.hardware)) +
+        row("원격 백업", won(annual - 12 * fixed)) +
+        row("도메인", won(x.domain)) +
+        row("추가 통신비", won(12 * x.line * x.centers)) +
+        row("기타", won(12 * x.other)) +
+        row("단말 구입", won(x.device * x.centers)) +
+        row("12개월 차 운영비", won(fixed + backup(12))) +
+        "</aside>" +
+        "<aside><h2>12개월 후 예상 용량</h2>" +
+        row(
+          "계약 누적",
+          (12 * x.people * x.days * x.centers).toLocaleString("ko-KR") + "건",
+        ) +
+        row("운영 DB", gb(end)) +
+        row("원격 사본 합계", gb(end * x.remote)) +
+        row("로컬 필요 / 제공", gb(required) + " / " + x.disk + " GB") +
+        "<small>운영체제 등 15GB, 운영 DB, 작업용 사본 1개와 로컬 보관본을 포함합니다.</small>" +
+        (required > x.disk * 0.8
+          ? '<p class="warn">디스크 80% 초과 예상. 증설이나 보관 계획 조정이 필요합니다.</p>'
+          : "") +
+        '<p class="warn">현재 일일 백업에는 자동 정리가 없습니다. 정리 없이 1년 보관 시 약 ' +
+        gb(unmanaged) +
+        "가 필요합니다. 원격 복사·검증과 보관 기간 설정이 별도로 필요합니다.</p>" +
+        row("하루 문자 인계 / 센터", sms.toLocaleString("ko-KR") + "건") +
+        '<p class="warn">' +
+        (sms > 200
+          ? "24시간 한도 초과. 이 규모에서는 현재 방식으로 전량 발송할 수 없습니다."
+          : sms >= 160
+            ? "24시간 한도에 근접합니다."
+            : "추가 조사·인증·재시도 건수도 확인하세요.") +
+        " 센터당 분당 15건, 최근 24시간 200건까지 인계합니다.</p></aside>";
+    }
+    form.oninput = calculate;
+    form.onreset = () => queueMicrotask(calculate);
+    for (const button of document.querySelectorAll("[data-plan]"))
+      button.onclick = () => {
+        button.dataset.plan.split(",").forEach((v, i) => {
+          form.elements.namedItem(["centers", "people"][i]).value = v;
+        });
+        calculate();
+      };
+    calculate();
+  </script>
+</html>

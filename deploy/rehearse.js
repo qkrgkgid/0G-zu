@@ -24,7 +24,7 @@ import { testPhone } from "../test-phone.js";
 process.umask(0o077);
 const root = mkdtempSync(join(tmpdir(), "day-rehearse-"));
 const path = (name) => join(root, name);
-const origin = "https://daycenter.test";
+const origin = "https://daycenter-example.duckdns.org";
 const children = [];
 function start(name, args, env) {
   const child = spawn(name, args, {
@@ -44,7 +44,7 @@ async function port() {
 }
 try {
   for (const name of ["data", "backup"]) mkdirSync(path(name));
-  assert.throws(() => initialize("http://daycenter.test", root));
+  assert.throws(() => initialize("http://daycenter-example.duckdns.org", root));
   initialize(origin, root);
   const env = {
     ...parseEnv(readFileSync(path("daycenter.env"), "utf8")),
@@ -100,9 +100,9 @@ try {
       "-days",
       "1",
       "-subj",
-      "/CN=daycenter.test",
+      "/CN=daycenter-example.duckdns.org",
       "-addext",
-      "subjectAltName=DNS:daycenter.test",
+      "subjectAltName=DNS:daycenter-example.duckdns.org",
       "-keyout",
       path("key"),
       "-out",
@@ -115,8 +115,8 @@ try {
   while (front === backend) front = await port();
   const site = readFileSync(path("daycenter.caddy"), "utf8")
     .replace(
-      "daycenter.test {",
-      `daycenter.test:${front} {
+      "daycenter-example.duckdns.org {",
+      `daycenter-example.duckdns.org:${front} {
     bind 127.0.0.1
     tls "${path("cert")}" "${path("key")}"`,
     )
@@ -154,14 +154,14 @@ try {
       const req = request(
         {
           host: "127.0.0.1",
-          servername: "daycenter.test",
+          servername: "daycenter-example.duckdns.org",
           port: front,
           ca,
           agent: false,
           path: route,
           method: data ? "POST" : "GET",
           headers: {
-            host: "daycenter.test",
+            host: "daycenter-example.duckdns.org",
             origin,
             "Content-Type": "application/json",
             ...(device ? { authorization: "Bearer " + token } : { cookie }),

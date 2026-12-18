@@ -1,0 +1,19 @@
+[Unit]
+Description=Daycenter optional DuckDNS IPv4 update
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=daycenter-ddns
+Group=daycenter-ddns
+WorkingDirectory=/opt/daycenter
+EnvironmentFile=/etc/daycenter-ddns.env
+LoadCredential=token:/etc/daycenter-ddns.token
+ExecStart=/usr/bin/env node deploy/duckdns.js
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077

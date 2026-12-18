@@ -1,5 +1,7 @@
 # 단일 서버 배포와 복구
 
+[보유 PC와 무료 하위 도메인으로 설치하기](local.md)
+
 이 설정은 Linux systemd, Caddy 2, 로컬 SQLite 한 개를 사용한다. 실제 도메인과 인증서, 서버 계정, DB 키는 포함하지 않는다. 운영 전 격리 서버에서 가상 데이터로 리허설한다.
 
 ## 도메인 없이 모의 배포
@@ -11,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm run check:deploy
 ```
 
-매번 임시 디렉터리와 별도 키를 사용한다. 설정 덮어쓰기, DB 누락, 총괄 미등록, 잘못된 키, 백업 경로의 권한·중첩을 검사한다. 실제 서버와 Caddy를 임의의 로컬 포트에서 실행한다. 자체 서명 시험 인증서로 daycenter.test를 검증하며 외부 DNS나 공인 인증서를 사용하지 않는다. 관리자 로그인과 보안 쿠키, 모의 기기 서명과 희망일 조사 문자 인계, 재인계 차단, 로그아웃, 백업과 격리 복구를 확인한다. 시험 DB와 인증서는 종료 시 제거한다. 실제 휴대폰, 실회선, 시스템 서비스 자동 시작은 별도 검증한다.
+매번 임시 디렉터리와 별도 키를 사용한다. 설정 덮어쓰기, DB 누락, 총괄 미등록, 잘못된 키, 백업 경로의 권한·중첩을 검사한다. 실제 서버와 Caddy를 임의의 로컬 포트에서 실행한다. 자체 서명 시험 인증서로 예시 하위 도메인 daycenter-example.duckdns.org를 검증하며 외부 DNS나 공인 인증서를 사용하지 않는다. 관리자 로그인과 보안 쿠키, 모의 기기 서명과 희망일 조사 문자 인계, 재인계 차단, 로그아웃, 백업과 격리 복구를 확인한다. 시험 DB와 인증서는 종료 시 제거한다. 실제 휴대폰, 실회선, 시스템 서비스 자동 시작은 별도 검증한다.
 
 ## 설치
 
@@ -42,7 +44,7 @@ pnpm run check:deploy
 
    ```sh
    install -d -o daycenter -g daycenter -m 0700 /var/lib/daycenter /var/backups/daycenter
-   install -m 0644 deploy/daycenter*.service deploy/daycenter-backup.timer /etc/systemd/system/
+   install -m 0644 deploy/daycenter.service deploy/daycenter-backup.service deploy/daycenter-backup.timer /etc/systemd/system/
    systemctl daemon-reload
    ```
 
