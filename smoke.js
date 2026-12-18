@@ -183,6 +183,16 @@ try {
     end: "02:00",
     breaks: "19:00-20:00",
   });
+  const checks = admin.locator(".editor-preview .inspection");
+  await fill(admin, { hourly: "9000", breaks: "19:00-19:30" });
+  await checks.getByText(/30분 부족/).waitFor();
+  assert.ok(
+    await admin
+      .getByRole("button", { name: "근무조 및 계약 조건 저장" })
+      .isDisabled(),
+  );
+  await fill(admin, { hourly: "13000", breaks: "19:00-20:00" });
+  await admin.locator(".editor-preview .inspection:not(.stop)").waitFor();
   await admin.getByPlaceholder("예) 동탄 야간 분류조").fill("동탄 야간조");
   const blank = await browser.newPage();
   await blank.setContent(

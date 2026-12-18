@@ -1,6 +1,6 @@
 import { levels, requirements, eligible } from "./suitability.js";
 import React, { useState, useEffect } from "react";
-import { day, won } from "./domain.js";
+import { day, won, fullLabels } from "./domain.js";
 import { stats, vacancies, willing } from "./staffing.js";
 
 const workers = {
@@ -22,7 +22,8 @@ const shifts = {
   holiday: "휴일",
   employer: "사업주",
   signer: "승인자",
-  conditions: "근로조건",
+  conditions: "추가 조건",
+  ...fullLabels,
 };
 function workbook(fields, file) {
   return new Promise((resolve, reject) => {
@@ -90,7 +91,9 @@ export function Bulk({ center, people, call, run }) {
       ) : (
         <>
           <p>
-            근무일 YYYY-MM-DD · 시간 HH:MM · 휴게 12:00-13:00 · 휴일 예/아니오
+            새 양식을 내려받아 계약 항목까지 입력하세요. 추가 조건이 없으면
+            ‘없음’을 적으세요. 근무일 YYYY-MM-DD · 시간 HH:MM · 휴게 12:00-13:00
+            · 휴일 예/아니오
           </p>
           <p>
             모든 행에 센터 기본 단가 적용 · 시급 {won(rate.hourly)}, 식대{" "}
@@ -119,6 +122,11 @@ export function Bulk({ center, people, call, run }) {
           <h3>
             등록 가능 {preview.count}건 · 오류 {preview.errors.length}건
           </h3>
+          {preview.warnings?.map((x) => (
+            <p key={x.row + x.message}>
+              {x.row}행 · 확인 · {x.message}
+            </p>
+          ))}
           {preview.errors.map((x) => (
             <p key={x.row} role="alert">
               {x.row}행 · {x.message}

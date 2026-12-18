@@ -8,7 +8,7 @@ export function interval(start, end) {
   if (a === b) throw Error("시작과 종료 시간을 다르게 입력하세요.");
   return [a, b + (a > b ? 1440 : 0)];
 }
-export function pay(rate, actual) {
+export function workIntervals(actual) {
   const [start, end] = interval(actual.start, actual.end);
   const pauses = actual.breaks.trim()
     ? actual.breaks
@@ -30,6 +30,10 @@ export function pay(rate, actual) {
     if (a < prev || b > end) throw Error("휴게시간 중복 또는 근무 범위 초과");
     prev = b;
   }
+  return { start, end, pauses };
+}
+export function pay(rate, actual) {
+  const { start, end, pauses } = workIntervals(actual);
   let work = 0,
     night = 0;
   for (let t = start; t < end; t++) {

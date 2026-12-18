@@ -1,3 +1,4 @@
+import { wageMismatch } from "./inspection.js";
 import { interval } from "./domain.js";
 import { settle } from "./payroll.js";
 import { vacancies } from "./staffing.js";
@@ -85,6 +86,7 @@ export function payError(s, a) {
   if (!a.pay || !a.actual || a.absent || a.status !== "확정")
     return "근태와 급여 상태 불일치";
   try {
+    if (wageMismatch(s, a)) return "서명본과 시간·임금 기준 불일치";
     const expected = settle(s, a.actual, a.review);
     for (const [key, value] of Object.entries(expected)) {
       const stored =

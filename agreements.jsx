@@ -1,3 +1,5 @@
+import { inspectContract } from "./inspection.js";
+import { Inspection } from "./inspection.jsx";
 import React, { useState, useRef } from "react";
 import { ContractSheet, sheetData } from "./contract-sheet.js";
 import {
@@ -116,6 +118,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
   const [practice, choose] = useState("");
   const t = c.contractTemplate;
   const workers = new Map(c.workers.map((w) => [w.id, w.name]));
+  const reports = new Map();
   const rows = c.shifts
     .flatMap((s) =>
       (s.people.length ? s.people : [null]).map((a) => ({
@@ -139,6 +142,12 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
         ? pendingPaper(r.a).length > 0
         : filter === r.state),
   );
+  const checkedRows = shown.map((row) => {
+    const { s, a } = row;
+    if (!reports.has(s)) reports.set(s, inspectContract(s));
+    const report = a?.change ? inspectContract(s, a) : reports.get(s);
+    return { ...row, report, blocked: report.errors.length > 0 };
+  });
   const ids = shown.map((r) => r.a?.contract?.id).filter(Boolean);
   const auth = (
     <label>
@@ -275,7 +284,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             )}
           </div>
         )}
-        {shown.map(({ s, a, name, state }) => (
+        {checkedRows.map(({ s, a, name, state, report, blocked }) => (
           <article key={s.id + (a?.id || "")}>
             <div className="line">
               <div>
@@ -287,6 +296,11 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                 </small>
               </div>
               <b>{state}</b>
+              {blocked && (!a?.contract || a.change) && (
+                <strong role="alert">
+                  서명 차단 · {report.errors.join(" / ")}
+                </strong>
+              )}
               {pendingPaper(a).map((doc) => (
                 <strong key={doc.id}>제{doc.version}판 종이 교부 대기</strong>
               ))}
@@ -319,6 +333,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                 )}
                 {["미서명", "재서명 대기"].includes(state) && !a.closed && (
                   <button
+                    disabled={blocked}
                     className="ghost"
                     onClick={() =>
                       confirm(
@@ -339,7 +354,10 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                   </button>
                 )}
                 {!a && s.count > 0 && (
-                  <button onClick={() => action("출근 요청", { shift: s.id })}>
+                  <button
+                    disabled={blocked}
+                    onClick={() => action("출근 요청", { shift: s.id })}
+                  >
                     후보자 및 응답 보기
                   </button>
                 )}
@@ -347,6 +365,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             </div>
             <details>
               <summary>계약서 보기 · 변경 이력</summary>
+              <Inspection report={report} />
               {a?.contract && !a.change ? (
                 a.contract.sheet ? (
                   <ContractSheet

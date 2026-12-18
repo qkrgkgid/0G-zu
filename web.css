@@ -823,3 +823,36 @@ details summary {
   font-size: 13px;
   padding: 7px;
 }
+.inspection {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #e0f6ed;
+  color: #135445;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.inspection.review {
+  background: #fff4db;
+  color: #73470a;
+}
+.inspection.stop {
+  background: #ffebea;
+  color: #90261c;
+}
+.inspection summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.inspection small {
+  color: inherit;
+}
+.editor-preview > .inspection {
+  max-height: 18vh;
+  overflow: auto;
+}
+@media (min-width: 841px) {
+  .editor-preview {
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+  }
+}

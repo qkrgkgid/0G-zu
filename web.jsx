@@ -1,3 +1,5 @@
+import { inspectContract } from "./inspection.js";
+import { Inspection, PayInspection } from "./inspection.jsx";
 import { Security, Registration, ChangePassword } from "./management.jsx";
 import { MessagePanel, Templates, SurveyBatch } from "./messaging.jsx";
 import {
@@ -475,6 +477,7 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
       lock(false);
     }
   }
+  const [report, inspect] = state(null);
   const [preview, setPreview] = state(null);
   const [approval, approve] = state(false);
   const [busy, lock] = state(false);
@@ -501,6 +504,7 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
     const form = ref.current;
     if (!form) return;
     const s = values(Object.fromEntries(new FormData(form)));
+    inspect(inspectContract(s));
     const empty = "작성 전";
     try {
       const sheet = sheetData({
@@ -540,6 +544,11 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
         e.preventDefault();
         if (dirty) return alert("파일과 배치를 먼저 양식으로 저장하세요.");
         const s = values(Object.fromEntries(new FormData(e.currentTarget)));
+        if (inspectContract(s).errors.length) {
+          update();
+          approve(false);
+          return;
+        }
         if (
           !approval ||
           !preview ||
@@ -780,6 +789,7 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
         <small>
           근로자 성명은 배정 후 표시됩니다. 저장해도 문자는 발송되지 않습니다.
         </small>
+        <Inspection report={report} />
         <div className="preview-page">
           {preview ? (
             <ContractSheet sheet={preview} stage="작성 중 · 미서명" />
@@ -804,7 +814,7 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
           />
           권한자로서 계약 내용을 검토하고 승인합니다.
         </label>
-        <button disabled={!preview || busy}>
+        <button disabled={!preview || busy || !!report?.errors.length || dirty}>
           {busy ? "저장 중…" : "근무조 및 계약 조건 저장"}
         </button>
       </div>
@@ -850,6 +860,7 @@ function PayReview({ c, s, a, run }) {
   };
   return (
     <>
+      {a.actual && <PayInspection s={s} a={a} />}
       <pre>{breakdown(s, a)}</pre>
       <p>
         {week.start} 시작 주 · 배정 기준 {week.scheduled}분 · 실제 {week.actual}

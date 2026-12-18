@@ -1,3 +1,4 @@
+import { wageMismatch } from "./inspection.js";
 import { quota, retryable } from "./phone.js";
 import { day } from "./domain.js";
 
@@ -131,6 +132,7 @@ function operationalView(c, role) {
           person,
           pick(a, ["pay", "paid", "review", "changes", "needsReview"]),
         );
+      if (role === "payroll" && wageMismatch(s, a)) person.wageMismatch = true;
       people.push(person);
     }
     if (!roster && !people.length) continue;

@@ -1087,6 +1087,7 @@ test("일괄 등록 검증, 연락처 수정, 결원 보충 및 센터 간 중�
   const end = new Date(Date.now() + 10 * 3600000).toISOString().slice(11, 16);
   const shifts = [
     {
+      ...sampleShift.clauses,
       operator: "운영",
       site: "현장",
       start: local.slice(11, 16),
@@ -2498,4 +2499,155 @@ test("회사 양식의 원본과 배치는 센터별로 보존하고 변조 및 
   const saved = store.read().centers[0].shifts[0];
   assert.deepEqual(store.paper(saved.layout), [image]);
   assert.ok(terms(saved).includes(layout.id));
+});
+
+test("계약 사전검사 · 기준 연도, 4·8시간 경계, 자정과 근무 전후 휴게", async () => {
+  const { inspectContract } = await import("./inspection.js");
+  const check = (input) =>
+    inspectContract({
+      ...sampleShift,
+      date: "2026-05-11",
+      hourly: 10320,
+      ...input,
+    });
+  assert.deepEqual(check({}).errors, []);
+  assert.match(check({ hourly: 10319 }).errors[0], /1원 낮습니다/);
+  assert.deepEqual(check({ date: "2025-01-01", hourly: 10030 }).errors, []);
+  assert.match(
+    check({ date: "2099-01-01" }).warnings.join(),
+    /최저임금 미등록/,
+  );
+  assert.match(
+    check({
+      date: "2026-12-31",
+      start: "20:00",
+      end: "05:00",
+      breaks: "23:30-00:30",
+    }).warnings.join(),
+    /연도 변경/,
+  );
+  for (const [end, breaks, work, rest, required] of [
+    ["12:59", "", 239, 0, 0],
+    ["13:00", "", 240, 0, 30],
+    ["13:30", "11:00-11:30", 240, 30, 30],
+    ["17:30", "12:00-12:30", 480, 30, 60],
+    ["18:00", "11:00-11:30,15:00-15:30", 480, 60, 60],
+    ["18:00", "09:00-09:15,09:15-09:30,17:30-18:00", 480, 0, 60],
+    ["22:00", "12:00-13:00", 720, 60, 90],
+  ]) {
+    const result = check({ end, breaks });
+    assert.deepEqual(
+      [result.time.p.work, result.time.rest, result.time.required],
+      [work, rest, required],
+    );
+    assert.equal(!!result.errors.length, rest < required);
+  }
+  const overnight = check({
+    start: "21:00",
+    end: "06:00",
+    breaks: "23:30-00:30",
+    premium: false,
+  });
+  assert.equal(overnight.time.rest, 60);
+  assert.equal(overnight.time.p.night, 420);
+  assert.match(overnight.warnings.join(), /가산 미적용/);
+  assert.match(
+    check({ clauses: { ...sampleShift.clauses, payday: " " } }).errors.join(),
+    /임금 지급일/,
+  );
+});
+
+test("계약 사전검사 · 등록, 엑셀, 출근 요청, 재요청과 직접 서명 차단", async (t) => {
+  const { store, manage, post } = await adminFixture(t);
+  const fields = { ...sampleShift, date: "2026-03-10", count: 1 };
+  await manage("shift", { ...fields, hourly: 10319 }, 400);
+  await manage("shift", { ...fields, breaks: "" }, 400);
+  const row = {
+    ...sampleShift.clauses,
+    site: "현장",
+    date: fields.date,
+    operator: "운영사",
+    count: "1",
+    start: "09:00",
+    end: "18:00",
+    breaks: "",
+    holiday: "아니오",
+    employer: "사업주",
+    signer: "대표",
+    conditions: "없음",
+  };
+  const result = await manage("importShifts", {
+    rows: [row, { ...row, payday: "" }],
+  });
+  assert.match(result.errors[0].message, /60분 부족/);
+  assert.match(result.errors[1].message, /임금 지급일/);
+  assert.equal(result.count, 0);
+  const d = store.read(),
+    c = d.centers[0],
+    worker = "w",
+    shift = "work",
+    link = randomBytes(24).toString("hex"),
+    session = "session",
+    until = Date.now() + 600000;
+  const x = { ...fields, date: day(1), id: shift, breaks: "", people: [] };
+  c.shifts = [x];
+  c.workers = [
+    {
+      id: worker,
+      name: "가상",
+      phone: "01000000000",
+      days: { [x.date]: "가능" },
+      links: {
+        work: {
+          digest: sha256(link),
+          verified: Date.now(),
+          session: sha256(session),
+          sessionEnd: until,
+          expires: until,
+        },
+      },
+    },
+  ];
+  store.save(d);
+  assert.match((await manage("invite", { worker, shift }, 400)).error, /휴게/);
+  x.people.push({ id: worker, status: "확정" });
+  store.save(d);
+  assert.match(
+    (await manage("remindSign", { worker, shift }, 400)).error,
+    /휴게/,
+  );
+  assert.match(
+    (await post("/portal/sign", { shift, link, session }, 400)).error,
+    /휴게/,
+  );
+  assert.equal(store.read().jobs.length, 0);
+});
+
+test("계약 사전검사 · 실제 근태 차이는 허용하고 서명 당시 단가 변경은 정산 차단", async (t) => {
+  const { sheetData } = await import("./contract-sheet.js");
+  const { store, manage } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0];
+  const x = { ...sampleShift, id: "work", count: 1, people: [] },
+    actual = { start: "09:00", end: "17:00", breaks: "12:00-13:00" };
+  const a = {
+    id: "w",
+    status: "확정",
+    contract: { sheet: sheetData(x, "김일터") },
+    actual,
+    pay: settle(x, actual),
+  };
+  assert.equal(payError(x, a), "");
+  x.hourly += 1000;
+  a.pay = settle(x, actual);
+  assert.match(payError(x, a), /서명본/);
+  x.people.push(a);
+  c.shifts.push(x);
+  store.save(d);
+  assert.match(
+    (await manage("close", { worker: "w", shift: "work", revision: 0 }, 400))
+      .error,
+    /서명본/,
+  );
+  assert.ok(!store.read().centers[0].shifts[0].people[0].closed);
 });

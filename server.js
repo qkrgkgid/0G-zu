@@ -1,3 +1,4 @@
+import { requireContract, wageMismatch } from "./inspection.js";
 import { paperImage } from "./paper-image.js";
 import { slots, boxSize } from "./stationery.js";
 import { sheetData } from "./contract-sheet.js";
@@ -594,6 +595,7 @@ export function service(
         isWorker ? c.workers.map((w) => w.phone) : c.shifts.map(signature),
       );
       const items = [],
+        warnings = [],
         errors = [];
       for (const [index, row] of rows.entries()) {
         try {
@@ -604,7 +606,10 @@ export function service(
                   ?.replace(/[- ]/g, "")
                   .replace(/^10(\d{8})$/, "010$1"),
               })
-            : shift.parse({
+            : newShift.parse({
+                clauses: Object.fromEntries(
+                  Object.keys(fullLabels).map((k) => [k, row[k]]),
+                ),
                 ...c.rate,
                 ...{
                   operator: row.operator,
@@ -625,7 +630,8 @@ export function service(
               ["", "예", "아니오"].includes(row.holiday),
               "휴일은 예 또는 아니오로 입력하세요.",
             );
-            pay(x, x);
+            for (const message of requireContract(x).warnings)
+              warnings.push({ row: index + 2, message });
           }
           const key = isWorker ? x.phone : signature(x);
           check(
@@ -639,7 +645,13 @@ export function service(
             row: index + 2,
             message:
               e instanceof z.ZodError
-                ? "입력 확인 · " + e.issues[0].path[0]
+                ? "입력 확인 · " +
+                  e.issues
+                    .map(
+                      (issue) =>
+                        fullLabels[issue.path.at(-1)] || issue.path.at(-1),
+                    )
+                    .join(", ")
                 : e.message,
           });
         }
@@ -648,6 +660,7 @@ export function service(
       if (!b.commit)
         return {
           errors,
+          warnings,
           digest,
           count: items.length,
           rate: isWorker ? undefined : c.rate,
@@ -912,6 +925,13 @@ export function service(
             by: req.user.name,
             at: Date.now(),
           };
+        }
+        if (op !== "reissue") {
+          requireContract(s, a);
+          check(
+            !wageMismatch(s, a),
+            "서명본의 시간·임금 기준이 달라 변경계약을 진행할 수 없습니다.",
+          );
         }
         if (op === "reissue") {
           const attempts = new Set(
@@ -1462,7 +1482,7 @@ export function service(
           );
           s.layout = form.layout;
         }
-        pay(s, s);
+        requireContract(s);
         c.shifts.unshift({
           ...s,
           approval: { by: req.user.name, at: Date.now() },
@@ -1527,6 +1547,11 @@ export function service(
           "감원할 인원만큼 취소 대상을 직접 선택하세요.",
         );
         if (update) {
+          requireContract({ ...s, conditions });
+          check(
+            active.every((a) => cancelled.has(a.id) || !wageMismatch(s, a)),
+            "계약서와 시간·임금 기준이 일치하지 않습니다.",
+          );
           check(
             !s.contractTemplate || roleOf(req.user) === "owner",
             "표준 특약이 적용된 계약은 총괄 관리자만 변경할 수 있습니다.",
@@ -1669,6 +1694,7 @@ export function service(
       case "invite": {
         const s = schedule(),
           busy = blockedPhones(s);
+        requireContract(s);
         check(shiftEnd(s) > Date.now(), "이미 종료된 근무입니다.");
         const ids = z
           .array(str)
@@ -1911,6 +1937,10 @@ export function service(
             !a.needsReview &&
             b.revision === (a.changes?.length || 0),
           "정산 상태를 다시 확인하세요.",
+        );
+        check(
+          !wageMismatch(schedule(), a),
+          "서명본의 시간·임금 기준과 정산 설정이 다릅니다.",
         );
         check(!payError(schedule(), a), "급여 재계산 결과를 확인하세요.");
         checkDaily(d, c, schedule(), a, a.review);
@@ -2184,7 +2214,12 @@ export function service(
       const s = get(c.shifts, b.shift),
         a = get(s.people, w.id);
       if (op === "document") return serveDocument(d, c, a, b, res, w.id, true);
+      if (op === "sign" || op === "accept") requireContract(s, a);
       if (op === "sign") {
+        check(
+          !wageMismatch(s, a),
+          "기존 계약과 임금 조건이 다릅니다. 센터에 문의하세요.",
+        );
         check(
           !needsIdentityCheck(w),
           "정보 변경 후 대면 재확인이 필요합니다. 센터에 문의하세요.",
