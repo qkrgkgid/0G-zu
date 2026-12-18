@@ -1,0 +1,12 @@
+[Unit]
+Description=Verified Daycenter internal lab snapshot
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/daycenter-lab/app
+EnvironmentFile=%h/.local/share/daycenter-lab/key.env
+Environment=DAY_DATA=%h/.local/share/daycenter-lab/data DAY_BACKUP_DIR=%h/.local/share/daycenter-lab/backups
+ExecStartPre=%h/.local/share/daycenter-lab/app/node reserve.js
+ExecStart=%h/.local/share/daycenter-lab/app/node security.js backup %h/.local/share/daycenter-lab/backups
+NoNewPrivileges=yes
+UMask=0077

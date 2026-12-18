@@ -1,0 +1,15 @@
+[Unit]
+Description=Daycenter internal lab (loopback only)
+
+[Service]
+WorkingDirectory=%h/.local/share/daycenter-lab/app
+EnvironmentFile=%h/.local/share/daycenter-lab/key.env
+Environment=NODE_ENV=production DAY_DATA=%h/.local/share/daycenter-lab/data DAY_BACKUP_DIR=%h/.local/share/daycenter-lab/backups CHROME=%h/.local/share/daycenter-lab/app/chrome/chrome
+ExecStart=%h/.local/share/daycenter-lab/app/node local.js
+NoNewPrivileges=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
