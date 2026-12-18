@@ -148,7 +148,12 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   await admin("invite", { worker, shift });
   await admin("invite", { worker: c.workers[1].id, shift }, 400);
   await portal("accept", { shift }, 400);
-  link = (await api("phone/claim", {})).body.split("#")[1];
+  const invitation = (await api("phone/claim", {})).body;
+  assert.match(invitation, /예상 일급 179,000원/);
+  assert.ok(
+    !invitation.includes(s.conditions) && !invitation.includes(s.signer),
+  );
+  link = invitation.split("#")[1];
   await portal("state", {}, 400);
   await portal("otp");
   session = (

@@ -1,6 +1,6 @@
 import { contractZip } from "./archive.js";
 import { mountSecurity } from "./management.js";
-import { kinds, renderNote } from "./messaging.js";
+import { kinds, renderNote, invitation } from "./messaging.js";
 import { saveProfile, setCriteria } from "./profiles.js";
 import { eligible } from "./suitability.js";
 import {
@@ -1424,15 +1424,7 @@ export function service(
             c,
             w,
             "출근 요청",
-            "[" +
-              c.name +
-              "] " +
-              (s.contractTemplate
-                ? terms({ ...s, contractTemplate: undefined }) +
-                  "\n센터 표준 특약은 링크에서 확인하세요."
-                : terms(s)) +
-              "\n근무 종료 전 최대 2시간 내 수락 후 계약 내용을 확인하고 서명해 주세요. " +
-              link(w, s.id),
+            invitation(c.name, s, until) + " " + link(w, s.id),
             until,
             s,
           );

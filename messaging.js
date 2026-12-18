@@ -1,3 +1,24 @@
+import { pay, won } from "./domain.js";
+
+// Keep the free-text contract, names and signatures behind phone verification.
+export function invitation(center, s, until) {
+  const deadline = new Date(until + 9 * 3600000)
+    .toISOString()
+    .slice(5, 16)
+    .replace("T", " ");
+  return [
+    "[" + center + "] 출근 요청 · " + s.date + " " + s.site,
+    s.start +
+      "~" +
+      s.end +
+      " · 시급 " +
+      won(s.hourly) +
+      " · 예상 일급 " +
+      won(pay(s, s).total),
+    deadline +
+      "(한국시간)까지 본인 인증 후 전체 조건을 확인하고 수락·서명하세요.",
+  ].join("\n");
+}
 export const kinds = ["희망일", "출근 요청", "출근 확정", "출근 알림"];
 export function renderNote(kind, value, center, shift) {
   if (!value || !kinds.includes(kind)) return "";
