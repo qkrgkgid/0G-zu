@@ -184,6 +184,22 @@ try {
     breaks: "19:00-20:00",
   });
   await admin.getByPlaceholder("예) 동탄 야간 분류조").fill("동탄 야간조");
+  const blank = await browser.newPage();
+  await blank.setContent(
+    '<html lang="ko"><body style="padding:60px"><h1>물류센터 근무 확인</h1><p>근로자 성명</p><hr style="margin-top:80px"><p>손서명</p></body></html>',
+  );
+  const blankPdf = await blank.pdf({ format: "A4" });
+  await blank.close();
+  await admin.getByLabel("회사 양식 파일").setInputFiles({
+    name: "blank.pdf",
+    mimeType: "application/pdf",
+    buffer: blankPdf,
+  });
+  const canvas = admin.locator(".paper-page.placing");
+  await canvas.click({ position: { x: 65, y: 78 } });
+  await admin.getByLabel("추가 항목").selectOption("mark");
+  await canvas.click({ position: { x: 65, y: 130 } });
+  await button("배치 완료");
   await button("새 양식으로 등록");
   await admin.getByText("현재 편집 중 · 동탄 야간조 제1판").waitFor();
   await button("닫기");
@@ -191,6 +207,9 @@ try {
   await button("계약 양식 · 1개");
   await button("이 양식으로 작성");
   await admin.locator(".editor-preview").getByText("금요일 지급").waitFor();
+  await admin
+    .locator(".editor-preview .paper-page img")
+    .evaluate((el) => el.decode());
   await fill(admin, { payday: "변경", hourly: "11000" });
   await button("선택한 양식 불러오기");
   await admin.locator(".editor-preview").getByText("금요일 지급").waitFor();
@@ -240,6 +259,8 @@ try {
     "179,000원",
   ])
     assert.ok((await sheet.innerText()).includes(value), value);
+  await sheet.locator(".paper-page img").evaluate((el) => el.decode());
+  await sheet.locator(".paper-page").getByText("김일터").waitFor();
   await mobile.getByText("서명 전 정정 요청", { exact: true }).click();
   await mobile.locator("textarea[name=reason]").fill("근무 장소 확인 요청");
   await click(mobile, "정정 요청 제출");
@@ -276,6 +297,8 @@ try {
   await fill(mobile, { name: "김일터" });
   for (const el of await mobile.locator("input[type=checkbox]").all())
     await el.check();
+  await click(mobile, "전자서명");
+  assert.ok(!store.read().centers[0].shifts[0].people[0].contract);
   await draw(mobile);
   await click(mobile, "전자서명");
   const downloaded = mobile.waitForEvent("download");
@@ -317,6 +340,16 @@ try {
   ])
     assert.ok(pdfText.includes(value), value);
   assert.match(doc.text, /사업주 손서명 SHA-256/);
+  const firstPage = execFileSync(
+    "pdftotext",
+    ["-f", "1", "-l", "1", "-", "-"],
+    { input: store.document(doc) },
+  )
+    .toString()
+    .replace(/\s/g, "");
+  assert.ok(firstPage.includes("김일터") && !firstPage.includes("서명란"));
+  assert.match(doc.text, /회사 양식 SHA-256/);
+  assert.equal(doc.sheet.layout.pages, undefined);
   assert.match(doc.text, /근로자 손서명 SHA-256/);
   await button("서명본 ZIP · 1건 / 최대 20건");
   await fill(admin.getByRole("dialog"), { password });

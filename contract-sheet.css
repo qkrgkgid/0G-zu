@@ -148,3 +148,37 @@
     widows: 2;
   }
 }
+.paper-page {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1000/1415;
+  background: white;
+  overflow: hidden;
+}
+.paper-page img,
+.paper-page svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  pointer-events: none;
+}
+.paper-page.placing {
+  cursor: crosshair;
+  outline: 1px solid #94b3bd;
+}
+@media screen {
+  .paper-page {
+    margin-bottom: 18px;
+    border-bottom: 1px dashed #8597a9;
+  }
+}
+@media print {
+  .paper-page {
+    width: 179mm;
+    height: 253.285mm;
+    break-inside: avoid;
+    break-after: page;
+  }
+}

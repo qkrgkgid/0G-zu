@@ -102,6 +102,7 @@ export function vault(file, key) {
   db.exec(`PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS papers(id TEXT PRIMARY KEY,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,body TEXT NOT NULL);
  CREATE TRIGGER IF NOT EXISTS lock_document_update BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT,'immutable document'); END;
  CREATE TRIGGER IF NOT EXISTS lock_document_delete BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT,'immutable document'); END;
@@ -230,6 +231,30 @@ export function vault(file, key) {
       .prepare("SELECT id,body FROM audit ORDER BY id DESC LIMIT ?")
       .all(limit)
       .map((row) => ({ ...open("audit", row.body), id: row.id }));
+  function savePaper(center, pages, slots) {
+    const data = { center, pages, slots };
+    const id = sha256(JSON.stringify(data));
+    db.prepare("INSERT OR IGNORE INTO papers VALUES(?,?)").run(
+      id,
+      seal("paper:" + id, data),
+    );
+    return { id, center, count: pages.length, slots };
+  }
+  function paper(layout, source = db) {
+    const row = source
+      .prepare("SELECT body FROM papers WHERE id=?")
+      .get(layout.id);
+    if (!row) throw Error("계약 양식 파일이 없습니다.");
+    const data = open("paper:" + layout.id, row.body);
+    if (
+      data.center !== layout.center ||
+      sha256(JSON.stringify(data)) !== layout.id ||
+      JSON.stringify(data.slots) !== JSON.stringify(layout.slots) ||
+      data.pages.length !== layout.count
+    )
+      throw Error("계약 양식 검증 실패");
+    return data.pages;
+  }
   function document(doc, source = db) {
     const row = source
       .prepare("SELECT body FROM documents WHERE id=?")
@@ -279,6 +304,14 @@ export function vault(file, key) {
         "state",
         copy.prepare("SELECT body FROM state WHERE k=1").get().body,
       );
+      const seen = new Set();
+      for (const c of snapshotState.centers)
+        for (const { layout } of [...(c.contractForms || []), ...c.shifts]) {
+          if (layout && !seen.has(layout.id)) {
+            paper(layout, copy);
+            seen.add(layout.id);
+          }
+        }
       for (const c of snapshotState.centers)
         for (const s of c.shifts)
           for (const a of s.people)
@@ -338,6 +371,8 @@ export function vault(file, key) {
     logs,
     migrate,
     document,
+    savePaper,
+    paper,
     commitDocument,
     snapshot,
     close: () => db.close(),

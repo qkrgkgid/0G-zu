@@ -238,6 +238,7 @@ export function contractRows(s) {
         ]
       : []),
     [s.clauses ? "추가 조건" : "근로조건", s.conditions],
+    ...(s.layout?.id ? [["회사 양식 SHA-256", s.layout.id]] : []),
     ...(t
       ? [
           ["센터 특약", "제" + t.version + "판 · " + t.body],

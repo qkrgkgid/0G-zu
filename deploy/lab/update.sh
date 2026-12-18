@@ -12,8 +12,9 @@ fail(){ echo "$1" >&2; exit 1; }
 exec 9>"$base/update.lock"
 flock -n 9 || fail '업데이트가 이미 진행 중입니다.'
 systemctl --user is-active --quiet "$unit" || fail '기존 서비스를 먼저 확인하세요.'
+deps=0
 for file in package.json pnpm-lock.yaml pnpm-workspace.yaml; do
-  cmp -s "$file" "$app/$file" || fail '설치 의존성이 변경되어 업데이트를 중단합니다.'
+  cmp -s "$file" "$app/$file" || deps=1
 done
 (( $(df -B1 --output=avail "$base" | tail -1) > $(du -sb "$app" | cut -f1) + 3*1024**3 )) || fail '앱 복사 후 3GB 이상 여유 공간이 필요합니다.'
 stage=$(mktemp -d "$base/update.XXXXXX")
@@ -39,6 +40,14 @@ trap 'exit 1' INT TERM
 [[ ! -e "$old" ]]
 echo '1/3 · 새 앱 빌드 및 PDF 검사'
 cp -a --reflink=auto "$app" "$stage/app"
+if (( deps )); then
+  echo '변경된 패키지 설치 · 기존 서비스는 계속 실행 중입니다.'
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 15 --max-time 600 https://registry.npmjs.org/pnpm/-/pnpm-11.25.0.tgz -o "$stage/pnpm.tgz"
+  (cd "$stage" && printf '%s  pnpm.tgz\n' 33dd0748f27e7916c4f1c8b6943461983e3453b06bbda6312a6280130b4881e5 | sha256sum --check - && tar -xzf pnpm.tgz)
+  mv "$stage/app/node_modules" "$stage/old_modules"
+  cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$stage/app/"
+  (cd "$stage/app" && PATH="$PWD:$PATH" ./node "$stage/package/bin/pnpm.cjs" install --frozen-lockfile --ignore-scripts --store-dir "$stage/store")
+fi
 cp ./*.js ./*.jsx ./*.css index.html "$stage/app/"
 cp deploy/lab/{local.js,register.js,reserve.js} "$stage/app/"
 (

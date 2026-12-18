@@ -29,6 +29,7 @@ const manager = [
   "criteria",
   "rate",
   "shift",
+  "formPage",
   "cancel",
   "document",
   "deliverPaper",

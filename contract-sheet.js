@@ -1,8 +1,14 @@
 import { createElement as h } from "react";
+import { PaperPage, entries } from "./stationery.js";
 import { contractRows } from "./domain.js";
 
 export function sheetData(s, worker) {
-  return { rows: contractRows(s), worker, signer: s.signer };
+  return {
+    ...(s.layout ? { layout: s.layout, values: entries(s) } : {}),
+    rows: contractRows(s),
+    worker,
+    signer: s.signer,
+  };
 }
 
 function signature(label, name, paths, seal) {
@@ -44,6 +50,17 @@ export function ContractSheet({
   return h(
     "div",
     { className: "contract-sheet" },
+    sheet.layout &&
+      Array.from({ length: sheet.layout.count }, (_, index) =>
+        h(PaperPage, {
+          key: index,
+          index,
+          layout: sheet.layout,
+          values: sheet.values,
+          worker,
+          mark: workerMark,
+        }),
+      ),
     h(
       "div",
       { className: "sheet-top" },

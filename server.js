@@ -1,3 +1,5 @@
+import { paperImage } from "./paper-image.js";
+import { slots, boxSize } from "./stationery.js";
 import { sheetData } from "./contract-sheet.js";
 import {
   sampleShift,
@@ -177,7 +179,7 @@ export function service(
       "Referrer-Policy": "no-referrer",
       "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
       "Content-Security-Policy":
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'",
+        "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'",
     });
     if (
       req.method === "POST" &&
@@ -198,6 +200,7 @@ export function service(
     ],
     express.json({ limit: "512kb" }),
   );
+  app.use("/admin/saveForm", express.json({ limit: "2mb" }));
   app.use(express.json({ limit: "64kb" }));
   app.use(express.static("public"));
   app.get("/", (_, res) => res.sendFile("index.html", { root: process.cwd() }));
@@ -279,7 +282,9 @@ export function service(
       return res.clearCookie(cookieName, cookie).json({});
     }
     const op = req.path.split("/")[1];
-    const center = op === "export" ? req.path.split("/")[2] : req.body?.center;
+    const center = ["export", "formPage"].includes(op)
+      ? req.path.split("/")[2]
+      : req.body?.center;
     if (
       !(req.method === "GET" && req.path === "/state") &&
       !(req.method === "POST" && req.path === "/password") &&
@@ -445,6 +450,27 @@ export function service(
     save(d);
     res.json(result);
   });
+  app.get("/admin/formPage/:center/:id/:page", (req, res) => {
+    const c = get(store.read().centers, req.params.center);
+    const layout = [...(c.contractForms || []), ...c.shifts].find(
+      (v) => v.layout?.id === req.params.id,
+    )?.layout;
+    const page = Number(req.params.page);
+    check(
+      layout && Number.isInteger(page) && page >= 0 && page < layout.count,
+      "양식 페이지를 확인하세요.",
+    );
+    res
+      .type("image/png")
+      .send(Buffer.from(store.paper(layout)[page], "base64"));
+  });
+  function printable(sheet) {
+    if (!sheet.layout) return sheet;
+    return {
+      ...sheet,
+      layout: { ...sheet.layout, pages: store.paper(sheet.layout) },
+    };
+  }
   app.get("/admin/state", (req, res) => {
     res.json({
       ...adminView(clean(), req.user),
@@ -686,7 +712,7 @@ export function service(
         limit("practice" + req.user.name, 5);
         const mark = signature.optional().parse(b.mark);
         const practice = b.shift ? schedule() : sampleShift;
-        const sheet = sheetData(practice, "홍길동");
+        const sheet = printable(sheetData(practice, "홍길동"));
         const evidence =
           "모의 계약 · 실제 계약 및 본인 인증 아님 · 가상 근로자 홍길동";
         const text = terms(practice) + "\n" + evidence;
@@ -1355,7 +1381,62 @@ export function service(
           check(old || forms.length < 50, "센터별 양식은 최대 50개입니다.");
           const fields = contractForm.parse(b.fields);
           pay(fields, fields);
+          let layout;
+          if (b.layout) {
+            const config = z
+              .object({
+                source: z.string().optional(),
+                pages: z
+                  .array(z.string().max(1800000))
+                  .min(1)
+                  .max(3)
+                  .optional(),
+                slots: z
+                  .array(
+                    z.strictObject({
+                      kind: z.enum(Object.keys(slots)),
+                      page: z.int().min(0).max(2),
+                      x: z.int().min(0),
+                      y: z.int().min(0),
+                      size: z.int().min(12).max(44),
+                      width: z.int().min(80).max(800),
+                    }),
+                  )
+                  .min(2)
+                  .max(40),
+              })
+              .parse(b.layout);
+            const original = forms.find(
+              (f) => f.layout && f.layout.id === config.source,
+            )?.layout;
+            check(
+              config.pages || original,
+              "원본 양식이 바뀌었습니다. 다시 불러오세요.",
+            );
+            const pages =
+              config.pages?.map(paperImage) ?? store.paper(original);
+            for (const kind of ["worker", "mark"])
+              check(
+                config.slots.some((x) => x.kind === kind),
+                "근로자 성명과 손서명을 배치하세요.",
+              );
+            for (const slot of config.slots) {
+              const { w, h } = boxSize(slot);
+              check(
+                slot.page < pages.length &&
+                  slot.x + w <= 1000 &&
+                  slot.y + h <= 1415,
+                "양식 범위를 벗어난 항목입니다.",
+              );
+            }
+            check(
+              pages.join("").length <= 1800000,
+              "변환 용량을 초과했습니다.",
+            );
+            layout = store.savePaper(c.id, pages, config.slots);
+          }
           const item = {
+            layout,
             id: old?.id ?? id(),
             name,
             version: b.version + 1,
@@ -1365,12 +1446,22 @@ export function service(
           };
           if (old) forms[forms.indexOf(old)] = item;
           else forms.unshift(item);
-          response = { formId: item.id };
+          response = { formId: item.id, layout };
         }
         break;
       }
       case "shift": {
         const s = newShift.parse(b);
+        if (b.layout) {
+          const form = get(c.contractForms || [], b.formId);
+          check(
+            form.layout &&
+              form.layout.id === b.layout.id &&
+              form.version === b.formVersion,
+            "회사 양식이 변경되었습니다. 다시 불러오세요.",
+          );
+          s.layout = form.layout;
+        }
         pay(s, s);
         c.shifts.unshift({
           ...s,
@@ -2117,11 +2208,13 @@ export function service(
             "서명을 처리 중입니다. 잠시 후 확인하세요.",
           );
           const workerMark = signature.optional().parse(b.mark);
+          check(!s.layout || workerMark, "회사 양식에 손서명해 주세요.");
           const doc = signedDocument(s, a, w, access, workerMark);
           rendering.add(digest);
           try {
             const bytes = await renderPdf({
               ...doc,
+              sheet: printable(doc.sheet),
               workerMark,
               employerMark: s.contractTemplate?.mark,
               seal: s.contractTemplate?.seal,
@@ -2256,7 +2349,9 @@ export function service(
                 : undefined,
             sheet:
               proposal || (!contract && status === "요청")
-                ? sheetData({ ...s, ...contractFields(s, a) }, w.name)
+                ? printable(
+                    sheetData({ ...s, ...contractFields(s, a) }, w.name),
+                  )
                 : undefined,
             entry: {
               status: a.absent ? "결근" : status,

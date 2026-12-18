@@ -800,3 +800,26 @@ details summary {
   width: 100%;
   min-width: 0;
 }
+.paper-tools {
+  min-width: 0;
+  border: 1px solid #b1cfc9;
+  border-radius: 10px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 10px;
+}
+.paper-tools legend {
+  font-weight: 700;
+}
+.paper-tools input {
+  max-width: 100%;
+  min-width: 0;
+}
+.paper-tools .actions {
+  flex-wrap: wrap;
+}
+.paper-tools button {
+  font-size: 13px;
+  padding: 7px;
+}

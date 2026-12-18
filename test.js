@@ -2433,3 +2433,69 @@ test("센터 계약 양식은 권한과 버전을 검사하며 기존 계약에 
   assert.equal(c.contractForms.length, 0);
   assert.equal(text, terms(c.shifts[0]));
 });
+
+test("회사 양식의 원본과 배치는 센터별로 보존하고 변조 및 오래된 양식을 거절한다", async (t) => {
+  const { crc32, deflateSync } = await import("node:zlib");
+  const { permitted } = await import("./access.js");
+  const { store, manage, center } = await adminFixture(t);
+  function chunk(name, data) {
+    const bytes = Buffer.alloc(data.length + 12);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(name, 4);
+    data.copy(bytes, 8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+    return bytes;
+  }
+  const image = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", Buffer.from("000004b0000006a20802000000", "hex")),
+    chunk("IDAT", deflateSync(Buffer.alloc(3601 * 1698, 0))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]).toString("base64");
+  const slots = ["worker", "mark"].map((kind, i) => ({
+    kind,
+    page: 0,
+    x: 30,
+    y: 30 + 100 * i,
+    width: 200,
+    size: 20,
+  }));
+  const fields = { ...s, clauses: sampleShift.clauses };
+  const input = {
+    name: "회사 양식",
+    approved: true,
+    version: 0,
+    fields,
+    layout: { pages: [image], slots },
+  };
+  for (const layout of [
+    { pages: ["bad"], slots },
+    { pages: [image], slots: [slots[0], slots[0]] },
+    { pages: [image], slots: [slots[0], { ...slots[1], x: 999 }] },
+  ])
+    await manage("saveForm", { ...input, layout }, 400);
+  const { formId, layout } = await manage("saveForm", input);
+  assert.deepEqual(store.paper(layout), [image]);
+  assert.throws(() => store.paper({ ...layout, center: "another" }));
+  assert.throws(() => store.paper({ ...layout, slots: [] }));
+  for (const role of ["dispatch", "payroll", "field"])
+    assert.equal(permitted({ role, center }, "formPage", center), false);
+  assert.equal(
+    permitted({ role: "manager", center }, "formPage", "other"),
+    false,
+  );
+  const shift = { ...fields, layout, formVersion: 1, formId };
+  await manage("shift", shift);
+  const next = await manage("saveForm", {
+    ...input,
+    formId,
+    version: 1,
+    layout: { source: layout.id, slots: [slots[0], { ...slots[1], x: 200 }] },
+  });
+  assert.notEqual(layout.id, next.layout.id);
+  await manage("shift", shift, 400);
+  await manage("removeForm", { formId, version: 2, approved: true });
+  const saved = store.read().centers[0].shifts[0];
+  assert.deepEqual(store.paper(saved.layout), [image]);
+  assert.ok(terms(saved).includes(layout.id));
+});

@@ -116,6 +116,9 @@ export async function renderPdf(doc, title = "일용 근로계약서") {
     pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
     footer{border-top:1px solid #ccd6de;padding-top:10px;overflow-wrap:anywhere;font-size:9pt}
     ${sheetCSS}</style><body>${body}</body></html>`);
+    await page.evaluate(async () => {
+      await Promise.all([...document.images].map((img) => img.decode()));
+    });
     return await page.pdf({ preferCSSPageSize: true, printBackground: true });
   } catch {
     throw Error("PDF 생성 실패 · 서버 설정을 확인하세요.");

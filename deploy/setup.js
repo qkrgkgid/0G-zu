@@ -94,6 +94,9 @@ export function preflight(env) {
     "public/web.js",
     "public/web.css",
     "public/sheet-worker.js",
+    "public/pdf.min.mjs",
+    "public/pdf.worker.min.mjs",
+    "public/pdf.renderer.min.mjs",
   ])
     accessSync(file, constants.R_OK);
   accessSync("/usr/bin/chromium", constants.X_OK);

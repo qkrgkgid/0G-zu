@@ -39,6 +39,7 @@ import {
   Download,
   Clock3,
 } from "lucide-react";
+import { PaperEditor } from "./paper-editor.jsx";
 import { ContractSheet, sheetData } from "./contract-sheet.js";
 import "./contract-sheet.css";
 import { day, won, fullLabels, insuranceLabels } from "./domain.js";
@@ -372,6 +373,8 @@ function RatePicker({ center, preset }) {
 }
 
 function ShiftEditor({ c, date, run, pick, manage, formId }) {
+  const [layout, setLayout] = state(null);
+  const dirty = !!layout?.edited;
   const forms = c.contractForms || [];
   const [selected, selectForm] = state(formId || "");
   const [preset, setPreset] = state(null);
@@ -393,10 +396,10 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
     }
     setPreset(f.fields);
     remount((n) => n + 1);
-    load(f);
+    load({ ...f });
+    setLayout(f.layout || null);
     rename(f.name);
     approve(false);
-    requestAnimationFrame(update);
   }
   async function saveForm(mode) {
     const remove = mode === "remove",
@@ -411,7 +414,14 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
           return;
       }
     }
+    if (
+      !remove &&
+      layout &&
+      ["worker", "mark"].some((k) => !layout.slots.some((s) => s.kind === k))
+    )
+      return alert("근로자 성명과 손서명을 모두 배치하세요.");
     const fields = values(Object.fromEntries(new FormData(ref.current)));
+    delete fields.layout;
     const message = remove
       ? "‘" + loaded.name + "’ 양식을 삭제할까요? 기존 계약은 유지됩니다."
       : (fresh ? "새 양식으로 등록" : "‘" + loaded.name + "’ 양식을 수정") +
@@ -425,7 +435,19 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
           formId: fresh ? undefined : loaded.id,
           version: fresh ? 0 : loaded.version,
           approved: true,
-          ...(remove ? {} : { name, fields }),
+          ...(remove
+            ? {}
+            : {
+                name,
+                fields,
+                layout: layout
+                  ? {
+                      slots: layout.slots,
+                      pages: layout.pages,
+                      source: layout.id,
+                    }
+                  : undefined,
+              }),
         },
         remove
           ? "양식을 삭제했습니다."
@@ -434,6 +456,7 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
       if (result) {
         const key = remove ? "" : result.formId;
         selectForm(key);
+        setLayout(result.layout || null);
         load(
           remove
             ? null
@@ -441,6 +464,7 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
                 id: key,
                 version: fresh ? 1 : loaded.version + 1,
                 name: name.trim(),
+                layout: result.layout,
                 fields,
               },
         );
@@ -461,6 +485,9 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
     );
     return {
       ...asRates(trimmed),
+      layout: layout || undefined,
+      formId: loaded?.id,
+      formVersion: loaded?.version,
       operator: trimmed.operator || trimmed.employer,
       count: +v.count,
       clauses: Object.fromEntries(
@@ -493,6 +520,10 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
     }
   }
   effect(() => {
+    approve(false);
+    update();
+  }, [layout, loaded]);
+  effect(() => {
     if (formId) apply(true);
     else update();
   }, []);
@@ -507,6 +538,7 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
       }}
       onSubmit={async (e) => {
         e.preventDefault();
+        if (dirty) return alert("파일과 배치를 먼저 양식으로 저장하세요.");
         const s = values(Object.fromEntries(new FormData(e.currentTarget)));
         if (
           !approval ||
@@ -584,6 +616,18 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
                 근무일·인원·서명·직인은 제외됩니다. 근로자 개인정보는 입력하지
                 마세요.
               </small>
+              <PaperEditor
+                key={serial}
+                layout={layout}
+                busy={busy}
+                lock={lock}
+                change={(v) => setLayout(v ? { ...v, edited: true } : null)}
+              />
+              {dirty && (
+                <small role="status">
+                  파일 배치 후 양식 등록 또는 수정을 눌러 저장하세요.
+                </small>
+              )}
               <label>
                 양식 이름
                 <input
@@ -2789,6 +2833,19 @@ function Portal() {
       );
   }, [session, documentId]);
   async function act(op, b = {}) {
+    if (op === "sign" && visible?.sheet?.layout) {
+      if (!b.mark?.length) throw Error("회사 양식에 손서명해 주세요.");
+      const pages = document.querySelectorAll(
+        ".contract-sheet .paper-page img",
+      );
+      if (
+        pages.length < visible.sheet.layout.count ||
+        Array.from(pages).some((img) => !img.complete || !img.naturalWidth)
+      )
+        throw Error(
+          "회사 양식이 모두 표시된 후 서명하세요. 이미지가 보이지 않으면 다시 접속하세요.",
+        );
+    }
     const result = await call("portal/" + op, { ...b, link, session });
     if (op === "otp") {
       mark(true);
@@ -2972,7 +3029,9 @@ function Portal() {
                     label={a.contract ? "변경계약 전자서명" : "전자서명"}
                   >
                     <Field name="name" title="본인 성명 입력" />
-                    <Signature />
+                    <Signature
+                      label={sheet?.layout ? "근로자 손서명 (필수)" : undefined}
+                    />
                     <label>
                       <input required type="checkbox" /> 위 근로조건과
                       전자서명에 동의합니다.
