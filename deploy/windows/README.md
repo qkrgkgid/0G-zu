@@ -31,3 +31,9 @@ ZIP SHA-256 `74f977817058701714ee94a250f8d1b3a568ff2c85c484c31caefb867c4e0533`
 ## 소스 검토와 빌드
 
 소스 폴더에서 Windows 명령 프롬프트로 build.cmd를 실행하면 .NET Framework C# 컴파일러로 판정 테스트와 Windows GUI를 빌드합니다. 빌드에는 관리자 권한이 필요하지 않습니다. 실행 파일 배포본은 Linux에서 Mono C# 컴파일러로 빌드했으며 실기기에서의 WMI 조회와 화면은 추가 확인이 필요합니다.
+
+## 다음 단계 · Hyper-V 시험 VM 준비
+
+[2단계 설치 도구 다운로드](https://raw.githubusercontent.com/qkrgkgid/0G-zu/daily-worker-management/deploy/windows/hyperv/DaycenterVM-2.0.zip) · [사용법과 주의 사항](hyperv/README.txt)
+
+관리자용 도구는 Windows 기능 활성화와 VM 생성을 별도로 확인합니다. 자동 재부팅, Ubuntu 설치, 외부 연결은 실행하지 않습니다.
