@@ -2,6 +2,10 @@
 
 Windows 11 x64의 .NET Framework 4.8 환경에서 사용하는 내부 시험 준비 도구입니다. Windows 기능과 방화벽을 변경하지 않습니다. 가상 머신을 생성하거나 파일을 정리하지 않습니다.
 
+[Windows 사전진단 ZIP 다운로드](https://github.com/qkrgkgid/0G-zu/raw/refs/heads/daily-worker-management/deploy/windows/DaycenterCheck-1.0.zip)
+
+ZIP SHA-256 `74f977817058701714ee94a250f8d1b3a568ff2c85c484c31caefb867c4e0533`
+
 ## 실행
 
 1. 압축을 풀고 DaycenterCheck.exe를 일반 사용자로 실행합니다. 별도 설치나 재부팅이 필요하지 않습니다.
