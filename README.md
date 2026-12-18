@@ -6,6 +6,8 @@
 
 ### v1.0 시범 운영
 
+[Windows 11 사전진단 안내](deploy/windows/README.md)
+
 [관리자와 근로자 체험 안내서](docs/pilot-guide.md) · [운영 전 점검과 실단말 검증](docs/release-check.md) · [서버 설치와 모의 배포](deploy/README.md) · [발송폰 배포 서명](android/README.md)
 
 [로컬 서버·무료 DDNS 설치 안내](deploy/local.md) · [첫해 운영비 계산기](docs/cost.html)

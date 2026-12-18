@@ -10,3 +10,5 @@ data/
 *.keystore
 daycenter.env
 daycenter.caddy
+
+/deploy/windows/*.exe
