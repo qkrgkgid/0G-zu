@@ -12,3 +12,5 @@ daycenter.env
 daycenter.caddy
 
 /deploy/windows/*.exe
+
+/deploy/windows/connect/*.exe

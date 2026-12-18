@@ -29,6 +29,8 @@ bash deploy/lab/install.sh
 
 ## Windows에서 접속
 
+[바탕화면 접속 도구 다운로드 및 사용법](../windows/connect/README.md) · 기존 SSH 연결을 확인한 뒤 필요할 때만 새 터널을 연다.
+
 새 PowerShell에서 아래 명령의 IP를 가상 서버의 현재 IP로 바꾼다. SSH 터널이 연결된 창을 열어 둔 채 Windows 브라우저에서 정확히 http://127.0.0.1:18300 을 연다. 창에 아무것도 나오지 않는 것이 정상이다. 종료할 때는 Ctrl+C를 누른다.
 
 ```powershell
