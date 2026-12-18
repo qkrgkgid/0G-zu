@@ -236,6 +236,10 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
     ).session;
     return (await portal("state")).shifts[0];
   }
+  const request = { shift, document: first.id };
+  await portal("requestPaper", { ...request, shift: "other" }, 400);
+  await portal("requestPaper", request);
+  await portal("requestPaper", request, 400);
   const args = { worker, shift, current: first.digest };
   await admin("reissue", args);
   const queued = store.read().jobs[0];
@@ -261,6 +265,26 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   assert.equal(changed.contract.previous, first.digest);
   assert.ok(changed.previous[0].received);
   assert.ok(!changed.contract.received);
+  assert.ok(changed.previous[0].paperRequested);
+  assert.ok(!changed.contract.paperRequested);
+  await portal("requestPaper", request, 400);
+  const delivery = {
+    ...request,
+    worker,
+    confirmed: true,
+    digest: first.digest,
+  };
+  await admin(
+    "deliverPaper",
+    { ...delivery, digest: changed.contract.digest },
+    400,
+  );
+  await admin("deliverPaper", { ...delivery, confirmed: false }, 400);
+  await admin("deliverPaper", delivery);
+  await admin("deliverPaper", delivery, 400);
+  const paper = (await portal("state")).shifts[0].entry;
+  assert.ok(paper.previous[0].paperDelivered);
+  assert.ok(!paper.contract.paperDelivered && !paper.contract.received);
   assert.deepEqual(await download(first), original);
   await portal("view", { shift, document: first.id }, 400);
   await portal("view", { shift, document: changed.contract.id });

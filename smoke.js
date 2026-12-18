@@ -196,11 +196,20 @@ try {
   const downloaded = mobile.waitForEvent("download");
   await click(mobile, "제1판 PDF 저장");
   assert.equal(await (await downloaded).failure(), null);
+  await click(mobile, "종이 사본 요청");
+  await mobile.getByText(/종이 교부 요청일/).waitFor();
   await click(mobile, "계약서 수령 확인");
   await mobile.getByText("수령 확인 완료", { exact: false }).first().waitFor();
   await admin.reload();
   await button("전자계약");
   await admin.getByText("수령 확인", { exact: true }).waitFor();
+  await admin
+    .locator('select[aria-label="계약 상태"]')
+    .selectOption("종이 교부 대기");
+  await button("계약 관리");
+  await button("제1판 종이 교부 기록");
+  await admin.locator('select[aria-label="계약 상태"]').selectOption("");
+  await admin.getByText("종이 교부 기록 완료").waitFor();
   const doc = store.read().centers[0].shifts[0].people[0].contract;
   assert.match(doc.text, /사업주 손서명 SHA-256/);
   assert.match(doc.text, /근로자 손서명 SHA-256/);

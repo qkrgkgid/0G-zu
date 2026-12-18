@@ -30,6 +30,7 @@ const manager = [
   "shift",
   "cancel",
   "document",
+  "deliverPaper",
   "amend",
   "reissue",
   "remindSign",

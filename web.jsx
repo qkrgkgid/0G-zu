@@ -532,7 +532,7 @@ function PdfButton({ doc, path, params, after }) {
   );
 }
 
-function ContractRecord({ doc, ...props }) {
+function ContractRecord({ doc, paper, current = false, ...props }) {
   return (
     <article>
       <h3>서명본 · 제{doc.version || 1}판</h3>
@@ -547,6 +547,50 @@ function ContractRecord({ doc, ...props }) {
         </details>
       )}
       <PdfButton doc={doc} {...props} />
+      {doc.paperRequested && (
+        <p>
+          종이 교부 요청일 ·{" "}
+          {new Date(doc.paperRequested).toLocaleString("ko-KR")}
+        </p>
+      )}
+      {doc.paperDelivered ? (
+        <p>
+          종이 교부 기록 ·{" "}
+          {new Date(doc.paperDelivered).toLocaleString("ko-KR")}
+        </p>
+      ) : (
+        doc.id &&
+        (current || doc.paperRequested) &&
+        paper &&
+        (props.path === "admin" ? (
+          <button
+            className="ghost"
+            onClick={() =>
+              confirm(
+                "제" +
+                  doc.version +
+                  "판 서명본을 인쇄해 근로자 본인에게 직접 전달했습니까? 담당자와 현재 시각이 기록됩니다.",
+              ) && paper(doc)
+            }
+          >
+            제{doc.version}판 종이 교부 기록
+          </button>
+        ) : (
+          !doc.paperRequested && (
+            <button
+              className="ghost"
+              onClick={() =>
+                confirm(
+                  "센터에 제" + doc.version + "판 종이 사본을 요청할까요?",
+                ) && paper(doc)
+              }
+            >
+              종이 사본 요청
+            </button>
+          )
+        ))
+      )}
+
       {doc.received && (
         <p>수령 확인 완료 · {new Date(doc.received).toLocaleString("ko-KR")}</p>
       )}
@@ -556,7 +600,7 @@ function ContractRecord({ doc, ...props }) {
 function Archive({ entry, ...props }) {
   return (
     <>
-      <ContractRecord doc={entry.contract} {...props} />
+      <ContractRecord current doc={entry.contract} {...props} />
       {entry.previous?.map((doc) => (
         <details key={doc.digest}>
           <summary>이전 계약 · 제{doc.version || 1}판</summary>
@@ -2193,6 +2237,19 @@ function Admin() {
               <Archive
                 entry={a}
                 path="admin"
+                paper={(doc) =>
+                  run(
+                    "deliverPaper",
+                    {
+                      worker: w.id,
+                      shift: s.id,
+                      document: doc.id,
+                      digest: doc.digest,
+                      confirmed: true,
+                    },
+                    "종이 교부를 기록했습니다.",
+                  )
+                }
                 params={{ center: c.id, worker: w.id, shift: s.id }}
               />
               <p>
@@ -2218,7 +2275,7 @@ function Admin() {
                 return (
                   <p key={i}>
                     {new Date(event.at).toLocaleString("ko-KR")} · 제
-                    {event.version}판 · {event.type}{" "}
+                    {event.version}판 · {event.type} {event.actor}{" "}
                     {status &&
                       " / " +
                         {
@@ -2456,6 +2513,12 @@ function Portal() {
                   <Archive
                     entry={a}
                     path="portal"
+                    paper={(doc) =>
+                      act("requestPaper", {
+                        shift: id,
+                        document: doc.id,
+                      }).catch((e) => alert(e.message))
+                    }
                     params={{ link, session, shift: id }}
                     after={() => act("state")}
                   />

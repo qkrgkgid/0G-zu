@@ -640,6 +640,26 @@ export function service(
       check(!c.billing?.[schedule().id]?.invoice, "청구가 끝난 근무조입니다.");
     let response = {};
     switch (op) {
+      case "deliverPaper": {
+        const a = entry();
+        const doc = get(
+          [a.contract, ...(a.previous || [])].filter((x) => x?.id),
+          str.parse(b.document),
+        );
+        check(
+          b.confirmed === true &&
+            b.digest === doc.digest &&
+            !doc.paperDelivered &&
+            (doc === a.contract || doc.paperRequested),
+          "교부 대상과 서명본 버전을 다시 확인하세요.",
+        );
+        store.document(doc);
+        doc.paperDelivered = Date.now();
+        logEvent(a, "종이 교부 기록", doc);
+        a.events.at(-1).actor = req.user.name;
+        response.id = doc.id;
+        break;
+      }
       case "document":
         return serveDocument(d, c, entry(), b, res, req.user.name);
       case "practice": {
@@ -1843,6 +1863,21 @@ export function service(
     if (op === "payslip") {
       const s = get(c.shifts, scope);
       return payslip(res, w.id, c, s, w, get(s.people, w.id));
+    }
+    if (op === "requestPaper") {
+      const a = get(get(c.shifts, scope).people, w.id);
+      const doc = a.contract;
+      check(
+        doc?.id &&
+          doc.id === b.document &&
+          !doc.paperDelivered &&
+          !doc.paperRequested,
+        "현재 서명본의 종이 교부 상태를 확인하세요.",
+      );
+      doc.paperRequested = Date.now();
+      logEvent(a, "종이 교부 요청", doc);
+      audit(w.id, op, c.id, doc.id);
+      save(d);
     }
     if (op === "view") {
       const a = get(get(c.shifts, scope).people, w.id);

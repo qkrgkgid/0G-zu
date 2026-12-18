@@ -84,6 +84,11 @@ async function download(op, data, file) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+function pendingPaper(a) {
+  return [a?.contract, ...(a?.previous || [])].filter(
+    (doc) => doc?.paperRequested && !doc.paperDelivered,
+  );
+}
 function status(a) {
   if (!a) return "배정 전";
   if (a.absent) return "결근";
@@ -118,7 +123,13 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
         (name + " " + s.site).toLowerCase().includes(q.trim().toLowerCase()),
     )
     .sort((a, b) => b.s.date.localeCompare(a.s.date));
-  const shown = rows.filter((r) => !filter || filter === r.state);
+  const shown = rows.filter(
+    (r) =>
+      !filter ||
+      (filter === "종이 교부 대기"
+        ? pendingPaper(r.a).length > 0
+        : filter === r.state),
+  );
   const ids = shown.map((r) => r.a?.contract?.id).filter(Boolean);
   const auth = (
     <label>
@@ -187,13 +198,21 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             onChange={(e) => select(e.target.value)}
           >
             <option value="">전체 상태</option>
-            {[...new Set(rows.map((r) => r.state).concat(filter || []))].map(
-              (k) => (
-                <option key={k} value={k}>
-                  {k} · {rows.filter((r) => r.state === k).length}
-                </option>
+            <option value="종이 교부 대기">
+              종이 교부 대기 ·{" "}
+              {rows.filter((r) => pendingPaper(r.a).length).length}
+            </option>
+            {[
+              ...new Set(
+                rows
+                  .map((r) => r.state)
+                  .concat(filter && filter !== "종이 교부 대기" ? filter : []),
               ),
-            )}
+            ].map((k) => (
+              <option key={k} value={k}>
+                {k} · {rows.filter((r) => r.state === k).length}
+              </option>
+            ))}
           </select>
         </div>
         {!shown.length && (
@@ -228,6 +247,12 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                 </small>
               </div>
               <b>{state}</b>
+              {pendingPaper(a).map((doc) => (
+                <strong key={doc.id}>제{doc.version}판 종이 교부 대기</strong>
+              ))}
+              {a?.contract?.paperDelivered && (
+                <small>종이 교부 기록 완료</small>
+              )}
               <div className="actions">
                 {a?.contract && (
                   <button
