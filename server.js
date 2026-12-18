@@ -1,3 +1,4 @@
+import { contractZip } from "./archive.js";
 import { mountSecurity } from "./management.js";
 import { kinds, renderNote } from "./messaging.js";
 import { saveProfile, setCriteria } from "./profiles.js";
@@ -32,6 +33,27 @@ const hash = (x) => createHash("sha256").update(x).digest("hex");
 const minute = 60000;
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const str = z.string().trim().min(1).max(100);
+const signature = z
+  .array(
+    z
+      .array(
+        z.tuple([
+          z.number().int().min(0).max(400),
+          z.number().int().min(0).max(112),
+        ]),
+      )
+      .min(2)
+      .max(1600),
+  )
+  .min(1)
+  .max(40)
+  .refine(
+    (paths) =>
+      paths.flat().length <= 1600 &&
+      paths.some((path) =>
+        path.some(([x, y]) => Math.hypot(x - path[0][0], y - path[0][1]) >= 5),
+      ),
+  );
 const note = z.string().trim().max(1000);
 const cash = z.number().int().min(0).max(10000000);
 const statutory = z.object({
@@ -620,18 +642,130 @@ export function service(
     switch (op) {
       case "document":
         return serveDocument(d, c, entry(), b, res, req.user.name);
+      case "practice": {
+        limit("practice" + req.user.name, 5);
+        const mark = signature.optional().parse(b.mark);
+        const text = [
+          "모의 계약 · 실제 계약 및 본인 인증 아님",
+          b.shift
+            ? terms(schedule())
+            : "가상센터 · 분류 업무 · 09:00 ~ 18:00 · 휴게 12:00 ~ 13:00\n시급 13,000원 · 식대 10,000원 · 금요일 지급",
+          "근로자 · 연습용 홍길동",
+        ].join("\n");
+        const key = Symbol();
+        check(rendering.size < 2, "PDF 생성 중입니다.");
+        rendering.add(key);
+        try {
+          const bytes = await renderPdf(
+            { text, digest: sha256(text), workerMark: mark },
+            "연습용 · 서명 시험",
+          );
+          return res.attachment("practice.pdf").send(bytes);
+        } finally {
+          rendering.delete(key);
+        }
+      }
+      case "saveTemplate":
+      case "applyTemplate":
+      case "contractZip": {
+        limit("contractAuth" + req.user.name, 5);
+        if (!matches(req.user, b.password)) {
+          audit(req.user.name, "contract-denied", c.id);
+          return res.status(403).json({ error: "재인증에 실패했습니다." });
+        }
+        if (op === "contractZip") {
+          const ids = z.array(str).min(1).max(20).parse(b.ids);
+          const docs = new Map(
+            c.shifts.flatMap((s) =>
+              s.people
+                .filter((a) => a.contract?.id)
+                .map((a) => [a.contract.id, a.contract]),
+            ),
+          );
+          check(
+            new Set(ids).size === ids.length && ids.every((id) => docs.has(id)),
+            "서명본을 다시 선택하세요.",
+          );
+          let total = 0;
+          const files = ids.map((id) => {
+            const bytes = store.document(docs.get(id));
+            total += bytes.length;
+            check(total <= 32 * 1024 * 1024, "32MB 이내로 선택하세요.");
+            return bytes;
+          });
+          audit(req.user.name, op, c.id, ids);
+          return res.attachment("contracts.zip").send(contractZip(files));
+        }
+        const t = c.contractTemplate;
+        check(
+          b.version === (t?.version || 0) && b.approved === true,
+          "양식과 승인 권한을 다시 확인하세요.",
+        );
+        const approval = { by: req.user.name, at: Date.now() };
+        if (op === "saveTemplate") {
+          const mark = signature.optional().parse(b.mark);
+          c.contractTemplate = {
+            version: b.version + 1,
+            employer: str.parse(b.employer),
+            signer: str.parse(b.signer),
+            body: note.min(1).parse(b.body),
+            seal: z
+              .string()
+              .trim()
+              .max(8)
+              .regex(/^[가-힣a-zA-Z0-9 ]*$/)
+              .parse(b.seal),
+            mark,
+            markHash: mark && sha256(JSON.stringify(mark)),
+            ...approval,
+          };
+        } else {
+          const s = schedule();
+          check(
+            t &&
+              t.employer === s.employer &&
+              t.signer === s.signer &&
+              s.count > 0 &&
+              !s.people.length &&
+              !c.billing?.[s.id]?.invoice &&
+              shiftEnd(s) > Date.now() &&
+              b.current === rosterVersion(s),
+            "사업주·서명자가 일치하는 출근 요청 전 근무조만 가능합니다.",
+          );
+          check(
+            t.version !== s.contractTemplate?.version,
+            "이미 적용된 버전입니다.",
+          );
+          s.contractTemplate = { ...t };
+          s.approval = approval;
+          record(s, req.user.name, "표준 특약 적용", { version: t.version });
+        }
+        break;
+      }
+      case "remindSign":
       case "reissue":
       case "amend": {
         const s = schedule(),
           w = person(),
           a = entry();
         check(
-          (a.status === "확정" || (op === "reissue" && a.status === "취소")) &&
-            a.contract &&
-            a.contract.digest === b.current,
+          op === "remindSign"
+            ? a.status === "확정" &&
+                !a.absent &&
+                !a.closed &&
+                (!a.contract || a.change) &&
+                (!a.contract || a.contract.digest === b.current)
+            : (a.status === "확정" ||
+                (op === "reissue" && a.status === "취소")) &&
+                a.contract &&
+                a.contract.digest === b.current,
           "현재 계약을 다시 확인하세요.",
         );
         if (op === "amend") {
+          check(
+            !s.contractTemplate || roleOf(req.user) === "owner",
+            "표준 특약이 적용된 계약은 총괄 관리자만 변경할 수 있습니다.",
+          );
           check(
             !a.absent && !a.change && !a.closed && b.approved === true,
             "진행 중인 변경계약 또는 마감 여부를 확인하세요.",
@@ -673,6 +807,26 @@ export function service(
           );
         }
         const oldDigest = w.links?.[s.id]?.digest;
+        if (op === "remindSign") {
+          const attempts = new Set(
+            (a.events || [])
+              .filter((e) => e.type.includes("서명 요청"))
+              .map((e) => e.job),
+          );
+          check(
+            !d.jobs.some(
+              (j) =>
+                j.center === c.id &&
+                j.phone === w.phone &&
+                (attempts.has(j.id) ||
+                  (j.body && hash(j.body.split("/#").at(-1)) === oldDigest)) &&
+                (["queued", "sending"].includes(j.status) ||
+                  (["sent", "unknown"].includes(j.status) &&
+                    (j.at || j.created) > Date.now() - 10 * minute)),
+            ),
+            "문자가 대기 중이거나 최근 10분 이내에 발송되었습니다.",
+          );
+        }
         for (const j of d.jobs) {
           if (j.center !== c.id || j.phone !== w.phone || j.status !== "queued")
             continue;
@@ -683,7 +837,12 @@ export function service(
           }
         }
         const url = link(w, s.id);
-        const label = op === "amend" ? "변경계약 서명 요청" : "계약서 재교부";
+        const label =
+          op === "remindSign"
+            ? "미서명 요청"
+            : op === "amend"
+              ? "변경계약 서명 요청"
+              : "계약서 재교부";
         enqueue(
           d,
           c,
@@ -694,7 +853,7 @@ export function service(
         logEvent(
           a,
           label + " 문자 등록",
-          op === "amend" ? draft(s, a) : a.contract,
+          op !== "reissue" ? draft(s, a) : a.contract,
           d.jobs[0].id,
         );
         break;
@@ -1101,6 +1260,10 @@ export function service(
         );
         if (update) {
           check(
+            !s.contractTemplate || roleOf(req.user) === "owner",
+            "표준 특약이 적용된 계약은 총괄 관리자만 변경할 수 있습니다.",
+          );
+          check(
             count > 0 &&
               Date.parse(s.date + "T" + s.start + ":00+09:00") > Date.now(),
             "근무 시작 전 유효한 근무조만 조건을 변경할 수 있습니다.",
@@ -1264,7 +1427,10 @@ export function service(
             "[" +
               c.name +
               "] " +
-              terms(s) +
+              (s.contractTemplate
+                ? terms({ ...s, contractTemplate: undefined }) +
+                  "\n센터 표준 특약은 링크에서 확인하세요."
+                : terms(s)) +
               "\n근무 종료 전 최대 2시간 내 수락 후 계약 내용을 확인하고 서명해 주세요. " +
               link(w, s.id),
             until,
@@ -1724,10 +1890,16 @@ export function service(
             rendering.size < 2 && !rendering.has(digest),
             "서명을 처리 중입니다. 잠시 후 확인하세요.",
           );
-          const doc = signedDocument(s, a, w, access);
+          const workerMark = signature.optional().parse(b.mark);
+          const doc = signedDocument(s, a, w, access, workerMark);
           rendering.add(digest);
           try {
-            const bytes = await renderPdf(doc);
+            const bytes = await renderPdf({
+              ...doc,
+              workerMark,
+              employerMark: s.contractTemplate?.mark,
+              seal: s.contractTemplate?.seal,
+            });
             // Re-read state and repeat authentication after the asynchronous render.
             return await portal(req, res, { doc, bytes });
           } finally {

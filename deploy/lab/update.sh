@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Update the installed loopback lab only. Keep credentials, data and snapshots outside app.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+base="$HOME/.local/share/daycenter-lab"
+app="$base/app"
+unit=daycenter-lab.service
+backup=daycenter-lab-backup.service
+fail(){ echo "$1" >&2; exit 1; }
+[[ -f "$base/.registered" && -s "$base/key.env" && -s "$base/data/day.db" && -x "$app/node" ]] || fail '기존 시험 설치를 확인하세요.'
+exec 9>"$base/update.lock"
+flock -n 9 || fail '업데이트가 이미 진행 중입니다.'
+systemctl --user is-active --quiet "$unit" || fail '기존 서비스를 먼저 확인하세요.'
+for file in package.json pnpm-lock.yaml pnpm-workspace.yaml; do
+  cmp -s "$file" "$app/$file" || fail '설치 의존성이 변경되어 업데이트를 중단합니다.'
+done
+(( $(df -B1 --output=avail "$base" | tail -1) > $(du -sb "$app" | cut -f1) + 3*1024**3 )) || fail '앱 복사 후 3GB 이상 여유 공간이 필요합니다.'
+stage=$(mktemp -d "$base/update.XXXXXX")
+old="$base/previous-${stage##*.}"
+stopped=0
+cleanup(){
+  local rc=$?
+  trap - EXIT INT TERM
+  if (( stopped )); then
+    echo '업데이트 중단 · 이전 앱을 다시 시작합니다.' >&2
+    if [[ -d "$old" ]]; then
+      systemctl --user stop "$unit"
+      if [[ -d "$app" ]]; then mv -T "$app" "$stage/failed"; fi
+      mv -T "$old" "$app"
+    fi
+    systemctl --user start "$unit"
+  fi
+  rm -rf -- "$stage"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+[[ ! -e "$old" ]]
+echo '1/3 · 새 앱 빌드 및 PDF 검사'
+cp -a --reflink=auto "$app" "$stage/app"
+cp ./*.js ./*.jsx ./*.css index.html "$stage/app/"
+cp deploy/lab/{local.js,register.js,reserve.js} "$stage/app/"
+(
+  cd "$stage/app"
+  export PATH="$PWD:$PATH" CHROME="$PWD/chrome/chrome"
+  node build.js
+  node --input-type=module <<'JS'
+import './server.js';
+import {renderPdf,sha256} from './contracts.js';
+const text="일터 업데이트 시험";
+const bytes=await renderPdf({text,digest:sha256(text)});
+if(bytes.subarray(0,5).toString()!=="%PDF-")throw Error("PDF 검사 실패");
+JS
+)
+echo '2/3 · 서비스 일시 중지 및 백업 검증'
+stopped=1
+systemctl --user stop "$unit"
+systemctl --user start "$backup"
+mv -T "$app" "$old"
+mv -T "$stage/app" "$app"
+echo '3/3 · 새 앱 시작 및 로그인 차단 검사'
+systemctl --user start "$unit"
+for i in {1..15}; do
+  if [[ $(curl -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:18300/admin/state) == 401 ]] &&
+    curl -fsS --noproxy '*' --max-time 3 http://127.0.0.1:18300/web.js | cmp -s - "$app/public/web.js"; then
+    stopped=0
+    echo "업데이트 완료 · 이전 앱 보관 위치 $old"
+    exit 0
+  fi
+  sleep 1
+done
+fail '서비스 검증 실패'

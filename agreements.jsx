@@ -1,0 +1,442 @@
+import React, { useState, useRef } from "react";
+import { terms } from "./domain.js";
+import { rosterVersion } from "./roster.js";
+import "./agreements.css";
+
+export function Signature({ label = "근로자 손서명 (선택)" }) {
+  const [lines, set] = useState([]),
+    active = useRef(null);
+  function draw(e, start) {
+    if (start) {
+      if (active.current !== null || lines.length >= 40) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      active.current = e.pointerId;
+    }
+    if (active.current !== e.pointerId) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const scale = (value, size, max) =>
+      Math.min(max, Math.max(0, Math.round((value / size) * max)));
+    const point = [
+      scale(e.clientX - r.left, r.width, 400),
+      scale(e.clientY - r.top, r.height, 112),
+    ];
+    set((old) =>
+      old.flat().length >= 1600
+        ? old
+        : start
+          ? [...old, [point]]
+          : [...old.slice(0, -1), [...old.at(-1), point]],
+    );
+  }
+  return (
+    <div className="ink">
+      <div className="actions">
+        {label}
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            active.current = null;
+            set([]);
+          }}
+        >
+          지우기
+        </button>
+      </div>
+      <svg
+        aria-label={label}
+        viewBox="0 0 400 112"
+        onPointerDown={(e) => draw(e, true)}
+        onPointerMove={(e) => draw(e, false)}
+        onLostPointerCapture={() => (active.current = null)}
+      >
+        {lines.map((line, i) => (
+          <polyline key={i} points={line.join(" ")} />
+        ))}
+      </svg>
+      <input
+        type="hidden"
+        name="ink"
+        value={
+          lines.length ? JSON.stringify(lines.filter((l) => l.length > 1)) : ""
+        }
+      />
+      {lines.flat().length >= 1600 && (
+        <small>입력 한도에 도달했습니다. 지우고 다시 작성해 주세요.</small>
+      )}
+    </div>
+  );
+}
+function mark(v) {
+  return v.ink ? JSON.parse(v.ink) : undefined;
+}
+async function download(op, data, file) {
+  const res = await fetch("/admin/" + op, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw Error((await res.json()).error);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function status(a) {
+  if (!a) return "배정 전";
+  if (a.absent) return "결근";
+  if (a.status !== "확정") return a.status;
+  if (a.change) return "재서명 대기";
+  if (!a.contract) return "미서명";
+  return a.contract.received
+    ? "수령 확인"
+    : a.contract.opened
+      ? "PDF 열람"
+      : "서명 완료";
+}
+export function Agreements({ c, owner, Form, Box, action, run, trial }) {
+  const [q, search] = useState(""),
+    [date, pick] = useState(""),
+    [filter, select] = useState(""),
+    [modal, open] = useState("");
+  const t = c.contractTemplate;
+  const workers = new Map(c.workers.map((w) => [w.id, w.name]));
+  const rows = c.shifts
+    .flatMap((s) =>
+      (s.people.length ? s.people : [null]).map((a) => ({
+        s,
+        a,
+        name: workers.get(a?.id) || "배정 전",
+        state: !s.count && !a ? "취소" : status(a),
+      })),
+    )
+    .filter(
+      ({ s, name }) =>
+        (!date || s.date === date) &&
+        (name + " " + s.site).toLowerCase().includes(q.trim().toLowerCase()),
+    )
+    .sort((a, b) => b.s.date.localeCompare(a.s.date));
+  const shown = rows.filter((r) => !filter || filter === r.state);
+  const ids = shown.map((r) => r.a?.contract?.id).filter(Boolean);
+  const auth = (
+    <label>
+      총괄 관리자 비밀번호
+      <input
+        type="password"
+        required
+        name="password"
+        autoComplete="current-password"
+      />
+    </label>
+  );
+  const approval = (
+    <label>
+      <input type="checkbox" required />
+      사업주 또는 위임받은 담당자로서 내용을 승인합니다.
+    </label>
+  );
+  const manage = owner && !trial;
+  return (
+    <main className="agreements">
+      <header>
+        <div>
+          <small>{c.name} / 계약 관리</small>
+          <h1>전자계약</h1>
+        </div>
+        <div className="actions">
+          {manage && (
+            <button className="ghost" onClick={() => open("표준 특약 및 직인")}>
+              표준 특약 및 직인
+            </button>
+          )}
+          <button onClick={() => open("모의 계약")}>모의 계약</button>
+        </div>
+      </header>
+      <section>
+        <header>
+          <h2>계약 현황 · {shown.length}건</h2>
+          {manage && (
+            <button
+              className="ghost"
+              disabled={!ids.length || ids.length > 20}
+              onClick={() => open("서명본 일괄 저장")}
+            >
+              서명본 ZIP · {ids.length}건 / 최대 20건
+            </button>
+          )}
+        </header>
+        <div className="filters">
+          <input
+            type="search"
+            aria-label="계약 검색"
+            placeholder="이름 또는 현장 검색"
+            value={q}
+            onChange={(e) => search(e.target.value)}
+          />
+          <input
+            type="date"
+            aria-label="근무일"
+            value={date}
+            onChange={(e) => pick(e.target.value)}
+          />
+          <select
+            aria-label="계약 상태"
+            value={filter}
+            onChange={(e) => select(e.target.value)}
+          >
+            <option value="">전체 상태</option>
+            {[...new Set(rows.map((r) => r.state).concat(filter || []))].map(
+              (k) => (
+                <option key={k} value={k}>
+                  {k} · {rows.filter((r) => r.state === k).length}
+                </option>
+              ),
+            )}
+          </select>
+        </div>
+        {!shown.length && (
+          <div className="agreement-empty">
+            <h3>
+              {c.shifts.length
+                ? "일치하는 계약이 없습니다"
+                : "등록한 근무조가 없습니다"}
+            </h3>
+            {!c.shifts.length && (
+              <>
+                <p>
+                  근무조에 입력한 근로조건으로 계약서가 만들어집니다. 출근 수락
+                  후 서명할 수 있습니다.
+                </p>
+                <button onClick={() => action("근무조 등록")}>
+                  근무조 등록
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {shown.map(({ s, a, name, state }) => (
+          <article key={s.id + (a?.id || "")}>
+            <div className="line">
+              <div>
+                <strong>
+                  {name} · {s.site}
+                </strong>
+                <small>
+                  {s.date} · {s.start} ~ {s.end}
+                </small>
+              </div>
+              <b>{state}</b>
+              <div className="actions">
+                {a?.contract && (
+                  <button
+                    onClick={() =>
+                      action("계약 관리", { worker: a.id, shift: s.id })
+                    }
+                  >
+                    계약 관리
+                  </button>
+                )}
+                {["미서명", "재서명 대기"].includes(state) && !a.closed && (
+                  <button
+                    className="ghost"
+                    onClick={() =>
+                      confirm(
+                        "기존 링크와 인증 세션이 만료됩니다. 새 서명 요청을 문자 대기열에 등록할까요?",
+                      ) &&
+                      run(
+                        "remindSign",
+                        {
+                          worker: a.id,
+                          shift: s.id,
+                          current: a.contract?.digest,
+                        },
+                        "문자 대기열에 등록했습니다.",
+                      )
+                    }
+                  >
+                    서명 재요청
+                  </button>
+                )}
+                {!a && s.count > 0 && (
+                  <button onClick={() => action("출근 요청", { shift: s.id })}>
+                    후보자 및 응답 보기
+                  </button>
+                )}
+              </div>
+            </div>
+            <details>
+              <summary>계약 내용 및 이력</summary>
+              <pre>
+                {a?.contract && !a.change
+                  ? a.contract.text
+                  : terms({
+                      ...s,
+                      conditions: a?.change?.conditions ?? s.conditions,
+                    })}
+              </pre>
+              {a?.cancelled && (
+                <p>
+                  배정 취소 · {a.cancelled.by} ·{" "}
+                  {new Date(a.cancelled.at).toLocaleString("ko-KR")}
+                </p>
+              )}
+              {a?.change && <p>변경 사유 · {a.change.reason}</p>}
+              {s.rosterLog
+                ?.filter((l) => !l.worker || l.worker === a?.id)
+                .map((l, i) => (
+                  <p key={i}>
+                    {new Date(l.at).toLocaleString("ko-KR")} · {l.type}{" "}
+                    {l.reason}{" "}
+                    {l.oldConditions && l.oldConditions + " → " + l.conditions}
+                  </p>
+                ))}
+              {a?.events?.map((e, i) => (
+                <p key={i}>
+                  {new Date(e.at).toLocaleString("ko-KR")} · 제{e.version}판 ·{" "}
+                  {e.type}
+                </p>
+              ))}
+              {!a &&
+                manage &&
+                t &&
+                s.count > 0 &&
+                t.version !== s.contractTemplate?.version && (
+                  <details>
+                    <summary>표준 특약 제{t.version}판 적용</summary>
+                    <pre>{terms({ ...s, contractTemplate: t })}</pre>
+                    {s.employer === t.employer && s.signer === t.signer ? (
+                      <Form
+                        label="이 근무조에 적용"
+                        submit={(v) =>
+                          run(
+                            "applyTemplate",
+                            {
+                              shift: s.id,
+                              version: t.version,
+                              password: v.password,
+                              current: rosterVersion(s),
+                              approved: true,
+                            },
+                            "특약을 적용했습니다.",
+                          )
+                        }
+                      >
+                        {approval}
+                        {auth}
+                      </Form>
+                    ) : (
+                      <p>사업주와 서명자가 일치해야 합니다.</p>
+                    )}
+                  </details>
+                )}
+            </details>
+          </article>
+        ))}
+      </section>
+      {modal && (
+        <Box title={modal} close={() => open("")}>
+          {modal === "모의 계약" ? (
+            <Form
+              label="연습용 PDF 저장"
+              submit={(v) =>
+                download(
+                  "practice",
+                  { center: c.id, shift: v.shift, mark: mark(v) },
+                  "practice.pdf",
+                )
+              }
+            >
+              <p>
+                가상 근로자 홍길동으로 연습합니다. 문자 발송, 인증, 계약 등록은
+                진행되지 않습니다.
+              </p>
+              <label>
+                계약 조건
+                <select name="shift">
+                  <option value="">
+                    예시 · 분류 업무 · 09시~18시 · 시급 13,000원
+                  </option>
+                  {c.shifts.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.date} · {s.site}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Signature />
+            </Form>
+          ) : modal === "서명본 일괄 저장" ? (
+            <Form
+              label="ZIP 저장"
+              submit={async (v) => {
+                await download(
+                  "contractZip",
+                  { center: c.id, password: v.password, ids },
+                  "contracts.zip",
+                );
+                open("");
+              }}
+            >
+              <p>
+                현재 검색 결과의 최신 서명본 {ids.length}건입니다. 개인정보가
+                포함된 파일을 안전하게 보관하세요.
+              </p>
+              {auth}
+            </Form>
+          ) : (
+            <Form
+              label="새 버전 저장"
+              submit={(v) =>
+                run(
+                  "saveTemplate",
+                  {
+                    employer: v.employer,
+                    signer: v.signer,
+                    body: v.body,
+                    seal: v.seal,
+                    password: v.password,
+                    mark: mark(v),
+                    approved: true,
+                    version: t?.version || 0,
+                  },
+                  "저장했습니다. 배정 전 근무조의 계약 내용에서 적용하세요.",
+                ).then((ok) => ok && open(""))
+              }
+            >
+              <p>
+                센터별 표준 특약은 출근 요청 전 근무조에 직접 적용합니다. 기존
+                적용본은 유지됩니다. 손서명은 저장할 때마다 새로 입력하세요.
+              </p>
+              <label>
+                사업주
+                <input required name="employer" defaultValue={t?.employer} />
+              </label>
+              <label>
+                서명자
+                <input required name="signer" defaultValue={t?.signer} />
+              </label>
+              <label>
+                표준 특약
+                <textarea
+                  required
+                  name="body"
+                  maxLength={1000}
+                  defaultValue={t?.body}
+                />
+              </label>
+              <label>
+                전자직인 문구 (선택 · 8자 이내)
+                <input name="seal" maxLength={8} defaultValue={t?.seal} />
+              </label>
+              <Signature label="사업주 손서명 (선택)" />
+              {approval}
+              {auth}
+            </Form>
+          )}
+        </Box>
+      )}
+    </main>
+  );
+}

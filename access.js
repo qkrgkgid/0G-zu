@@ -32,6 +32,8 @@ const manager = [
   "document",
   "amend",
   "reissue",
+  "remindSign",
+  "practice",
 ];
 const permissions = {
   owner: [
@@ -45,6 +47,9 @@ const permissions = {
     "disconnect",
     "manual",
     "export",
+    "contractZip",
+    "saveTemplate",
+    "applyTemplate",
     "billing",
     "client",
     "invoice",
@@ -190,13 +195,29 @@ export function adminView(data, user) {
         ...pick(c, [
           "id",
           "name",
-          "shifts",
           "rate",
           "rateHistory",
           "paused",
           "warning",
           "templates",
         ]),
+        shifts: c.shifts.map(({ contractTemplate, ...s }) => {
+          if (!contractTemplate) return s;
+          const { mark, ...meta } = contractTemplate;
+          return { ...s, contractTemplate: meta };
+        }),
+        ...(owner && c.contractTemplate
+          ? {
+              contractTemplate: pick(c.contractTemplate, [
+                "version",
+                "employer",
+                "signer",
+                "body",
+                "seal",
+                "markHash",
+              ]),
+            }
+          : {}),
         ...(owner
           ? {
               billing: c.billing || {},

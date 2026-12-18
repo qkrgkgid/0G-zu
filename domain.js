@@ -93,4 +93,14 @@ export const terms = (s) =>
     "예상 일급 " + won(pay(s, s).total),
     s.employer + " / " + s.signer,
     s.conditions,
+    ...(s.contractTemplate
+      ? [
+          "센터 표준 특약 · 제" + s.contractTemplate.version + "판",
+          s.contractTemplate.body,
+          s.contractTemplate.seal &&
+            "전자직인 문구 · " + s.contractTemplate.seal,
+          s.contractTemplate.markHash &&
+            "사업주 손서명 SHA-256 · " + s.contractTemplate.markHash,
+        ].filter(Boolean)
+      : []),
   ].join("\n");

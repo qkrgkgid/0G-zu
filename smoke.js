@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { day } from "./domain.js";
 import Excel from "exceljs";
 import { testPhone } from "./test-phone.js";
@@ -54,6 +55,35 @@ try {
   await admin.getByText("첫 센터 등록").waitFor();
   await fill(admin, { name: "동탄 물류센터" });
   await button("센터 만들기");
+  async function draw(page) {
+    const pad = page.locator(".ink svg");
+    await pad.scrollIntoViewIfNeeded();
+    const { x, y } = await pad.boundingBox();
+    await page.mouse.move(x + 20, y + 20);
+    await page.mouse.down();
+    await page.mouse.move(x + 130, y + 50, { steps: 15 });
+    await page.mouse.up();
+    await pad.locator("polyline").waitFor({ state: "attached" });
+  }
+  await button("전자계약");
+  await button("모의 계약");
+  await draw(admin);
+  const practice = admin.waitForEvent("download");
+  await button("연습용 PDF 저장");
+  assert.equal(await (await practice).failure(), null);
+  assert.equal(store.read().jobs.length, 0);
+  await button("닫기");
+  await button("표준 특약 및 직인");
+  await fill(admin.getByRole("dialog"), {
+    employer: "일터",
+    signer: "테스트",
+    body: "보호장구 제공",
+    seal: "일터",
+    password,
+  });
+  await draw(admin);
+  await admin.getByRole("dialog").locator("input[type=checkbox]").check();
+  await button("새 버전 저장");
   await button("구직자");
   await button("구직자 등록");
   await fill(admin, { name: "김일터", phone: "01000000000" });
@@ -120,6 +150,17 @@ try {
     .last()
     .check();
   await click(admin.getByRole("dialog"), "저장");
+  await button("전자계약");
+  await admin.getByText("계약 내용 및 이력").click();
+  await admin.getByText("표준 특약 제1판 적용").click();
+  await admin.locator("main input[type=checkbox]").check();
+  await fill(admin.locator("main"), { password });
+  await button("이 근무조에 적용");
+  await admin
+    .getByText(/보호장구 제공/)
+    .first()
+    .waitFor();
+  await button("근무 배정");
   await button("배정 요건");
   await profileBox.locator("select[name=minimum]").selectOption("2");
   await fill(profileBox, { certificate: "지게차운전기능사" });
@@ -140,6 +181,7 @@ try {
   await fill(mobile, { name: "김일터" });
   for (const el of await mobile.locator("input[type=checkbox]").all())
     await el.check();
+  await draw(mobile);
   await click(mobile, "전자서명");
   const downloaded = mobile.waitForEvent("download");
   await click(mobile, "제1판 PDF 저장");
@@ -147,6 +189,20 @@ try {
   await click(mobile, "계약서 수령 확인");
   await mobile.getByText("수령 확인 완료", { exact: false }).first().waitFor();
   await admin.reload();
+  await button("전자계약");
+  await admin.getByText("수령 확인", { exact: true }).waitFor();
+  const doc = store.read().centers[0].shifts[0].people[0].contract;
+  assert.match(doc.text, /사업주 손서명 SHA-256/);
+  assert.match(doc.text, /근로자 손서명 SHA-256/);
+  await button("서명본 ZIP · 1건 / 최대 20건");
+  await fill(admin.getByRole("dialog"), { password });
+  const archive = admin.waitForEvent("download");
+  await button("ZIP 저장");
+  const zip = await archive;
+  assert.deepEqual(
+    execFileSync("unzip", ["-p", await zip.path(), "contract-01.pdf"]),
+    store.document(doc),
+  );
   await button("근태·정산");
   await button("계약 관리");
   await admin.getByText(/근로자 PDF 제공/).waitFor();

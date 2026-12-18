@@ -2057,3 +2057,114 @@ test("문자 인계는 유효한 대기 건만 한 번 허용하고 만료·결�
     assert.deepEqual(j.attempts, [now]);
   }
 });
+
+test("표준 특약은 재인증 후 배정 전에만 적용하며 원본 서명 경로는 관리자 응답에서 제외", async (t) => {
+  const { adminView, permitted } = await import("./access.js");
+  const { store, manage, center } = await adminFixture(t);
+  const manager = { role: "manager", center };
+  for (const op of ["saveTemplate", "applyTemplate", "contractZip"])
+    assert.equal(permitted(manager, op, center), false);
+  assert.equal(permitted(manager, "remindSign", "other"), false);
+  const password = "test-password-only";
+  const template = {
+    password,
+    version: 0,
+    approved: true,
+    signer: s.signer,
+    employer: s.employer,
+    body: "안전화 지급",
+    seal: "일터",
+    mark: [
+      [
+        [5, 6],
+        [90, 90],
+      ],
+    ],
+  };
+  await manage("shift", s);
+  const shift = store.read().centers[0].shifts[0];
+  await manage("saveTemplate", { ...template, password: "wrong" }, 403);
+  await manage(
+    "saveTemplate",
+    {
+      ...template,
+      mark: [
+        [
+          [1, 1],
+          [500, 7],
+        ],
+      ],
+    },
+    400,
+  );
+  await manage("saveTemplate", template);
+  const apply = {
+    password,
+    shift: shift.id,
+    current: rosterVersion(shift),
+    version: 1,
+    approved: true,
+  };
+  await manage("applyTemplate", apply);
+  const data = store.read(),
+    c = data.centers[0];
+  assert.equal(
+    c.shifts[0].contractTemplate.markHash,
+    sha256(JSON.stringify(template.mark)),
+  );
+  for (const user of [manager, { role: "owner", center: null }]) {
+    const v = adminView(data, user).centers[0];
+    assert.equal(v.contractTemplate?.mark, undefined);
+    assert.equal(v.shifts[0].contractTemplate.mark, undefined);
+    assert.equal(terms(v.shifts[0]), terms(c.shifts[0]));
+  }
+  c.shifts[0].people.push({
+    id: "test",
+    status: "요청",
+    until: Date.now() + 10000,
+  });
+  store.save(data);
+  await manage("saveTemplate", { ...template, version: 1, body: "변경" });
+  await manage(
+    "applyTemplate",
+    { ...apply, current: rosterVersion(c.shifts[0]), version: 2 },
+    400,
+  );
+  assert.equal(
+    store.read().centers[0].shifts[0].contractTemplate.body,
+    template.body,
+  );
+});
+test("미서명 재요청은 기존 세션을 폐기하고 중복 등록과 서명 완료 후 발송 차단", async (t) => {
+  const { store, manage } = await adminFixture(t);
+  const data = store.read(),
+    c = data.centers[0];
+  c.shifts = [{ ...s, id: "work", people: [{ id: "worker", status: "확정" }] }];
+  c.workers = [
+    {
+      id: "worker",
+      phone: "01000000000",
+      links: { work: { digest: "old", session: "old" } },
+    },
+  ];
+  store.save(data);
+  const args = { shift: "work", worker: "worker" };
+  await manage("remindSign", args);
+  await manage("remindSign", args, 400);
+  const result = store.read();
+  assert.equal(result.jobs.length, 1);
+  assert.equal(result.centers[0].workers[0].links.work.session, undefined);
+  assert.equal(
+    result.centers[0].workers[0].links.work.digest,
+    sha256(result.jobs[0].body.split("/#")[1]),
+  );
+  result.centers[0].shifts[0].people[0].contract = { digest: "done" };
+  result.jobs = [];
+  store.save(result);
+  await manage("remindSign", args, 400);
+  await manage(
+    "contractZip",
+    { ids: ["other"], password: "test-password-only" },
+    400,
+  );
+});

@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { day, won, terms } from "./domain.js";
 import "./web.css";
+import { Agreements, Signature } from "./agreements.jsx";
 
 const pages = [
   "근무 배정",
@@ -50,6 +51,7 @@ const pages = [
   "센터 설정",
   "전체 총괄",
   "보안 관리",
+  "전자계약",
 ];
 const icons = [
   CalendarDays,
@@ -59,6 +61,7 @@ const icons = [
   Settings2,
   LayoutDashboard,
   ShieldCheck,
+  ClipboardCheck,
 ];
 const dateLabel = (d) =>
   new Date(d).toLocaleDateString("ko-KR", {
@@ -543,6 +546,7 @@ function Admin() {
       if (op !== "standby") open(null);
       await refresh();
       if (message) alert(message);
+      return true;
     } catch (e) {
       alert(e.message);
     }
@@ -609,12 +613,12 @@ function Admin() {
     owner: "총괄 관리자",
   }[data.role];
   const visible = data.owner
-    ? [5, 0, 1, 2, 3, 4, 6]
+    ? [5, 0, 1, 7, 2, 3, 4, 6]
     : field || payroll
       ? [2]
       : dispatch
         ? [0, 1, 3]
-        : [0, 1, 2, 3, 4];
+        : [0, 1, 7, 2, 3, 4];
   const page = visible.includes(selected) ? selected : visible[0];
   function navigate(id, target, month = false) {
     choose(id);
@@ -698,6 +702,19 @@ function Admin() {
     </div>
   );
   function renderPage() {
+    if (page === 7)
+      return (
+        <Agreements
+          key={c.id}
+          c={c}
+          owner={data.owner}
+          Form={Form}
+          Box={Box}
+          action={action}
+          run={run}
+          trial={trial}
+        />
+      );
     if (page === 6 && data.owner)
       return (
         <Security
@@ -909,8 +926,8 @@ function Admin() {
                     [
                       ClipboardCheck,
                       "미서명",
-                      confirmed.filter((a) => !a.contract).length,
-                      2,
+                      confirmed.filter((a) => !a.contract || a.change).length,
+                      7,
                     ],
                     [
                       Clock3,
@@ -2162,6 +2179,7 @@ function Admin() {
                 </pre>
               ) : (
                 a.status === "확정" &&
+                (!s.contractTemplate || data.owner) &&
                 !a.closed && (
                   <details>
                     <summary>변경계약 작성</summary>
@@ -2354,12 +2372,14 @@ function Portal() {
                       agree: true,
                       electronic: true,
                       proposal: proposal.digest,
+                      mark: v.ink ? JSON.parse(v.ink) : undefined,
                     })
                   }
                   key={proposal.digest}
                   label={a.contract ? "변경계약 전자서명" : "전자서명"}
                 >
                   <Field name="name" title="본인 성명 입력" />
+                  <Signature />
                   <label>
                     <input required type="checkbox" /> 위 근로조건과 전자서명에
                     동의합니다.

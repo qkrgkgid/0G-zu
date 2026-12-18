@@ -1,0 +1,62 @@
+.ink svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 400/112;
+  touch-action: none;
+  border: 1px dashed #8299b0;
+  border-radius: 10px;
+  background: #f7fafc;
+  margin-top: 8px;
+}
+.ink polyline {
+  fill: none;
+  stroke: #173656;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ink .actions {
+  justify-content: space-between;
+}
+.agreements .filters {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 2fr 1fr 1fr;
+  margin-bottom: 20px;
+}
+.agreements .filters > * {
+  min-width: 0;
+  width: 100%;
+}
+.agreements article {
+  border-top: 1px solid #e1e8ef;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+.agreements article .line {
+  border: 0;
+  padding: 0 0 10px;
+}
+.agreements article b {
+  color: #007d6c;
+}
+.agreements summary {
+  color: #355778;
+  cursor: pointer;
+}
+.agreement-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 16px;
+  padding: 48px 0;
+}
+@media (max-width: 640px) {
+  .agreements .filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .agreements .filters input:first-child {
+    grid-column: span 2;
+  }
+}
