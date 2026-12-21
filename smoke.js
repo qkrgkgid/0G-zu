@@ -641,14 +641,14 @@ try {
     .getByText(/대면 본인확인/)
     .first()
     .waitFor();
-  await button("센터 계정 초대");
+  await button("관리자 계정 초대");
   const adminBox = admin.getByRole("dialog");
   await fill(adminBox, { name: "new_staff", password });
   await adminBox
     .locator("select[name=center]")
     .selectOption({ label: "동탄 물류센터" });
   await adminBox.locator("select[name=role]").selectOption("field");
-  await button("센터 계정 초대 확인");
+  await button("관리자 계정 초대 확인");
   await adminBox.getByText("일회용 초대 코드").waitFor();
   assert.equal((await adminBox.locator("pre").innerText()).length, 48);
   await button("닫기");

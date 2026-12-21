@@ -10,12 +10,14 @@ const roles = {
 };
 const labels = {
   "review-alerts": "알림 확인 처리",
-  invite: "센터 계정 초대",
+  invite: "관리자 계정 초대",
   withdraw: "초대 취소",
   assign: "권한 변경",
   disable: "사용 중지",
   enable: "사용 재개",
   revoke: "세션 종료",
+  reset: "비밀번호·인증 앱 재설정",
+  remove: "계정 삭제",
   snapshot: "백업 생성",
   verify: "무결성 검사",
   recover: "격리 복구",
@@ -44,6 +46,9 @@ const events = {
   "transfer-export": "이체 파일 생성",
   "export-denied": "내보내기 거부",
   "account-added": "계정 생성",
+  "account-removed": "계정 삭제",
+  "account-reset": "비밀번호·인증 앱 재설정 완료",
+  "reset-issued": "재설정 코드 발급",
   "role-changed": "권한 변경",
   "session-revoked": "세션 종료",
   "password-changed": "암호 변경",
@@ -113,12 +118,12 @@ export function Registration({ call, Form, Field }) {
   if (!mode)
     return (
       <button className="ghost" onClick={() => set({})}>
-        초대 코드로 계정 등록
+        초대·재설정 코드로 등록
       </button>
     );
   return (
     <section>
-      <h2>센터 계정 등록</h2>
+      <h2>{mode.reset ? "비밀번호·인증 앱 재설정" : "관리자 계정 등록"}</h2>
       {mode.secret ? (
         <Form
           key="finish"
@@ -131,7 +136,10 @@ export function Registration({ call, Form, Field }) {
               code: v.otp,
             });
             set(null);
-            alert("등록했습니다. 인증 앱의 다음 번호로 로그인하세요.");
+            alert(
+              (mode.reset ? "재설정했습니다." : "등록했습니다.") +
+                " 인증 앱의 다음 번호로 로그인하세요.",
+            );
           }}
         >
           <strong>
@@ -157,7 +165,7 @@ export function Registration({ call, Form, Field }) {
           submit={async (v) => set(await call("register/start", v))}
         >
           <Field
-            title="일회용 초대 코드"
+            title="일회용 초대·재설정 코드"
             name="token"
             autoComplete="off"
             maxLength={48}
@@ -175,7 +183,8 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
   const [info, set] = useState(),
     [task, open] = useState(),
     [filter, choose] = useState("all"),
-    [error, fail] = useState("");
+    [error, fail] = useState(""),
+    [kind, setKind] = useState("");
   const center = (id) => data.centers.find((c) => c.id === id)?.name || "전체";
   useEffect(() => {
     let live = true;
@@ -206,7 +215,10 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
     <button
       className="ghost"
       disabled={trial}
-      onClick={() => open({ action, item })}
+      onClick={() => {
+        setKind(item.role || "");
+        open({ action, item });
+      }}
     >
       {labels[action]}
     </button>
@@ -333,13 +345,11 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
             </div>
             {data.name !== x.name && (
               <div className="actions">
-                {x.center && (
-                  <>
-                    {controls("assign", x)}
-                    {controls(x.disabled ? "enable" : "disable", x)}
-                  </>
-                )}
+                {x.center && controls("assign", x)}
+                {controls(x.disabled ? "enable" : "disable", x)}
                 {x.until && controls("revoke", x)}
+                {controls("reset", x)}
+                {controls("remove", x)}
               </div>
             )}
           </div>
@@ -446,7 +456,13 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
       </section>
       {task && (
         <Box
-          title={task.code ? "일회용 초대 코드" : labels[task.action]}
+          title={
+            task.code
+              ? task.reset
+                ? "일회용 재설정 코드"
+                : "일회용 초대 코드"
+              : labels[task.action]
+          }
           close={() => open(null)}
         >
           {task.code ? (
@@ -494,26 +510,18 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
               {["invite", "assign"].includes(task.action) && (
                 <>
                   <label>
-                    소속 센터
+                    직무
                     <select
                       required
-                      name="center"
-                      defaultValue={item.center || ""}
+                      name="role"
+                      value={kind}
+                      onChange={(e) => setKind(e.target.value)}
                     >
                       <option value="">선택</option>
-                      {data.centers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    직무
-                    <select required name="role" defaultValue={item.role || ""}>
-                      <option value="">선택</option>
                       {Object.entries(roles)
-                        .filter(([k]) => k !== "owner")
+                        .filter(
+                          ([k]) => k !== "owner" || task.action === "invite",
+                        )
                         .map(([k, v]) => (
                           <option key={k} value={k}>
                             {v}
@@ -521,11 +529,56 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
                         ))}
                     </select>
                   </label>
+                  {kind === "owner" ? (
+                    <p className="correction-note">
+                      총괄 관리자는 모든 센터의 직원·계약·급여와 계정, 백업을
+                      관리합니다. 꼭 필요한 사람에게만 초대하세요.
+                    </p>
+                  ) : (
+                    <label>
+                      소속 센터
+                      <select
+                        required
+                        name="center"
+                        defaultValue={item.center || ""}
+                      >
+                        <option value="">선택</option>
+                        {data.centers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </>
               )}
-              {["assign", "disable", "revoke"].includes(task.action) && (
-                <p>해당 계정의 로그인 세션이 종료됩니다.</p>
+              {task.action === "reset" && (
+                <p>
+                  일회용 재설정 코드를 발급합니다. 본인이 15분 안에 로그인
+                  화면의 <b>초대·재설정 코드로 등록</b>에서 새 비밀번호와 인증
+                  앱을 등록하면 기존 비밀번호와 인증 앱은 더 이상 쓸 수 없고
+                  로그인 중인 화면도 종료됩니다. 등록 전까지는 기존 정보로
+                  로그인할 수 있습니다.
+                </p>
               )}
+              {task.action === "remove" && (
+                <>
+                  <p className="correction-note">
+                    계정을 완전히 삭제하고 로그인 중인 화면을 종료합니다. 같은
+                    이름은 다시 초대할 수 있습니다. 업무 기록과 감사 이력은
+                    남습니다. 잠시 막으려면 사용 중지를 쓰세요.
+                  </p>
+                  <Field
+                    title="삭제할 계정명 입력"
+                    name="confirm"
+                    autoComplete="off"
+                  />
+                </>
+              )}
+              {["assign", "disable", "revoke", "remove"].includes(
+                task.action,
+              ) && <p>해당 계정의 로그인 세션이 종료됩니다.</p>}
               {task.action === "login-policy" &&
                 (info.otp ? (
                   <>

@@ -183,7 +183,7 @@ try {
   await button("보안 관리");
   await page.getByText("계정 및 세션").waitFor();
   assert.equal(
-    await page.getByRole("button", { name: "센터 계정 초대" }).isDisabled(),
+    await page.getByRole("button", { name: "관리자 계정 초대" }).isDisabled(),
     true,
   );
   for (const route of ["control", "password"])

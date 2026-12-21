@@ -243,9 +243,9 @@ export function vault(file, key) {
         };
       });
   }
-  function remove(name) {
+  function remove(name, actor = name) {
     db.prepare("DELETE FROM accounts WHERE name=?").run(name);
-    audit(name, "account-removed");
+    audit(actor, "account-removed", null, { name });
   }
   const logs = (limit = 100) =>
     db

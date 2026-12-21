@@ -7,6 +7,7 @@ import { sha256 } from "./contracts.js";
 import { roleOf } from "./access.js";
 
 const role = z.enum(["manager", "dispatch", "field", "payroll"]);
+const inviteRole = z.enum(["owner", "manager", "dispatch", "field", "payroll"]);
 const username = z.string().regex(/^[a-zA-Z0-9_-]{3,40}$/);
 const password = z.string().min(12).max(256);
 const requireOk = (ok, msg) => {
@@ -58,7 +59,8 @@ export function mountSecurity(
         issuer.salt !== x.salt ||
         issuer.revision !== x.revision ||
         roleOf(issuer) !== "owner" ||
-        store.user(x.name)
+        // An invitation creates a new account; a reset replaces an existing one.
+        !!store.user(x.name) !== !!x.reset
       )
         invitations.delete(key);
     }
@@ -95,6 +97,7 @@ export function mountSecurity(
         name: x.name,
         secret: base32(x.seed),
         expires: x.expires,
+        reset: !!x.reset,
       });
     }
     const step = Math.floor(Date.now() / 30000);
@@ -106,7 +109,18 @@ export function mountSecurity(
     const u = account(x.name, password.parse(req.body.next), x.center, x.role);
     u.seed = x.seed;
     u.last = step;
-    store.add(u, x.by);
+    if (x.reset) {
+      // New password and authenticator; the revision change ends old sessions.
+      const target = store.user(x.name);
+      requireOk(target, "계정이 삭제되었습니다.");
+      store.change(
+        target,
+        { salt: u.salt, password: u.password, seed: u.seed, last: u.last },
+        x.by,
+        "account-reset",
+      );
+      disconnect(x.name);
+    } else store.add(u, x.by);
     invitations.delete(key);
     res.json({});
   });
@@ -243,21 +257,30 @@ export function mountSecurity(
           ![...invitations.values()].some((x) => x.name === name),
         "이미 등록했거나 초대 중인 계정입니다.",
       );
-      const center = store.read().centers.find((c) => c.id === b.center);
-      requireOk(center, "센터를 확인하세요.");
+      const kind = inviteRole.parse(b.role);
+      const center =
+        kind === "owner"
+          ? null
+          : store.read().centers.find((c) => c.id === b.center);
+      requireOk(
+        kind === "owner" ? !b.center : center,
+        kind === "owner"
+          ? "총괄 관리자는 센터를 지정하지 않습니다."
+          : "센터를 확인하세요.",
+      );
       const code = token(),
         expires = Date.now() + 900000;
       invitations.set(sha256(code), {
         name,
-        center: center.id,
-        role: role.parse(b.role),
+        center: center?.id ?? null,
+        role: kind,
         by: actor,
         salt: req.user.salt,
         revision: req.user.revision,
         expires,
         step: "start",
       });
-      audit(actor, "invited", center.id, { name });
+      audit(actor, "invited", center?.id ?? null, { name, role: kind });
       return res.json({ code, expires });
     }
     if (b.action === "withdraw") {
@@ -274,10 +297,59 @@ export function mountSecurity(
       target && target.name !== actor && (target.revision || 0) === b.revision,
       "계정 상태를 다시 확인하세요.",
     );
+    const otherOwners = () =>
+      store
+        .accounts()
+        .filter(
+          (u) => roleOf(u) === "owner" && !u.disabled && u.name !== target.name,
+        ).length;
     if (b.action === "revoke") {
       store.change(target, {}, actor, "session-revoked");
+    } else if (b.action === "remove") {
+      requireOk(b.confirm === name, "삭제할 계정명을 정확히 입력하세요.");
+      requireOk(
+        roleOf(target) !== "owner" || otherOwners() > 0,
+        "마지막 총괄 관리자는 삭제할 수 없습니다.",
+      );
+      for (const [k, x] of invitations)
+        if (x.name === name) invitations.delete(k);
+      store.remove(name, actor);
+    } else if (b.action === "reset") {
+      for (const [k, x] of invitations)
+        if (x.name === name) invitations.delete(k);
+      const code = token(),
+        expires = Date.now() + 900000;
+      invitations.set(sha256(code), {
+        name,
+        center: target.center ?? null,
+        role: roleOf(target),
+        reset: true,
+        by: actor,
+        salt: req.user.salt,
+        revision: req.user.revision,
+        expires,
+        step: "start",
+      });
+      audit(actor, "reset-issued", target.center ?? null, { name });
+      return res.json({ code, expires, reset: true });
+    } else if (b.action === "disable" || b.action === "enable") {
+      const disabled = b.action === "disable";
+      requireOk(!!target.disabled !== disabled, "이미 변경된 상태입니다.");
+      requireOk(
+        !disabled || roleOf(target) !== "owner" || otherOwners() > 0,
+        "마지막 총괄 관리자는 사용 중지할 수 없습니다.",
+      );
+      store.change(
+        target,
+        { disabled },
+        actor,
+        disabled ? "disabled" : "enabled",
+      );
     } else {
-      requireOk(target.center, "총괄 관리자 권한은 변경할 수 없습니다.");
+      requireOk(
+        target.center,
+        "총괄 관리자의 센터와 직무는 지정하지 않습니다.",
+      );
       if (b.action === "assign")
         store.change(
           target,
@@ -288,16 +360,7 @@ export function mountSecurity(
           actor,
           "role-changed",
         );
-      else if (b.action === "disable" || b.action === "enable") {
-        const disabled = b.action === "disable";
-        requireOk(!!target.disabled !== disabled, "이미 변경된 상태입니다.");
-        store.change(
-          target,
-          { disabled },
-          actor,
-          disabled ? "disabled" : "enabled",
-        );
-      } else throw Error("지원하지 않는 작업입니다.");
+      else throw Error("지원하지 않는 작업입니다.");
     }
     disconnect(name);
     res.json({});

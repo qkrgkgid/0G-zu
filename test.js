@@ -1918,6 +1918,135 @@ test("일회용 초대, 계정 권한 격리, 변경과 중지 즉시 세션 폐
   assert.equal(store.user(name).disabled, false);
   await control({ name: owner.name, action: "disable", revision: 0 }, 400);
 });
+test("웹에서 총괄 초대·재설정·삭제·중지, 마지막 총괄 보호", async (t) => {
+  const { admin, control, client, store, password, owner } =
+    await securityFixture(t);
+  const seedOf = (secret) => {
+    const bits = [...secret]
+      .map((x) =>
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+          .indexOf(x)
+          .toString(2)
+          .padStart(5, "0"),
+      )
+      .join("");
+    return Buffer.from(bits.match(/.{8}/g).map((x) => parseInt(x, 2))).toString(
+      "hex",
+    );
+  };
+  async function enroll(code, next) {
+    const c = client();
+    const start = await c("/register/start", { token: code });
+    const seed = seedOf(start.secret);
+    await c("/register/finish", {
+      token: start.token,
+      code: totp(seed),
+      next,
+    });
+    return { start, seed };
+  }
+  // 마지막 총괄은 자기 자신을 지울 수 없고, 다른 총괄이 없으면 보호된다.
+  const invite = { name: "second_owner", action: "invite", role: "owner" };
+  await control({ ...invite, center: "A" }, 400);
+  const { code } = await control(invite);
+  const first = await enroll(code, "second-owner-secret");
+  assert.equal(first.start.reset, false);
+  const second = store.user("second_owner");
+  assert.equal(roleOf(second), "owner");
+  assert.equal(second.center, null);
+  const peer = client();
+  const login = {
+    name: "second_owner",
+    password: "second-owner-secret",
+    code: totp(first.seed, second.last + 1),
+  };
+  await peer("/login", login);
+  assert.ok((await peer("/admin/security")).accounts.length >= 2);
+
+  // 재설정: 기존 세션은 끝나고 새 비밀번호·인증 앱으로만 로그인
+  const reset = await control({
+    name: "second_owner",
+    action: "reset",
+    revision: second.revision || 0,
+  });
+  assert.equal(reset.reset, true);
+  await peer("/admin/state");
+  const again = await enroll(reset.code, "second-owner-renewed");
+  assert.equal(again.start.reset, true);
+  assert.notEqual(again.seed, first.seed);
+  await peer("/admin/state", undefined, 401);
+  const renewed = store.user("second_owner");
+  await peer(
+    "/login",
+    { ...login, code: totp(first.seed, renewed.last + 1) },
+    401,
+  );
+  await peer("/login", {
+    ...login,
+    password: "second-owner-renewed",
+    code: totp(again.seed, renewed.last + 1),
+  });
+
+  // 다른 총괄이 있으면 중지·삭제 가능, 이름 확인 필요
+  await control({
+    name: "second_owner",
+    action: "disable",
+    revision: renewed.revision,
+  });
+  await peer("/admin/state", undefined, 401);
+  let target = store.user("second_owner");
+  assert.equal(target.disabled, true);
+  await control({
+    name: "second_owner",
+    action: "enable",
+    revision: target.revision,
+  });
+  target = store.user("second_owner");
+  await control(
+    { name: "second_owner", action: "remove", revision: target.revision },
+    400,
+  );
+  await control({
+    name: "second_owner",
+    action: "remove",
+    revision: target.revision,
+    confirm: "second_owner",
+  });
+  assert.equal(store.user("second_owner"), undefined);
+  assert.ok(
+    (await admin("/admin/security")).events.some(
+      (e) => e.event === "account-removed",
+    ),
+  );
+
+  // 남은 총괄 하나: 본인 대상 작업은 거부
+  await control(
+    {
+      name: owner.name,
+      action: "remove",
+      revision: 0,
+      confirm: owner.name,
+    },
+    400,
+  );
+});
+test("계정 삭제는 대기 중인 재설정 코드도 무효화", async (t) => {
+  const { control, client, store, password } = await securityFixture(t);
+  const field = account("field_user", password, "A", "field");
+  store.add(field);
+  const pending = await control({
+    name: "field_user",
+    action: "reset",
+    revision: 0,
+  });
+  await control({
+    name: "field_user",
+    action: "remove",
+    revision: 0,
+    confirm: "field_user",
+  });
+  await client()("/register/start", { token: pending.code }, 400);
+});
 test("강제 종료, 본인 비밀번호 변경과 초대 취소", async (t) => {
   const { admin, control, store, password, client } = await securityFixture(t);
   const u = account("field_user", password, "A", "field");
