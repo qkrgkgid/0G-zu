@@ -16,7 +16,23 @@ deps=0
 for file in package.json pnpm-lock.yaml pnpm-workspace.yaml; do
   cmp -s "$file" "$app/$file" || deps=1
 done
-(( $(df -B1 --output=avail "$base" | tail -1) > $(du -sb "$app" | cut -f1) + 3*1024**3 )) || fail '앱 복사 후 3GB 이상 여유 공간이 필요합니다.'
+# Rollback needs only the newest previous app. Older copies and stage folders
+# left by an interrupted update are removed (the lock above is held).
+mapfile -t stale < <(ls -1dt "$base"/previous-* 2>/dev/null | tail -n +2)
+find "$base" -maxdepth 1 -type d -name 'update.*' -print0 | xargs -0 -r rm -rf --
+if (( ${#stale[@]} )); then
+  echo "오래된 이전 앱 ${#stale[@]}개 정리"
+  rm -rf -- "${stale[@]}"
+fi
+gib(){ awk -v b="$1" 'BEGIN{printf "%.1fGB", b/1024^3}'; }
+avail=$(df -B1 --output=avail "$base" | tail -1)
+size=$(du -sb "$app" | cut -f1)
+margin=$(( deps ? 3*1024**3 : 1024**3 ))
+if (( avail <= size + margin )); then
+  echo "여유 공간 $(gib "$avail") · 필요 $(gib $((size + margin))) (앱 복사 $(gib "$size") + 작업 여유 $(gib "$margin"))" >&2
+  du -sh "$base"/previous-* "$base"/backups 2>/dev/null >&2 || true
+  fail '디스크 여유 공간이 부족합니다. 오래된 백업을 정리하거나 가상 디스크를 늘린 뒤 다시 실행하세요.'
+fi
 stage=$(mktemp -d "$base/update.XXXXXX")
 old="$base/previous-${stage##*.}"
 stopped=0
