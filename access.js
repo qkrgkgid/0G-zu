@@ -49,6 +49,8 @@ const permissions = {
     "control",
     "purge",
     "center",
+    "renameCenter",
+    "removeCenter",
     "pair",
     "disconnect",
     "manual",

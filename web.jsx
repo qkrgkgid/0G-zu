@@ -2286,6 +2286,41 @@ function Admin() {
         )}
         {page === 4 && (
           <div className="columns">
+            {data.owner && !trial && (
+              <section>
+                <h2>센터 정보</h2>
+                <Form
+                  key={c.id + c.name}
+                  label="이름 변경"
+                  submit={(v) =>
+                    run(
+                      "renameCenter",
+                      { name: v.name.trim() },
+                      "변경했습니다.",
+                    )
+                  }
+                >
+                  <Field title="센터 이름" name="name" value={c.name} />
+                </Form>
+                {c.nameLog?.length > 0 && (
+                  <small>
+                    이전 이름 ·{" "}
+                    {c.nameLog
+                      .slice(0, 3)
+                      .map((x) => x.name)
+                      .join(", ")}
+                  </small>
+                )}
+                <p>
+                  센터를 삭제하려면 직원, 배정 기록이 있는 근무조, 청구서, 소속
+                  관리자 계정이 모두 없어야 합니다. 근로계약·임금 기록은 3년
+                  보존 대상입니다.
+                </p>
+                <button className="ghost" onClick={() => action("센터 삭제")}>
+                  센터 삭제
+                </button>
+              </section>
+            )}
             <section>
               <h2>센터 기본 단가</h2>
               <p>새로 등록하는 근무조부터 적용합니다.</p>
@@ -2510,6 +2545,34 @@ function Admin() {
             </Form>
           )}
           {modal.kind === "센터 추가" && add}
+          {modal.kind === "센터 삭제" && (
+            <Form
+              label="센터 삭제 확인"
+              submit={(v) =>
+                run(
+                  "removeCenter",
+                  { confirm: v.confirm, password: v.password },
+                  "삭제했습니다.",
+                )
+              }
+            >
+              <p className="correction-note">
+                {c.name}의 설정, 단가, 계약 양식과 문자 이력이 함께 삭제되며
+                되돌릴 수 없습니다. 감사 기록과 백업은 남습니다.
+              </p>
+              <Field
+                title="삭제할 센터 이름 입력"
+                name="confirm"
+                autoComplete="off"
+              />
+              <Field
+                title="내 비밀번호 재확인"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+              />
+            </Form>
+          )}
           {modal.kind === "개인정보 관리" && (
             <>
               <h3>

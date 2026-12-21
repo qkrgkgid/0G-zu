@@ -1085,6 +1085,57 @@ export function service(
             : "기준 시급을 입력하세요.",
         );
         break;
+      case "renameCenter": {
+        const name = str.parse(b.name);
+        check(
+          !d.centers.some((x) => x !== c && x.name === name),
+          "이미 등록된 센터 이름입니다.",
+        );
+        check(name !== c.name, "현재 이름과 같습니다.");
+        c.nameLog ??= [];
+        c.nameLog.unshift({
+          name: c.name,
+          at: Date.now(),
+          actor: req.user.name,
+        });
+        c.name = name;
+        break;
+      }
+      case "removeCenter": {
+        limit("reauth:" + req.user.name, 8);
+        if (!matches(req.user, b.password)) {
+          audit(req.user.name, "reauth-failed", c.id);
+          return res.status(403).json({ error: "재인증에 실패했습니다." });
+        }
+        check(b.confirm === c.name, "삭제할 센터 이름을 정확히 입력하세요.");
+        // Labor records must be kept for 3 years, so only an emptied center goes.
+        const left = [
+          c.workers.length && "직원 " + c.workers.length + "명",
+          // Shifts with nobody ever assigned hold no labor records.
+          c.shifts.filter((x) => x.people.length).length &&
+            "배정 기록이 있는 근무조 " +
+              c.shifts.filter((x) => x.people.length).length +
+              "건",
+          (c.invoices?.length || 0) && "청구서 " + c.invoices.length + "건",
+          store.accounts().filter((u) => u.center === c.id).length &&
+            "관리자 계정 " +
+              store.accounts().filter((u) => u.center === c.id).length +
+              "개",
+          d.jobs.some(
+            (j) =>
+              j.center === c.id && ["queued", "sending"].includes(j.status),
+          ) && "대기 중인 문자",
+        ].filter(Boolean);
+        check(
+          !left.length,
+          "센터에 남은 자료가 있어 삭제할 수 없습니다 · " +
+            left.join(", ") +
+            ". 근로계약·임금 기록은 3년 보존 대상이므로 보관 기한이 지난 직원을 [보관·파기]로 정리하고, 관리자 계정은 다른 센터로 옮기거나 삭제한 뒤 다시 시도하세요.",
+        );
+        d.centers = d.centers.filter((x) => x !== c);
+        d.jobs = d.jobs.filter((j) => j.center !== c.id);
+        break;
+      }
       case "importWorkers":
         return res.json(importRows(true));
       case "importShifts":

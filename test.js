@@ -2134,6 +2134,59 @@ test("웹에서 총괄 초대·재설정·삭제·중지, 마지막 총괄 보�
     400,
   );
 });
+test("센터 이름 변경과 빈 센터 삭제 · 기록이 남은 센터는 보호", async (t) => {
+  const { admin, store, password, client } = await securityFixture(t);
+  const op = (name, body, status) => admin("/admin/" + name, body, status);
+  await op("renameCenter", { center: "A", name: "B" }, 400);
+  await op("renameCenter", { center: "A", name: "동탄 1센터" });
+  const a = store.read().centers.find((c) => c.id === "A");
+  assert.equal(a.name, "동탄 1센터");
+  assert.equal(a.nameLog[0].name, "A");
+
+  // 센터장은 이름을 바꾸거나 삭제할 수 없다.
+  const lead = account("lead_a", password, "A", "manager");
+  store.add(lead);
+  const m = client();
+  await m("/login", { name: "lead_a", password, code: totp(lead.seed) });
+  await m("/admin/renameCenter", { center: "A", name: "x센터" }, 403);
+  await m(
+    "/admin/removeCenter",
+    { center: "A", confirm: "동탄 1센터", password },
+    403,
+  );
+
+  // 직원·소속 계정이 남아 있으면 삭제할 수 없다.
+  const d = store.read();
+  d.centers[0].workers.push({
+    id: "w1",
+    name: "김일터",
+    phone: "01000000000",
+    days: {},
+  });
+  store.save(d);
+  await op(
+    "removeCenter",
+    { center: "A", confirm: "동탄 1센터", password: "wrong-password-xx" },
+    403,
+  );
+  await op("removeCenter", { center: "A", confirm: "A", password }, 400);
+  const blocked = await op(
+    "removeCenter",
+    { center: "A", confirm: "동탄 1센터", password },
+    400,
+  );
+  assert.match(blocked.error, /직원 1명.*관리자 계정 1개/);
+
+  // 비어 있는 센터 B는 삭제된다. 아무도 배정되지 않은 근무조는 함께 지워진다.
+  const e = store.read();
+  e.centers[1].shifts.push({ id: "s1", date: "2026-03-02", people: [] });
+  store.save(e);
+  await op("removeCenter", { center: "B", confirm: "B", password });
+  assert.deepEqual(
+    store.read().centers.map((c) => c.id),
+    ["A"],
+  );
+});
 test("계정 삭제는 대기 중인 재설정 코드도 무효화", async (t) => {
   const { control, client, store, password } = await securityFixture(t);
   const field = account("field_user", password, "A", "field");
