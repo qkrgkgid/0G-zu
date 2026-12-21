@@ -42,7 +42,7 @@ const events = {
   removeBank: "급여 계좌 삭제",
   editWorker: "직원 수정",
   document: "계약서 다운로드",
-  payslip: "급여명세서 조회",
+  payslip: "임금명세서 조회",
   export: "정산 내보내기",
   "transfer-export": "이체 파일 생성",
   "export-denied": "내보내기 거부",

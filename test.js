@@ -479,6 +479,15 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   assert.equal(book.worksheets[0].getCell("N2").value, 179000);
   assert.equal(book.worksheets[1].getCell("C2").value, 179000);
   assert.equal(book.worksheets[2].getCell("F2").value, 179000);
+  const ledger = book.getWorksheet("임금대장");
+  const heads = ledger.getRow(1).values;
+  const cell = (name) => ledger.getRow(2).getCell(heads.indexOf(name)).value;
+  assert.equal(cell("성명"), "김일터");
+  assert.equal(cell("근로일수"), 1);
+  assert.equal(cell("임금 총액"), 179000);
+  assert.equal(cell("실지급액"), 179000);
+  assert.equal(cell("지급일"), "미지급");
+  assert.equal(cell("명세서 교부"), "미교부 1건");
   await admin("adjust", { worker, shift }, 400);
   await admin("paid", { worker, shift, date: day(), amount: 179001 }, 400);
   await admin("paid", { worker, shift, date: day(), amount: 179000 });
@@ -495,10 +504,17 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
     .toString()
     .replace(/\s/g, "");
   assert.ok(
-    content.includes("일급급여명세서") &&
+    content.includes("임금명세서") &&
+      content.includes("근로기준법제48조제2항") &&
+      !content.includes("내부정산용") &&
       content.includes("지급액179,000원") &&
       content.includes("김일터"),
   );
+  const slip = store
+    .read()
+    .centers.find((x) => x.id === center)
+    .shifts[0].people.find((x) => x.id === worker).slip;
+  assert.ok(slip.viewed && slip.last && !slip.issued);
   await admin("retention", { worker, date: day(-1), revision: 0 });
   await admin(
     "purge",

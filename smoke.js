@@ -547,7 +547,7 @@ try {
   await admin.getByText(/230,000원 · 지급 완료/).waitFor();
   await button("급여 검토");
   const payslip = admin.waitForEvent("download");
-  await button("급여명세서 PDF");
+  await button("임금명세서 PDF");
   assert.equal(await (await payslip).failure(), null);
   await button("닫기");
   await admin.getByText(/근로자별 급여 이력/).click();

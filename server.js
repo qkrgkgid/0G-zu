@@ -9,6 +9,7 @@ import {
   contractFields,
   correctionDiff,
   hourlyOf,
+  wageLabel,
 } from "./domain.js";
 import { contractZip } from "./archive.js";
 import { mountSecurity, otpRequired } from "./management.js";
@@ -514,11 +515,12 @@ export function service(
       .type("application/pdf")
       .send(bytes);
   }
-  async function payslip(res, actor, c, s, w, a) {
+  async function payslip(d, res, actor, c, s, w, a) {
     check(a.closed && a.pay, "마감된 급여만 조회할 수 있습니다.");
     limit("pdf" + actor, 5);
     const text = [
-      c.name + " · " + s.employer,
+      "임금명세서 (근로기준법 제48조 제2항)",
+      "사업주 " + s.employer + " · 운영 " + c.name,
       s.date + " · " + s.site,
       w.name + " · 근로자 번호 " + w.id.slice(-8),
       "실제 근무 " +
@@ -529,12 +531,18 @@ export function service(
         (a.actual.breaks || "없음"),
       breakdown(s, a),
       a.paid ? "지급일 " + a.paid.date : "미지급 · 지급일 미등록",
-      "정산 번호 " + s.id.slice(-12) + " · 내부 정산용",
+      "명세서 번호 " + s.id.slice(-12) + "-" + w.id.slice(-4),
     ].join("\n");
-    const bytes = await renderPdf(
-      { text, digest: sha256(text) },
-      "일급 급여명세서",
-    );
+    const bytes = await renderPdf({ text, digest: sha256(text) }, "임금명세서");
+    // Delivery record: when the worker received it through their own link,
+    // and when staff printed or downloaded it to hand over.
+    const now = Date.now();
+    a.slip ??= {};
+    if (actor === w.id) {
+      a.slip.viewed ??= now;
+      a.slip.last = now;
+    } else a.slip.issued = { at: now, actor };
+    save(d);
     audit(actor, "payslip", c.id, s.id + " / " + w.id);
     res
       .attachment("pay-" + s.date + ".pdf")
@@ -2169,7 +2177,7 @@ export function service(
         break;
       }
       case "payslip":
-        return payslip(res, req.user.name, c, schedule(), person(), entry());
+        return payslip(d, res, req.user.name, c, schedule(), person(), entry());
       case "manual":
       case "cancel": {
         const j = get(
@@ -2357,7 +2365,7 @@ export function service(
     }
     if (op === "payslip") {
       const s = get(c.shifts, scope);
-      return payslip(res, w.id, c, s, w, get(s.people, w.id));
+      return payslip(d, res, w.id, c, s, w, get(s.people, w.id));
     }
     if (op === "requestCorrection") {
       const s = get(c.shifts, scope),
@@ -2755,6 +2763,91 @@ export function service(
       }
       totals.columns.forEach((col) => (col.width = 18));
     }
+    // 임금대장 (근로기준법 시행령 제27조): one row per employer, worker and
+    // month, from closed entries only, with every wage and deduction item.
+    const ledger = book.addWorksheet("임금대장");
+    ledger.addRow([
+      "귀속월",
+      "사업주",
+      "성명",
+      "근로자 번호",
+      "종사 업무(현장)",
+      "임금 계산 기초",
+      "근로일수",
+      "근로시간(시간)",
+      "연장근로(시간)",
+      "야간근로(시간)",
+      "휴일근로(시간)",
+      "기본급",
+      "연장수당",
+      "야간수당",
+      "휴일수당",
+      "주휴수당",
+      "식대",
+      "교통비",
+      "기타수당",
+      "정산 조정",
+      "임금 총액",
+      "소득세",
+      "지방소득세",
+      ...Object.values(insurance),
+      "기타 공제",
+      "공제 합계",
+      "실지급액",
+      "지급일",
+      "명세서 교부",
+    ]);
+    const rows = new Map();
+    for (const s of selected)
+      for (const a of s.people) {
+        if (!a.pay || !a.closed) continue;
+        const key = [s.date.slice(0, 7), s.employer, a.id].join("|");
+        if (!rows.has(key)) rows.set(key, { s, a, items: [] });
+        rows.get(key).items.push({ s, a });
+      }
+    const hours = (n) => Math.round((n / 60) * 100) / 100;
+    const total = (items, f) => items.reduce((n, x) => n + (f(x) || 0), 0);
+    for (const key of [...rows.keys()].sort()) {
+      const { s, a, items } = rows.get(key);
+      const p = (f) => total(items, ({ a }) => f(a.pay));
+      const slips = items.map(({ a }) => a.slip?.viewed || a.slip?.issued?.at);
+      ledger.addRow([
+        s.date.slice(0, 7),
+        s.employer,
+        get(c.workers, a.id).name,
+        a.id.slice(-8),
+        [...new Set(items.map(({ s }) => s.site))].join(", "),
+        [...new Set(items.map(({ s }) => wageLabel(s)))].join(" / "),
+        new Set(items.map(({ s }) => s.date)).size,
+        hours(p((x) => x.work)),
+        hours(p((x) => x.overtime)),
+        hours(p((x) => x.night)),
+        hours(total(items, ({ s, a }) => (s.holiday ? a.pay.work : 0))),
+        p((x) => x.base),
+        p((x) => x.extra),
+        total(items, ({ s, a }) => Math.max(a.pay.dark, s.fixed)),
+        p((x) => x.holiday),
+        p((x) => x.weekly),
+        total(items, ({ s }) => s.meal),
+        total(items, ({ s }) => s.transport),
+        total(items, ({ s }) => s.allowance),
+        p((x) => x.adjustment),
+        p((x) => x.total),
+        p((x) => x.income),
+        p((x) => x.local),
+        ...Object.keys(insurance).map((k) => p((x) => x[k])),
+        total(items, ({ a }) => a.review?.deduction),
+        p((x) => x.deduction),
+        p((x) => x.net ?? x.total),
+        [...new Set(items.map(({ a }) => a.paid?.date).filter(Boolean))]
+          .sort()
+          .join(", ") || "미지급",
+        slips.every(Boolean)
+          ? "교부 " + slips.length + "건"
+          : "미교부 " + slips.filter((x) => !x).length + "건",
+      ]);
+    }
+    ledger.columns.forEach((col) => (col.width = 14));
     sheet.columns.forEach((col) => (col.width = 18));
     res
       .attachment("payroll.xlsx")

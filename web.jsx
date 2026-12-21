@@ -931,6 +931,16 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
   );
 }
 
+// 임금명세서 교부 기록: worker's own view counts first, then a staff
+// download handed over in person.
+function slipLabel(slip) {
+  const date = (t) =>
+    new Date(t + 32400000).toISOString().slice(5, 10).replace("-", ".");
+  if (slip?.viewed) return "명세서 근로자 열람 " + date(slip.viewed);
+  if (slip?.issued) return "명세서 출력 " + date(slip.issued.at);
+  return "명세서 미교부";
+}
+
 function PayButton({ path = "admin", params }) {
   return (
     <button
@@ -954,7 +964,7 @@ function PayButton({ path = "admin", params }) {
       }}
     >
       <Download />
-      급여명세서 PDF
+      임금명세서 PDF
     </button>
   );
 }
@@ -2132,6 +2142,7 @@ function Admin() {
                         a.paid
                           ? "지급 완료"
                           : a.closed && (field ? "마감" : "마감 · 미지급"),
+                        a.pay && a.closed && slipLabel(a.slip),
                       ]
                         .filter(Boolean)
                         .join(" · "),

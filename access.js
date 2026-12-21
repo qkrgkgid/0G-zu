@@ -138,7 +138,7 @@ function operationalView(c, role) {
       if (role === "payroll")
         Object.assign(
           person,
-          pick(a, ["pay", "paid", "review", "changes", "needsReview"]),
+          pick(a, ["pay", "paid", "slip", "review", "changes", "needsReview"]),
         );
       if (role === "payroll" && wageMismatch(s, a)) person.wageMismatch = true;
       people.push(person);
