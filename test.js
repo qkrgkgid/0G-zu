@@ -99,12 +99,56 @@ test("일급제 · 시간급 환산, 비례 차감, 가산, 최저임금과 8시
     inspectContract({ ...daily, daily: 82559 }).errors.join(),
     /일급의 시간급 환산액이 2026년 최저시급 10,320원보다 1원 낮습니다/,
   );
-  // 소정근로 8시간 초과 일급(연장 포함)은 받지 않는다
-  assert.throws(() => pay({ ...daily, end: "19:00" }, daily), /8시간 이내/);
+  // 가산 포함을 고르지 않은 8시간 초과 일급은 받지 않는다
+  assert.throws(
+    () => pay({ ...daily, end: "19:00" }, daily),
+    /연장·야간·휴일 가산 포함/,
+  );
   assert.match(
     inspectContract({ ...daily, end: "19:00" }).errors.join(),
-    /8시간 이내/,
+    /연장·야간·휴일 가산 포함/,
   );
+  // 연장 포함 일급: 08~19시(휴게 1시간) 10시간, 일급 150,000원
+  const { dailyBreakdown } = await import("./domain.js");
+  const long = {
+    ...daily,
+    start: "08:00",
+    end: "19:00",
+    daily: 150000,
+    inclusive: true,
+  };
+  // 150,000 ÷ (8 + 2 × 1.5)시간
+  assert.ok(Math.abs(hourlyOf(long) - 150000 / 11) < 1e-9);
+  assert.equal(
+    dailyBreakdown(long),
+    "기본급 8시간 109,091원 + 연장 120분 150% 40,909원 = 일급 150,000원",
+  );
+  assert.equal(pay(long, long).total, 150000);
+  // 예정보다 1시간 더 → 시간급 × 1.5 별도 지급
+  assert.equal(pay(long, { ...long, end: "20:00" }).total, 170455);
+  // 8시간만 근무 → 포함된 연장분은 지급하지 않음
+  assert.equal(pay(long, { ...long, end: "17:00" }).total, 109091);
+  assert.match(
+    new Map(contractRows(long)).get("임금 계산"),
+    /가산 포함 일급제 · 기본급 8시간 109,091원 \+ 연장 120분 150% 40,909원 = 일급 150,000원.*별도 지급/,
+  );
+  assert.match(wageLabel(long), /연장·야간·휴일 가산 포함 · 소정 10시간/);
+  // 야간 포함: 18~06시(휴게 1시간)에 150,000원이면 시간급 9,375원 → 최저임금 미달
+  const night = {
+    ...long,
+    start: "18:00",
+    end: "06:00",
+    breaks: "00:00-01:00",
+  };
+  assert.equal(hourlyOf(night), 9375);
+  assert.equal(pay(night, night).total, 150000);
+  assert.match(
+    inspectContract(night).errors.join(),
+    /일급의 시간급 환산액이 2026년 최저시급/,
+  );
+  assert.ok(!inspectContract({ ...night, daily: 165120 }).errors.length);
+  // 가산 포함 일급에 고정 야간수당을 함께 쓰지 않는다
+  assert.throws(() => pay({ ...long, fixed: 10000 }, long), /고정 야간수당/);
   assert.throws(() => pay({ ...daily, daily: 0 }, daily), /일급을 입력/);
   // 기존 시급 근무조는 그대로
   assert.equal(wageLabel(s), "시급 13,000원");

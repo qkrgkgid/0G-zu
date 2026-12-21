@@ -104,6 +104,8 @@ const rates = z.object({
   wage: z.enum(["hourly", "daily"]).default("hourly"),
   hourly: cash.default(0),
   daily: cash.default(0),
+  // A daily wage that already contains the planned overtime/night/holiday premiums.
+  inclusive: z.boolean().default(false),
   meal: cash,
   transport: cash.default(0),
   allowance: cash.default(0),

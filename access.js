@@ -158,6 +158,7 @@ function operationalView(c, role) {
           "hourly",
           "wage",
           "daily",
+          "inclusive",
           "premium",
           "transport",
           "allowance",

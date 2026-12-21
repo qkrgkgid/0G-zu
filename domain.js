@@ -32,13 +32,37 @@ export function workIntervals(actual) {
   }
   return { start, end, pauses };
 }
-// Contracted work minutes of a planned shift (breaks excluded).
-export function scheduledMinutes(s) {
-  const { start, end, pauses } = workIntervals(s);
-  return end - start - pauses.reduce((n, [a, b]) => n + b - a, 0);
+// Worked, night (22-06) and overtime (over 8 hours) minutes of a shift record.
+export function minutesOf(actual) {
+  const { start, end, pauses } = workIntervals(actual);
+  let work = 0,
+    night = 0;
+  for (let t = start; t < end; t++) {
+    if (pauses.some(([a, b]) => a <= t && t < b)) continue;
+    work++;
+    if (t % 1440 >= 1320 || t % 1440 < 360) night++;
+  }
+  return { work, night, overtime: Math.max(0, work - 480) };
 }
+// Contracted work minutes of a planned shift (breaks excluded).
+export const scheduledMinutes = (s) => minutesOf(s).work;
+// Wage parts at an hourly rate, before allowances. Shared by pay() and the
+// decomposition of an inclusive daily wage so both always agree.
+function parts(rate, hourly, m) {
+  return {
+    base: Math.round((hourly * Math.min(m.work, 480)) / 60),
+    extra: Math.round((hourly * m.overtime * (rate.premium ? 1.5 : 1)) / 60),
+    dark: rate.premium ? Math.round((hourly * m.night) / 120) : 0,
+    // The overtime component already includes 50% after 8 hours.
+    holiday:
+      rate.premium && rate.holiday ? Math.round((hourly * m.work) / 120) : 0,
+  };
+}
+const inclusive = (s) => s.wage === "daily" && !!s.inclusive;
 // The hourly rate every calculation uses. A daily wage is converted to its
-// ordinary hourly rate over the contracted minutes; it may not cover overtime.
+// ordinary hourly rate. A plain daily wage covers only the contracted minutes
+// (at most 8 hours). An inclusive one also covers the planned overtime, night
+// and holiday premiums, so it is divided by those weighted hours.
 export function hourlyOf(s) {
   if (s.wage !== "daily") {
     if (!(Number.isInteger(s.hourly) && s.hourly > 0))
@@ -47,12 +71,34 @@ export function hourlyOf(s) {
   }
   if (!(Number.isInteger(s.daily) && s.daily > 0))
     throw Error("일급을 입력하세요.");
-  const planned = scheduledMinutes(s);
-  if (planned > 480)
+  const m = minutesOf(s);
+  if (!m.work) throw Error("실근무 시간이 없습니다.");
+  if (!inclusive(s)) {
+    if (m.work > 480)
+      throw Error(
+        "소정근로가 8시간을 넘는 일급은 '연장·야간·휴일 가산 포함'을 선택하거나 시급으로 입력하세요.",
+      );
+    return (s.daily * 60) / m.work;
+  }
+  if (s.fixed)
     throw Error(
-      "일급제는 소정근로 하루 8시간 이내만 지원합니다. 연장근로가 예정된 근무는 시급으로 입력하세요.",
+      "가산 포함 일급에는 고정 야간수당을 함께 쓰지 않습니다. 야간 가산은 일급 안에서 계산합니다.",
     );
-  return (s.daily * 60) / planned;
+  const weighted =
+    Math.min(m.work, 480) +
+    m.overtime * (s.premium ? 1.5 : 1) +
+    (s.premium ? m.night / 2 : 0) +
+    (s.premium && s.holiday ? m.work / 2 : 0);
+  return (s.daily * 60) / weighted;
+}
+// How the planned daily wage splits into base and premiums (for the contract).
+export function dailyParts(s) {
+  const h = hourlyOf(s);
+  const m = minutesOf(s);
+  const p = parts(s, h, m);
+  // Rounding is absorbed by the base so the parts add up to the daily wage.
+  const covered = inclusive(s) ? p.extra + p.dark + p.holiday : 0;
+  return { ...m, ...p, base: s.daily - covered, hourly: h };
 }
 const hm = (n) =>
   Math.floor(n / 60) + "시간" + (n % 60 ? " " + (n % 60) + "분" : "");
@@ -63,7 +109,9 @@ export function wageLabel(s) {
   try {
     const h = hourlyOf(s);
     detail =
-      " (소정 " +
+      " (" +
+      (inclusive(s) ? "연장·야간·휴일 가산 포함 · " : "") +
+      "소정 " +
       hm(scheduledMinutes(s)) +
       " · 시간급 " +
       (Number.isInteger(h) ? "" : "약 ") +
@@ -72,24 +120,37 @@ export function wageLabel(s) {
   } catch {}
   return "일급 " + won(s.daily || 0) + detail;
 }
+// Contract sentence listing what an inclusive daily wage already contains.
+export function dailyBreakdown(s) {
+  const d = dailyParts(s);
+  const items = ["기본급 " + hm(Math.min(d.work, 480)) + " " + won(d.base)];
+  if (d.extra)
+    items.push(
+      "연장 " + d.overtime + "분 " + (s.premium ? "150% " : "") + won(d.extra),
+    );
+  if (d.dark) items.push("야간 가산 " + d.night + "분 " + won(d.dark));
+  if (d.holiday) items.push("휴일 가산 " + won(d.holiday));
+  return items.join(" + ") + " = 일급 " + won(s.daily);
+}
 export function pay(rate, actual) {
   const hourly = hourlyOf(rate);
-  const { start, end, pauses } = workIntervals(actual);
-  let work = 0,
-    night = 0;
-  for (let t = start; t < end; t++) {
-    if (pauses.some(([a, b]) => a <= t && t < b)) continue;
-    work++;
-    if (t % 1440 >= 1320 || t % 1440 < 360) night++;
-  }
+  const m = minutesOf(actual);
+  const { work, night, overtime } = m;
   if (!work) throw Error("실근무 시간이 없습니다.");
-  const overtime = Math.max(0, work - 480);
-  const base = Math.round((hourly * Math.min(work, 480)) / 60);
-  const extra = Math.round((hourly * overtime * (rate.premium ? 1.5 : 1)) / 60);
-  const dark = rate.premium ? Math.round((hourly * night) / 120) : 0;
-  // The overtime component already includes 50% after 8 hours.
-  const holiday =
-    rate.premium && rate.holiday ? Math.round((hourly * work) / 120) : 0;
+  const p = parts(rate, hourly, m);
+  if (rate.wage === "daily") {
+    // Working at least the planned minutes earns exactly the agreed daily wage
+    // for the part it covers; rounding differences go to the base.
+    const plan = minutesOf(rate);
+    if (work >= plan.work) {
+      const q = parts(rate, hourly, plan);
+      const covered = inclusive(rate)
+        ? q.base + q.extra + q.dark + q.holiday
+        : q.base;
+      p.base += rate.daily - covered;
+    }
+  }
+  const { base, extra, dark, holiday } = p;
   const total =
     base +
     rate.meal +
@@ -221,9 +282,13 @@ export function contractRows(s) {
           ["상여금·지급 조건", f.bonus],
           [
             "임금 계산",
-            s.wage === "daily"
-              ? "일급제 · 소정근로시간을 모두 근무하면 일급 전액을 지급합니다. 시간급(일급 ÷ 소정근로시간)으로 조퇴·지각 등 미근로 시간은 비례 차감하고, 소정근로 초과분과 가산액을 더해 약정 수당과 합산합니다."
-              : "실근로 분수 × 시급 ÷ 60에 약정 수당 및 해당 가산액을 합산합니다.",
+            s.wage === "daily" && s.inclusive
+              ? "가산 포함 일급제 · " +
+                dailyBreakdown(s) +
+                ". 일급에는 위에 적은 시간만큼의 연장·야간·휴일 근로 대가만 포함되며, 이를 넘는 연장·야간·휴일 근로는 시간급 기준으로 별도 지급합니다. 조퇴·지각 등 미근로 시간은 시간급 기준으로 비례 차감합니다."
+              : s.wage === "daily"
+                ? "일급제 · 소정근로시간을 모두 근무하면 일급 전액을 지급합니다. 시간급(일급 ÷ 소정근로시간)으로 조퇴·지각 등 미근로 시간은 비례 차감하고, 소정근로 초과분과 가산액을 더해 약정 수당과 합산합니다."
+                : "실근로 분수 × 시급 ÷ 60에 약정 수당 및 해당 가산액을 합산합니다.",
           ],
         ]
       : []),

@@ -311,6 +311,7 @@ function Hours({ s = {} }) {
 }
 function Rates({ r }) {
   const [wage, setWage] = state(r.wage || "hourly");
+  const [inclusive, setInclusive] = state(!!r.inclusive);
   return (
     <>
       <fieldset className="wage-kind">
@@ -332,12 +333,22 @@ function Rates({ r }) {
         ))}
       </fieldset>
       {wage === "daily" && (
-        <p className="hint">
-          일급은 소정근로시간(출퇴근 시각에서 무급 휴게 제외, 하루 8시간 이내)을
-          모두 근무할 때의 금액입니다. 시간급으로 환산해 최저임금을 확인하고,
-          조퇴·지각은 비례 차감, 초과·야간·휴일 가산은 시간급 기준으로
-          계산합니다.
-        </p>
+        <>
+          <label>
+            <input
+              type="checkbox"
+              name="inclusive"
+              checked={inclusive}
+              onChange={(e) => setInclusive(e.target.checked)}
+            />{" "}
+            일급에 예정된 연장·야간·휴일 가산 포함
+          </label>
+          <p className="hint">
+            {inclusive
+              ? "일급을 기본급과 예정된 연장·야간·휴일 가산으로 나눠 계약서에 표시합니다. 시간급은 일급 ÷ (8시간 + 연장 × 1.5 + 야간 × 0.5 …)로 환산해 최저임금을 확인하고, 예정보다 더 일한 시간은 별도로 지급합니다. 고정 야간수당은 쓰지 않습니다."
+              : "일급은 소정근로시간(출퇴근 시각에서 무급 휴게 제외, 하루 8시간 이내)을 모두 근무할 때의 금액입니다. 시간급으로 환산해 최저임금을 확인하고, 조퇴·지각은 비례 차감, 초과·야간·휴일 가산은 시간급 기준으로 더합니다."}
+          </p>
+        </>
       )}
       <div className="two">
         {Object.entries({
@@ -345,7 +356,7 @@ function Rates({ r }) {
           meal: "식대",
           transport: "교통비",
           allowance: "기타수당",
-          fixed: "고정 야간수당",
+          ...(wage === "daily" && inclusive ? {} : { fixed: "고정 야간수당" }),
         }).map(([name, title]) => (
           <Field
             key={name}
@@ -369,11 +380,12 @@ const asRates = (b) => ({
   wage: b.wage === "daily" ? "daily" : "hourly",
   hourly: b.wage === "daily" ? 0 : +b.hourly,
   daily: b.wage === "daily" ? +b.daily : 0,
+  inclusive: b.wage === "daily" && !!b.inclusive,
   meal: +b.meal,
   transport: +b.transport,
   allowance: +b.allowance,
   holiday: !!b.holiday,
-  fixed: +b.fixed,
+  fixed: +b.fixed || 0,
   premium: !!b.premium,
 });
 function RatePicker({ center, preset }) {
