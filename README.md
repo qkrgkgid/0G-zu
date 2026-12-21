@@ -6,6 +6,8 @@
 
 ### v1.0 시범 운영
 
+관리자 웹 왼쪽 메뉴의 **사용 설명서**(로그인 화면에도 있음)에서 직무별 사용법, 하루 업무 흐름, 임금 계산 기준, 자주 묻는 질문을 검색하고 인쇄할 수 있다. 내용은 `manual.jsx`에 있으며 화면의 버튼 이름이 바뀌면 함께 고친다.
+
 [Ubuntu 내부 시험 설치 및 Windows 접속](deploy/lab/README.md)
 
 [Windows 11 사전진단 안내](deploy/windows/README.md)

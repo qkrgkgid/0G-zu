@@ -1,0 +1,170 @@
+/* 사용 설명서 */
+main.manual {
+  max-width: 1180px;
+}
+main.manual > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+main.manual > header h1 {
+  margin: 0 0 0.25rem;
+}
+.manual-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: center;
+  margin-bottom: 1.25rem;
+}
+.manual-tools input[type="search"] {
+  flex: 1 1 320px;
+  max-width: 520px;
+}
+.manual-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.manual-tools label input {
+  width: auto;
+  min-height: 0;
+}
+.manual-body {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.manual-toc {
+  position: sticky;
+  top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+}
+.manual-toc button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 0.92rem;
+  line-height: 1.35;
+}
+.manual-toc button:focus-visible {
+  outline: 2px solid #0f766e;
+}
+.manual-toc button:hover {
+  background: rgba(15, 118, 110, 0.08);
+}
+.manual-body section {
+  scroll-margin-top: 1rem;
+  margin-bottom: 1.25rem;
+  line-height: 1.7;
+}
+.manual-body section h2 {
+  margin-top: 0;
+}
+.manual-body section h3 {
+  margin: 1.25rem 0 0.4rem;
+  font-size: 1.02rem;
+}
+.manual-body ol,
+.manual-body ul {
+  padding-left: 1.4rem;
+  margin: 0.4rem 0 0.8rem;
+}
+.manual-body li {
+  margin: 0.3rem 0;
+}
+.manual-roles {
+  display: block;
+  margin: -0.4rem 0 0.6rem;
+  opacity: 0.75;
+}
+.manual-note {
+  background: #fff7e6;
+  border-left: 4px solid #f0a020;
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  color: #6b4500;
+}
+.manual-table {
+  overflow-x: auto;
+  margin: 0.5rem 0 0.9rem;
+}
+.manual-table table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 520px;
+  font-size: 0.93rem;
+}
+.manual-table th,
+.manual-table td {
+  border: 1px solid #dfe3ea;
+  padding: 0.5rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+}
+.manual-table th {
+  background: #f3f5f9;
+  white-space: nowrap;
+}
+.manual-qa {
+  border: 1px solid #dfe3ea;
+  border-radius: 10px;
+  padding: 0.6rem 0.9rem;
+  margin: 0.5rem 0;
+}
+.manual-qa summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.manual-qa p {
+  margin: 0.5rem 0 0.1rem;
+}
+@media (max-width: 900px) {
+  .manual-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  main.manual > header {
+    flex-wrap: wrap;
+  }
+  .manual-toc {
+    position: static;
+    max-height: none;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .manual-toc button {
+    border: 1px solid #dfe3ea;
+    font-size: 0.85rem;
+    padding: 0.35rem 0.6rem;
+  }
+}
+@media print {
+  aside,
+  .manual-tools,
+  main.manual > header .actions,
+  .manual-toc {
+    display: none !important;
+  }
+  .manual-body {
+    display: block;
+  }
+  .manual-qa {
+    break-inside: avoid;
+  }
+}
+.manual-chapters,
+.manual-chapters section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -40,7 +40,10 @@ import {
   Settings2,
   Download,
   Clock3,
+  BookOpen,
 } from "lucide-react";
+import { Manual } from "./manual.jsx";
+import "./manual.css";
 import { PaperEditor } from "./paper-editor.jsx";
 import { ContractSheet, sheetData } from "./contract-sheet.js";
 import "./contract-sheet.css";
@@ -64,6 +67,7 @@ const pages = [
   "전체 총괄",
   "보안 관리",
   "전자계약",
+  "사용 설명서",
 ];
 const icons = [
   CalendarDays,
@@ -74,6 +78,7 @@ const icons = [
   LayoutDashboard,
   ShieldCheck,
   ClipboardCheck,
+  BookOpen,
 ];
 const dateLabel = (d) =>
   new Date(d).toLocaleDateString("ko-KR", {
@@ -1192,6 +1197,7 @@ function Login({ refresh }) {
 
 function Admin() {
   const [monthly, monthMode] = state(false);
+  const [help, setHelp] = state(false);
   const [data, set] = state(),
     [selected, go] = state(5),
     [center, choose] = state(""),
@@ -1265,6 +1271,8 @@ function Admin() {
         </section>
       </main>
     );
+  if (!c && help)
+    return <Manual role={data?.role} close={() => setHelp(false)} />;
   if (!c)
     return (
       <main className="narrow">
@@ -1273,6 +1281,9 @@ function Admin() {
           <h1>{data ? "첫 센터 등록" : "관리자 로그인"}</h1>
           {data ? add : <Login refresh={refresh} />}
           {!data && <Registration call={call} Field={Field} Form={Form} />}
+          <button className="ghost" onClick={() => setHelp(true)}>
+            <BookOpen /> 사용 설명서
+          </button>
         </section>
       </main>
     );
@@ -1287,12 +1298,12 @@ function Admin() {
     owner: "총괄 관리자",
   }[data.role];
   const visible = data.owner
-    ? [5, 0, 1, 7, 2, 3, 4, 6]
+    ? [5, 0, 1, 7, 2, 3, 4, 6, 8]
     : field || payroll
-      ? [2]
+      ? [2, 8]
       : dispatch
-        ? [0, 1, 3]
-        : [0, 1, 7, 2, 3, 4];
+        ? [0, 1, 3, 8]
+        : [0, 1, 7, 2, 3, 4, 8];
   const page = visible.includes(selected) ? selected : visible[0];
   function navigate(id, target, month = false) {
     choose(id);
@@ -1387,6 +1398,7 @@ function Admin() {
     </div>
   );
   function renderPage() {
+    if (page === 8) return <Manual role={data.role} />;
     if (page === 7)
       return (
         <Agreements
@@ -2360,7 +2372,7 @@ function Admin() {
         <nav className={data.owner ? "owner-nav" : ""}>
           {visible.map((i) => {
             const p = title(i);
-            const Icon = field ? Clock3 : icons[i];
+            const Icon = field && i !== 8 ? Clock3 : icons[i];
             return (
               <button
                 key={p}
