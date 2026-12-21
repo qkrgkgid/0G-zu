@@ -3037,9 +3037,48 @@ test("관리자 2단계 인증은 총괄이 비밀번호와 현재 번호로만 
   store.change(store.user("lead"), { disabled: true }, "admin", "disabled");
   await client()("/login", { name: "lead", password }, 401);
 
-  await control({ otp: true, password });
+  // 꺼진 동안의 초대는 인증 앱 없이 비밀번호만 등록한다.
+  const { code: invite } = await a("/admin/control", {
+    action: "invite",
+    name: "boss2",
+    role: "owner",
+    password,
+  });
+  const c = client();
+  const start = await c("/register/start", { token: invite });
+  assert.equal(start.otp, false);
+  assert.equal(start.secret, undefined);
+  await c("/register/finish", { token: start.token, next: password });
+  assert.equal(store.user("boss2").noOtp, true);
+  await c("/login", { name: "boss2", password });
+  assert.equal(
+    (await c("/admin/security")).accounts.find((x) => x.name === "boss2").otp,
+    false,
+  );
+
+  // 켤 때는 현재 번호가 필요하고, 인증 앱이 없는 총괄은 이 자리에서 등록한다.
+  const turnOn = (b, status) =>
+    c(
+      "/admin/control",
+      { action: "login-policy", otp: true, password, ...b },
+      status,
+    );
+  await turnOn({}, 400);
+  const seed = randomBytes(20).toString("hex");
+  await turnOn({ seed, code: "000000" }, 400);
+  await turnOn({ seed, code: totp(seed) });
   assert.deepEqual(await a("/login/policy"), { otp: true });
+  assert.equal((await c("/admin/security")).otp, true);
+  const boss = store.user("boss2");
+  assert.equal(boss.noOtp, false);
+  assert.equal(boss.seed, seed);
   await client()("/login", { name: "admin", password }, 401);
+  await client()("/login", {
+    name: "boss2",
+    password,
+    code: totp(seed, boss.last + 1),
+  });
   const events = store.logs(50).map((x) => x.event);
   assert.ok(events.includes("otp-disabled") && events.includes("otp-enabled"));
+  assert.ok(events.includes("otp-enrolled"));
 });

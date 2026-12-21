@@ -29,6 +29,7 @@ const events = {
   "login-failed": "로그인 실패",
   "otp-disabled": "2단계 인증 끔",
   "otp-enabled": "2단계 인증 켬",
+  "otp-enrolled": "인증 앱 등록",
   denied: "권한 거부",
   "shift-denied": "근태 권한 거부",
   "reauth-failed": "재인증 실패",
@@ -124,7 +125,7 @@ export function Registration({ call, Form, Field }) {
   return (
     <section>
       <h2>{mode.reset ? "비밀번호·인증 앱 재설정" : "관리자 계정 등록"}</h2>
-      {mode.secret ? (
+      {mode.token ? (
         <Form
           key="finish"
           label="등록 완료"
@@ -138,25 +139,38 @@ export function Registration({ call, Form, Field }) {
             set(null);
             alert(
               (mode.reset ? "재설정했습니다." : "등록했습니다.") +
-                " 인증 앱의 다음 번호로 로그인하세요.",
+                (mode.secret
+                  ? " 인증 앱의 다음 번호로 로그인하세요."
+                  : " 아이디와 새 비밀번호로 로그인하세요."),
             );
           }}
         >
           <strong>
             {mode.name} · 등록 기한 {stamp(mode.expires)}
           </strong>
-          <p>
-            인증 앱에 아래 비밀 키를 등록하세요. 시간 기반 SHA1, 6자리, 30초를
-            사용합니다. 키를 타인에게 보내지 마세요.
-          </p>
-          <pre>{mode.secret}</pre>
+          {mode.secret ? (
+            <>
+              <p>
+                인증 앱에 아래 비밀 키를 등록하세요. 시간 기반 SHA1, 6자리,
+                30초를 사용합니다. 키를 타인에게 보내지 마세요.
+              </p>
+              <pre>{mode.secret}</pre>
+            </>
+          ) : (
+            <p>
+              2단계 인증이 꺼져 있어 새 비밀번호만 정합니다. 나중에 다시 켜지면
+              총괄 관리자에게 재설정 코드를 받아 인증 앱을 등록합니다.
+            </p>
+          )}
           <NewPassword Field={Field} />
-          <Field
-            title="인증 앱 확인 번호"
-            name="otp"
-            inputMode="numeric"
-            pattern="[0-9]{6}"
-          />
+          {mode.secret && (
+            <Field
+              title="인증 앱 확인 번호"
+              name="otp"
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+            />
+          )}
         </Form>
       ) : (
         <Form
@@ -179,6 +193,20 @@ export function Registration({ call, Form, Field }) {
   );
 }
 
+// A fresh authenticator key, kept by the page only until it is confirmed.
+function newKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const b of bytes) bits += b.toString(2).padStart(8, "0");
+  return {
+    hex: [...bytes].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    text: bits
+      .match(/.{5}/g)
+      .map((x) => abc[parseInt(x, 2)])
+      .join(""),
+  };
+}
 export function Security({ data, refresh, call, Form, Field, Box, trial }) {
   const [info, set] = useState(),
     [task, open] = useState(),
@@ -217,7 +245,11 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
       disabled={trial}
       onClick={() => {
         setKind(item.role || "");
-        open({ action, item });
+        open({
+          action,
+          item,
+          seed: action === "login-policy" ? newKey() : null,
+        });
       }}
     >
       {labels[action]}
@@ -227,11 +259,16 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
   const active = info.accounts.filter((x) => x.until);
   const pending = alerts.filter((e) => !e.reviewed);
   const item = task?.item || {};
+  const me = info.accounts.find((x) => x.name === data.name);
+  const enrolling = !info.otp && me && !me.otp;
+  const missing = info.accounts.filter((x) => !x.otp && x.name !== data.name);
   async function submit(v) {
     const { action } = task;
     const r = await call("admin/control", {
       ...v,
-      ...(action === "login-policy" ? { otp: !info.otp } : {}),
+      ...(action === "login-policy"
+        ? { otp: !info.otp, ...(enrolling ? { seed: task.seed.hex } : {}) }
+        : {}),
       action,
       name: v.name || item.name,
       id: item.id,
@@ -336,6 +373,7 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
               </strong>{" "}
               · {roles[x.role]} · {center(x.center)}
               <small>
+                {!x.otp && info.otp ? "인증 앱 미등록 · 재설정 필요 · " : ""}
                 {x.disabled
                   ? "사용 중지"
                   : x.until
@@ -597,10 +635,37 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
                     />
                   </>
                 ) : (
-                  <p>
-                    다음 로그인부터 모든 관리자 계정이 인증 앱 번호를 다시
-                    입력합니다. 휴대폰을 바꾼 계정은 인증 앱 등록을 확인하세요.
-                  </p>
+                  <>
+                    <p>
+                      다음 로그인부터 모든 관리자 계정이 인증 앱 번호를 다시
+                      입력합니다. 휴대폰을 바꾼 계정은 인증 앱 등록을
+                      확인하세요.
+                    </p>
+                    {missing.length > 0 && (
+                      <p className="correction-note">
+                        인증 앱 미등록 {missing.length}명(
+                        {missing.map((x) => x.name).join(", ")})은 켜는 즉시
+                        로그인할 수 없습니다. 켠 뒤 각 계정에{" "}
+                        <b>비밀번호·인증 앱 재설정</b> 코드를 발급하세요.
+                      </p>
+                    )}
+                    {enrolling && (
+                      <>
+                        <p>
+                          내 계정에 인증 앱이 없습니다. 아래 비밀 키를 인증 앱에
+                          등록하세요(시간 기반 SHA1, 6자리, 30초).
+                        </p>
+                        <pre>{task.seed.text}</pre>
+                      </>
+                    )}
+                    <Field
+                      title="내 인증 앱의 현재 6자리 번호"
+                      name="code"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      autoComplete="one-time-code"
+                    />
+                  </>
                 ))}
               {task.action === "recover" && (
                 <p>

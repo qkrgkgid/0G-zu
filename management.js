@@ -89,33 +89,48 @@ export function mountSecurity(
       invitations.delete(key);
       const handle = token();
       x.step = "finish";
-      x.seed = randomBytes(20).toString("hex");
+      // With 2-step login off, registration sets only the password.
+      x.otp = otpRequired(store);
+      x.seed = x.otp ? randomBytes(20).toString("hex") : null;
       x.tries = 0;
       invitations.set(sha256(handle), x);
       return res.json({
         token: handle,
         name: x.name,
-        secret: base32(x.seed),
+        ...(x.otp ? { secret: base32(x.seed) } : {}),
+        otp: x.otp,
         expires: x.expires,
         reset: !!x.reset,
       });
     }
+    if (x.otp !== otpRequired(store)) {
+      invitations.delete(key);
+      throw Error(
+        "로그인 방식이 바뀌었습니다. 새 코드를 받아 다시 등록하세요.",
+      );
+    }
     const step = Math.floor(Date.now() / 30000);
-    if (totp(x.seed, step) !== req.body.code) {
+    if (x.otp && totp(x.seed, step) !== req.body.code) {
       if (++x.tries >= 5) invitations.delete(key);
       audit(x.name, "login-failed", x.center);
       throw Error("인증 앱의 현재 번호를 확인하세요.");
     }
     const u = account(x.name, password.parse(req.body.next), x.center, x.role);
-    u.seed = x.seed;
-    u.last = step;
+    if (x.otp) {
+      u.seed = x.seed;
+      u.last = step;
+    } else u.noOtp = true;
     if (x.reset) {
-      // New password and authenticator; the revision change ends old sessions.
+      // New password (and authenticator); the revision change ends old sessions.
       const target = store.user(x.name);
       requireOk(target, "계정이 삭제되었습니다.");
       store.change(
         target,
-        { salt: u.salt, password: u.password, seed: u.seed, last: u.last },
+        {
+          salt: u.salt,
+          password: u.password,
+          ...(x.otp ? { seed: u.seed, last: u.last, noOtp: false } : {}),
+        },
         x.by,
         "account-reset",
       );
@@ -238,7 +253,20 @@ export function mountSecurity(
       const otp = z.boolean().parse(b.otp);
       requireOk(otp !== otpRequired(store), "이미 변경된 상태입니다.");
       // Turning the second factor off needs the current code as well as the password.
-      if (!otp && !store.login(req.user, b.code)) {
+      // Either way the owner proves a working authenticator. One who joined
+      // while it was off registers a new key here, so turning it on cannot lock them out.
+      const enrolling = otp && req.user.noOtp;
+      const proven = enrolling
+        ? store.enroll(
+            req.user,
+            z
+              .string()
+              .regex(/^[0-9a-f]{40}$/)
+              .parse(b.seed),
+            b.code,
+          )
+        : store.login(req.user, b.code);
+      if (!proven) {
         audit(actor, "reauth-failed", req.user.center);
         throw Error("인증 앱의 현재 6자리 번호를 확인하세요.");
       }

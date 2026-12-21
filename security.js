@@ -198,6 +198,19 @@ export function vault(file, key) {
         .run(seal("user:" + u.name, u), u.name, u.original).changes === 1
     );
   }
+  // Register an authenticator on one's own account without ending the session.
+  function enroll(u, seed, code) {
+    const step = Math.floor(Date.now() / 30000);
+    const used = [step, step - 1, step + 1].find((n) => totp(seed, n) === code);
+    if (used === undefined) return false;
+    const next = { ...u, seed, last: used, noOtp: false };
+    const ok =
+      db
+        .prepare("UPDATE accounts SET body=? WHERE name=? AND body=?")
+        .run(seal("user:" + u.name, next), u.name, u.original).changes === 1;
+    if (ok) audit(u.name, "otp-enrolled", u.center, { name: u.name });
+    return ok;
+  }
   function change(u, patch, actor, event) {
     const next = { ...u, ...patch, revision: (u.revision || 0) + 1 };
     roleOf(next);
@@ -239,6 +252,7 @@ export function vault(file, key) {
           role: roleOf(u),
           center: u.center,
           disabled: !!u.disabled,
+          otp: !u.noOtp,
           revision: u.revision || 0,
         };
       });
@@ -389,6 +403,7 @@ export function vault(file, key) {
     add,
     user,
     login,
+    enroll,
     setRole,
     accounts,
     change,
