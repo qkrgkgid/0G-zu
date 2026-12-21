@@ -1061,3 +1061,26 @@ form fieldset.wage-kind input[type="radio"] {
   min-height: 0;
   margin: 0;
 }
+
+/* 센터 설정 · 센터 선택 */
+section.center-picker > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+section.center-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 180px;
+  text-align: left;
+}
+section.center-picker button small {
+  opacity: 0.8;
+  font-weight: 400;
+}
+section.center-picker button.on small {
+  color: inherit;
+  opacity: 0.9;
+}

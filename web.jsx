@@ -2284,6 +2284,30 @@ function Admin() {
               )}
           </section>
         )}
+        {page === 4 && data.owner && data.centers.length > 1 && (
+          <section className="center-picker">
+            <h2>설정할 센터 선택 · {data.centers.length}곳</h2>
+            <small>
+              센터를 누르면 아래 정보·단가·발송폰 설정이 그 센터로 바뀝니다.
+            </small>
+            <div role="list">
+              {data.centers.map((x) => (
+                <button
+                  key={x.id}
+                  role="listitem"
+                  aria-current={x.id === c.id ? "true" : undefined}
+                  className={x.id === c.id ? "on" : "ghost"}
+                  onClick={() => navigate(x.id, 4)}
+                >
+                  <strong>{x.name}</strong>
+                  <small>
+                    직원 {x.workers.length}명 · {wageLabel(x.rate || {})}
+                  </small>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {page === 4 && (
           <div className="columns">
             {data.owner && !trial && (
