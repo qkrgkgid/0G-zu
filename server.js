@@ -571,7 +571,9 @@ export function service(
     function link(w, scope = "survey") {
       const key = id();
       w.links ??= {};
-      w.links[scope] = {
+      // A worker can belong to several centers: survey links are per center,
+      // shift links are keyed by the (globally unique) shift id.
+      w.links[scope === "survey" ? "survey:" + c.id : scope] = {
         digest: hash(key),
         expires: Date.now() + 14 * 1440 * minute,
       };
@@ -589,6 +591,19 @@ export function service(
       }
       return busy;
     }
+    // One phone number is one person across the company. The same name and
+    // number at another center is that person; a different name is refused.
+    function sameperson(x) {
+      const known = d.workers.find((w) => w.phone === x.phone);
+      if (!known) return null;
+      check(
+        known.name === x.name,
+        "다른 센터에 다른 이름으로 등록된 번호입니다. 이름을 확인하거나 총괄 관리자에게 문의하세요.",
+      );
+      return known;
+    }
+    // Weekly hours for the same employer add up over every center.
+    const everywhere = () => ({ shifts: d.centers.flatMap((x) => x.shifts) });
     function importRows(isWorker) {
       const rows = z
         .array(z.record(z.string(), z.string()))
@@ -645,6 +660,16 @@ export function service(
             for (const message of requireContract(x).warnings)
               warnings.push({ row: index + 2, message });
           }
+          if (isWorker) {
+            const known = sameperson(x);
+            if (known) {
+              x.link = known.id;
+              warnings.push({
+                row: index + 2,
+                message: "다른 센터에 등록된 같은 직원 · 이 센터에 연결합니다.",
+              });
+            }
+          }
           const key = isWorker ? x.phone : signature(x);
           check(
             !existing.has(key),
@@ -683,7 +708,10 @@ export function service(
       );
       check(b.approved === true, "등록 승인이 필요합니다.");
       for (const x of items) {
-        if (isWorker) c.workers.push({ ...x, id: id(), days: {} });
+        if (isWorker)
+          c.workers.push(
+            x.link ? get(d.workers, x.link) : { ...x, id: id(), days: {} },
+          );
         else
           c.shifts.unshift({
             ...x,
@@ -1263,6 +1291,7 @@ export function service(
             id: key,
             bank: details.bank,
             last: details.account.slice(-4),
+            center: c.id,
             cipher: store.lockBank(c.id, w.id, key, details),
           };
         }
@@ -1291,8 +1320,8 @@ export function service(
             "총괄 관리자의 본인 확인이 필요합니다.",
           );
           check(
-            !c.workers.some((x) => x.phone === phone),
-            "이미 등록된 번호입니다.",
+            !d.workers.some((x) => x.id !== w.id && x.phone === phone),
+            "이미 다른 직원이 쓰는 번호입니다.",
           );
           check(
             !d.jobs.some(
@@ -1354,9 +1383,71 @@ export function service(
         const x = worker.parse(b);
         check(
           !c.workers.some((w) => w.phone === x.phone),
-          "이미 등록된 번호입니다. 동일인 여부를 확인하세요.",
+          "이 센터에 이미 등록된 번호입니다.",
         );
-        c.workers.push({ ...x, id: id(), days: {} });
+        const known = sameperson(x);
+        if (known) {
+          // Same name and number at another center: one person, now also here.
+          c.workers.push(known);
+          response.linked = known.id;
+        } else c.workers.push({ ...x, id: id(), days: {} });
+        break;
+      }
+      case "linkWorker": {
+        const w = get(d.workers, b.worker);
+        check(!c.workers.includes(w), "이미 이 센터에 등록된 직원입니다.");
+        c.workers.push(w);
+        break;
+      }
+      case "unlinkWorker": {
+        const w = person();
+        check(
+          w.centers.length > 1,
+          "이 센터에만 등록된 직원입니다. 정리하려면 [보관·파기]를 사용하세요.",
+        );
+        check(
+          !c.shifts.some((x) => x.people.some((a) => a.id === w.id)) &&
+            !d.jobs.some(
+              (j) =>
+                j.center === c.id &&
+                j.phone === w.phone &&
+                ["queued", "sending"].includes(j.status),
+            ),
+          "이 센터의 배정·문자 기록이 있어 제외할 수 없습니다. 기록은 3년 보존 대상입니다.",
+        );
+        c.workers = c.workers.filter((x) => x !== w);
+        break;
+      }
+      case "mergeWorker": {
+        // Two records of one person registered separately at two centers.
+        const keep = person(),
+          other = get(d.workers, b.other);
+        check(keep !== other, "같은 직원입니다.");
+        check(
+          keep.phone === other.phone && keep.name === other.name,
+          "이름과 연락처가 같은 기록만 합칠 수 있습니다.",
+        );
+        check(b.confirm === keep.name, "합칠 직원 이름을 입력하세요.");
+        for (const center of d.centers) {
+          for (const x of center.shifts) {
+            for (const a of x.people) if (a.id === other.id) a.id = keep.id;
+            if (x.standby)
+              x.standby = [
+                ...new Set(
+                  x.standby.map((i) => (i === other.id ? keep.id : i)),
+                ),
+              ];
+          }
+          if (center.workers.includes(other)) {
+            center.workers = center.workers.filter((x) => x !== other);
+            if (!center.workers.includes(keep)) center.workers.push(keep);
+          }
+        }
+        for (const j of d.jobs) if (j.worker === other.id) j.worker = keep.id;
+        for (const k of ["identity", "eligibility", "payAccount", "profile"])
+          if (!keep[k] && other[k]) keep[k] = other[k];
+        keep.days = { ...other.days, ...keep.days };
+        keep.revision = (keep.revision || 0) + 1;
         break;
       }
       case "availability":
@@ -2016,7 +2107,7 @@ export function service(
         );
         if (review.eligible) {
           check(review.average >= 900, "주 평균 15시간 기준을 확인하세요.");
-          const info = weekInfo(c, s, a.id);
+          const info = weekInfo(everywhere(), s, a.id);
           check(!info.assigned, "이번 주 주휴수당이 이미 반영되었습니다.");
           check(!info.missing, "이번 주의 확정된 근태를 먼저 입력하세요.");
         }
@@ -2052,7 +2143,7 @@ export function service(
         check(!payError(schedule(), a), "급여 재계산 결과를 확인하세요.");
         checkDaily(d, c, schedule(), a, a.review);
         if (a.pay.weekly) {
-          const info = weekInfo(c, schedule(), a.id);
+          const info = weekInfo(everywhere(), schedule(), a.id);
           check(!info.missing && !info.assigned, "주휴수당을 다시 확인하세요.");
         }
         a.closed = Date.now();
@@ -2140,11 +2231,19 @@ export function service(
       Object.entries(w.links || {}).find(
         ([, v]) => v.digest === digest && v.expires > Date.now(),
       )?.[0];
-    const c = d.centers.find((c) => c.workers.some(scopeOf));
-    check(c, "링크가 만료되었습니다.");
-    const w = c.workers.find(scopeOf),
-      scope = scopeOf(w),
-      access = w.links[scope];
+    const w = d.workers.find(scopeOf);
+    check(w, "링크가 만료되었습니다.");
+    const key = scopeOf(w),
+      access = w.links[key],
+      survey = key === "survey" || key.startsWith("survey:"),
+      scope = survey ? "survey" : key;
+    // Legacy "survey" keys predate shared workers and had a single center.
+    const c = survey
+      ? key === "survey"
+        ? d.centers.find((x) => x.workers.includes(w))
+        : d.centers.find((x) => x.id === key.slice(7))
+      : d.centers.find((x) => x.shifts.some((s) => s.id === key));
+    check(c && c.workers.includes(w), "링크가 만료되었습니다.");
     if (scope !== "survey") {
       const entry = get(get(c.shifts, scope).people, w.id);
       if (entry.contract)

@@ -125,6 +125,63 @@ function Form({ submit, children, label = "저장", className = "" }) {
     </form>
   );
 }
+// Owner: people registered at other centers who can be added to this one.
+function OtherCenterWorkers({ data, c, centerName, run }) {
+  const [q, setQ] = state("");
+  const here = new Set(c.workers.map((w) => w.id));
+  const others = [
+    ...new Map(
+      data.centers
+        .flatMap((x) => x.workers)
+        .filter((w) => !here.has(w.id))
+        .map((w) => [w.id, w]),
+    ).values(),
+  ];
+  if (!others.length) return null;
+  const needle = q.trim().replace(/[- ]/g, "");
+  const found = needle
+    ? others.filter((w) =>
+        [w.name, w.phone].some((x) => x?.replace(/[- ]/g, "").includes(needle)),
+      )
+    : [];
+  return (
+    <details className="other-workers">
+      <summary>다른 센터 직원 불러오기 · {others.length}명</summary>
+      <p>
+        다른 센터에 이미 등록된 사람을 이 센터 명단에 추가합니다. 새로 등록하지
+        않으므로 인사카드·근로 적격·급여 계좌를 다시 입력할 필요가 없습니다.
+      </p>
+      <input
+        type="search"
+        aria-label="다른 센터 직원 검색"
+        placeholder="이름 또는 전화번호"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      {needle && !found.length && <p>찾는 직원이 없습니다.</p>}
+      {found.slice(0, 20).map((w) => (
+        <div className="line" key={w.id}>
+          <span>
+            {w.name} · {w.phone}
+            <small>{(w.centers || []).map(centerName).join(", ")}</small>
+          </span>
+          <button
+            className="ghost"
+            onClick={() =>
+              run(
+                "linkWorker",
+                { worker: w.id },
+                w.name + "님을 이 센터 명단에 추가했습니다.",
+              )
+            }
+          >
+            이 센터에 추가
+          </button>
+        </div>
+      ))}
+    </details>
+  );
+}
 function Field({
   title,
   name,
@@ -1250,13 +1307,34 @@ function Admin() {
       )
         open(null);
       await refresh();
-      if (message) alert(message);
+      if (r.linked)
+        alert(
+          "다른 센터에 같은 이름·번호로 등록된 직원이 있어 새로 만들지 않고 이 센터에도 연결했습니다. 인사카드, 근로 적격, 급여 계좌 정보를 함께 씁니다.",
+        );
+      else if (message) alert(message);
       return op === "saveForm" ? r : true;
     } catch (e) {
       alert(e.message);
     }
   }
   const c = data?.centers.find((i) => i.id === center) || data?.centers[0];
+  const centerName = (id) =>
+    data?.centers.find((x) => x.id === id)?.name || "다른 센터";
+  // Owner only: the same person registered separately at another center
+  // (before workers were shared). Same name and number, different record.
+  const duplicates = (w) =>
+    data?.owner
+      ? data.centers
+          .flatMap((x) =>
+            x.workers
+              .filter(
+                (o) =>
+                  o.id !== w.id && o.phone === w.phone && o.name === w.name,
+              )
+              .map((o) => ({ id: o.id, center: x.id })),
+          )
+          .filter((o, i, all) => all.findIndex((y) => y.id === o.id) === i)
+      : [];
   const add = (
     <Form submit={(v) => run("center", v)} label="센터 만들기">
       <Field title="센터 이름" name="name" placeholder="예) 동탄 물류센터" />
@@ -1725,6 +1803,14 @@ function Admin() {
                 </>
               )}
             </p>
+            {data.owner && !trial && (
+              <OtherCenterWorkers
+                data={data}
+                c={c}
+                centerName={centerName}
+                run={run}
+              />
+            )}
             {!listed.length && (
               <p className="empty-note">조건에 맞는 직원이 없습니다.</p>
             )}
@@ -1751,6 +1837,22 @@ function Admin() {
                 data.owner && w.retainUntil && w.retainUntil < day() && (
                   <em key="ret" className="flag warn">
                     보관기한 경과
+                  </em>
+                ),
+                w.centers?.length > 1 && (
+                  <em key="centers" className="flag">
+                    {data.owner
+                      ? "함께 등록 · " +
+                        w.centers
+                          .filter((id) => id !== c.id)
+                          .map(centerName)
+                          .join(", ")
+                      : "다른 센터 " + (w.centers.length - 1) + "곳에도 등록"}
+                  </em>
+                ),
+                duplicates(w).length > 0 && (
+                  <em key="dup" className="flag warn">
+                    다른 센터에 같은 사람 별도 등록 · 합치기 필요
                   </em>
                 ),
               ].filter(Boolean);
@@ -1844,6 +1946,40 @@ function Admin() {
                               }
                             >
                               보관·파기
+                            </button>
+                          )}
+                          {duplicates(w).map((x) => (
+                            <button
+                              key={x.id}
+                              role="menuitem"
+                              className="ghost"
+                              onClick={() =>
+                                action("직원 합치기", {
+                                  worker: w.id,
+                                  other: x.id,
+                                })
+                              }
+                            >
+                              {centerName(x.center)} 기록과 합치기
+                            </button>
+                          ))}
+                          {w.centers?.length > 1 && (
+                            <button
+                              role="menuitem"
+                              className="ghost"
+                              onClick={() =>
+                                confirm(
+                                  w.name +
+                                    "님을 이 센터 명단에서만 제외합니다. 다른 센터 등록과 인사 정보는 그대로 남습니다. 이 센터의 배정 기록이 있으면 제외할 수 없습니다.",
+                                ) &&
+                                run(
+                                  "unlinkWorker",
+                                  { worker: w.id },
+                                  "이 센터 명단에서 제외했습니다.",
+                                )
+                              }
+                            >
+                              이 센터에서 제외
                             </button>
                           )}
                         </div>
@@ -2569,6 +2705,38 @@ function Admin() {
             </Form>
           )}
           {modal.kind === "센터 추가" && add}
+          {modal.kind === "직원 합치기" && w && (
+            <Form
+              label="합치기 확인"
+              submit={(v) =>
+                run(
+                  "mergeWorker",
+                  { worker: w.id, other: modal.other, confirm: v.confirm },
+                  "합쳤습니다.",
+                )
+              }
+            >
+              <p>
+                {w.name}님이 이 센터와{" "}
+                {centerName(
+                  duplicates(w).find((x) => x.id === modal.other)?.center,
+                )}
+                에 따로 등록되어 있습니다. 하나로 합치면 두 센터의
+                배정·계약·급여 기록이 한 사람으로 이어지고, 비어 있는
+                본인확인·근로 적격·급여 계좌 정보는 다른 기록에서 채웁니다.
+                되돌릴 수 없습니다.
+              </p>
+              <p className="correction-note">
+                가족이 같은 번호를 쓰는 등 다른 사람이면 합치지 말고 한쪽의
+                연락처를 고치세요.
+              </p>
+              <Field
+                title="합칠 직원 이름 입력"
+                name="confirm"
+                autoComplete="off"
+              />
+            </Form>
+          )}
           {modal.kind === "센터 삭제" && (
             <Form
               label="센터 삭제 확인"

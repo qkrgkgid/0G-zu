@@ -23,6 +23,37 @@ export function derive(password, salt) {
     tagLength: 32,
   });
 }
+// Workers are one company-wide registry (d.workers). Each worker lists the
+// centers it is registered at, and each center's c.workers is rebuilt from it
+// on read with the same objects, so code working on one center keeps working
+// and an edit made through any center is seen by all. Membership is whatever
+// c.workers holds when saved: pushing adds a center, filtering removes it, and
+// a worker left in no center is dropped.
+export function packWorkers(d) {
+  const all = new Map();
+  for (const w of d.workers || []) all.set(w.id, { w, centers: [] });
+  for (const c of d.centers)
+    for (const w of c.workers || []) {
+      const row = all.get(w.id) || all.set(w.id, { w, centers: [] }).get(w.id);
+      if (row.w !== w) Object.assign(row.w, w);
+      if (!row.centers.includes(c.id)) row.centers.push(c.id);
+      if (w.payAccount && !w.payAccount.center) w.payAccount.center = c.id;
+    }
+  const workers = [];
+  for (const { w, centers } of all.values())
+    if (centers.length) workers.push({ ...w, centers });
+  return {
+    ...d,
+    workers,
+    centers: d.centers.map(({ workers, ...c }) => c),
+  };
+}
+export function unpackWorkers(d) {
+  if (!d.workers) d = packWorkers(d);
+  for (const c of d.centers)
+    c.workers = d.workers.filter((w) => w.centers.includes(c.id));
+  return d;
+}
 export function account(name, password, center = null, role) {
   const validated = roleOf({ center, role });
   if (
@@ -105,7 +136,11 @@ export function vault(file, key) {
   }
   function openBank(center, w) {
     const row = w.payAccount;
-    const value = open(bankScope(center, w.id, row.id), row.cipher);
+    // Accounts are sealed under the center that registered them.
+    const value = open(
+      bankScope(row.center ?? center, w.id, row.id),
+      row.cipher,
+    );
     if (value.bank !== row.bank || value.account.slice(-4) !== row.last)
       throw Error("급여 계좌 검증 실패");
     return value;
@@ -123,9 +158,9 @@ export function vault(file, key) {
   const save = (d) =>
     db
       .prepare("INSERT OR REPLACE INTO state VALUES(1,?)")
-      .run(seal("state", d));
+      .run(seal("state", packWorkers(d)));
   if (!raw()) save({ centers: [], jobs: [] });
-  const read = () => open("state", raw());
+  const read = () => unpackWorkers(open("state", raw()));
   // Login and security settings live in their own row so a business save cannot revert them.
   const settings = () => {
     const row = db.prepare("SELECT body FROM state WHERE k=2").get()?.body;
@@ -143,7 +178,7 @@ export function vault(file, key) {
       delete c.seen;
       for (const s of c.shifts)
         for (const a of s.people) if (a.status === "요청") a.status = "만료";
-      for (const w of c.workers) {
+      for (const w of c.workers || []) {
         delete w.link;
         delete w.session;
         delete w.otp;
@@ -335,9 +370,11 @@ export function vault(file, key) {
     try {
       if (copy.prepare("PRAGMA integrity_check").get().integrity_check !== "ok")
         throw Error("백업 검사 실패");
-      const snapshotState = open(
-        "state",
-        copy.prepare("SELECT body FROM state WHERE k=1").get().body,
+      const snapshotState = unpackWorkers(
+        open(
+          "state",
+          copy.prepare("SELECT body FROM state WHERE k=1").get().body,
+        ),
       );
       for (const c of snapshotState.centers)
         for (const w of c.workers) if (w.payAccount) openBank(c.id, w);

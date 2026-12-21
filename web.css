@@ -1084,3 +1084,18 @@ section.center-picker button.on small {
   color: inherit;
   opacity: 0.9;
 }
+
+/* 다른 센터 직원 불러오기 */
+details.other-workers {
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  padding: 0.6rem 0.9rem;
+  margin: 0.5rem 0 0.9rem;
+}
+details.other-workers summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+details.other-workers input[type="search"] {
+  margin: 0.4rem 0;
+}

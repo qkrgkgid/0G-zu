@@ -123,7 +123,10 @@ export function activateSurvey(c, j, now = Date.now()) {
   const w = c.workers.find((w) => w.phone === j.phone && w.id === j.worker);
   if (!w || w.preference === "비희망") throw Error("조사 대상을 확인하세요.");
   w.links ??= {};
-  w.links.survey = { digest: j.surveyDigest, expires: now + 14 * 86400000 };
+  w.links["survey:" + c.id] = {
+    digest: j.surveyDigest,
+    expires: now + 14 * 86400000,
+  };
   delete j.surveyDigest;
 }
 export function issue(c, jobs, j, now = Date.now()) {
@@ -191,7 +194,7 @@ export function retryable(c, j, now = Date.now()) {
   const digest = hash(j.body.split("/#").at(-1));
   return Object.entries(w?.links || {}).some(([scope, link]) => {
     if (link.digest !== digest || link.expires <= now) return false;
-    if (scope === "survey") return true;
+    if (scope === "survey" || scope === "survey:" + c.id) return true;
     const a = c.shifts
       .find((s) => s.id === scope)
       ?.people.find((a) => a.id === w.id);

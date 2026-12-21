@@ -40,6 +40,7 @@ const manager = [
   "reissue",
   "remindSign",
   "practice",
+  "unlinkWorker",
 ];
 const permissions = {
   owner: [
@@ -50,6 +51,8 @@ const permissions = {
     "purge",
     "center",
     "renameCenter",
+    "linkWorker",
+    "mergeWorker",
     "removeCenter",
     "pair",
     "disconnect",
@@ -261,6 +264,7 @@ export function adminView(data, user) {
             "preference",
             "age",
             "revision",
+            "centers",
             ...(owner ? ["retainUntil"] : []),
             "gender",
           ]),

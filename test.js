@@ -1892,7 +1892,9 @@ test("센터 문구·예약 묶음과 취소, 중복 차단 및 인계 시점 �
     .jobs.find((j) => j.worker === "a" && j.batch === now.id);
   const sms = await manage("manual", { job: job.id });
   assert.equal(
-    store.read().centers[0].workers[0].links.survey.digest,
+    store.read().centers[0].workers[0].links[
+      "survey:" + store.read().centers[0].id
+    ].digest,
     sha256(sms.body.split("/#").at(-1)),
   );
   await manage("cancelBatch", { batch: now.id });
@@ -2186,6 +2188,134 @@ test("센터 이름 변경과 빈 센터 삭제 · 기록이 남은 센터는 �
     store.read().centers.map((c) => c.id),
     ["A"],
   );
+});
+test("직원은 회사 전체 한 명 · 센터 연결, 다른 이름 거부, 제외, 병합과 기존 자료 변환", async (t) => {
+  const { admin, store, client } = await securityFixture(t);
+  const op = (name, body, status) => admin("/admin/" + name, body, status);
+  const blank = { memo: "", age: "", gender: "", license: "" };
+  await op("worker", {
+    center: "A",
+    name: "김일터",
+    phone: "01011112222",
+    ...blank,
+  });
+  const first = store.read().workers[0];
+  // 같은 이름·번호를 B센터에 등록하면 새 기록 대신 같은 사람을 연결한다.
+  const linked = await op("worker", {
+    center: "B",
+    name: "김일터",
+    phone: "01011112222",
+    ...blank,
+  });
+  assert.equal(linked.linked, first.id);
+  let d = store.read();
+  assert.equal(d.workers.length, 1);
+  assert.deepEqual(d.workers[0].centers, ["A", "B"]);
+  assert.equal(d.centers[1].workers[0], d.centers[0].workers[0]);
+  // 한 센터에서 고친 정보가 다른 센터에도 보인다.
+  await op("eligibility", {
+    center: "B",
+    worker: first.id,
+    revision: 0,
+    eligibility: {
+      age: "adult",
+      nation: "local",
+      guardian: false,
+      permit: false,
+      until: "",
+    },
+  });
+  assert.equal(store.read().centers[0].workers[0].eligibility.age, "adult");
+  // 상태 화면에 소속 센터가 보인다.
+  const state = await admin("/admin/state");
+  assert.deepEqual(state.centers[0].workers[0].centers, ["A", "B"]);
+  // B센터에서 제외하면 A센터 기록은 남는다. 마지막 센터는 제외할 수 없다.
+  await op("unlinkWorker", { center: "B", worker: first.id });
+  d = store.read();
+  assert.deepEqual(d.workers[0].centers, ["A"]);
+  assert.equal(d.centers[1].workers.length, 0);
+  await op("unlinkWorker", { center: "A", worker: first.id }, 400);
+  // 같은 번호, 다른 이름은 거부
+  const other = await op(
+    "worker",
+    { center: "B", name: "이일터", phone: "01011112222", ...blank },
+    400,
+  );
+  assert.match(other.error, /다른 이름/);
+  await op("linkWorker", { center: "B", worker: first.id });
+  assert.deepEqual(store.read().workers[0].centers, ["A", "B"]);
+  // 두 센터가 각각 보낸 조사 링크가 서로 덮어쓰지 않고 각 센터로 열린다.
+  const tokens = [];
+  for (const center of ["A", "B"]) {
+    await op("survey", { center, worker: first.id });
+    const job = store
+      .read()
+      .jobs.find((j) => j.center === center && j.kind === "희망일");
+    const sms = await op("manual", { center, job: job.id });
+    tokens.push(sms.body.split("/#").at(-1));
+  }
+  assert.deepEqual(Object.keys(store.read().workers[0].links).sort(), [
+    "survey:A",
+    "survey:B",
+  ]);
+  for (const link of tokens) {
+    const r = await client()("/portal/otp", { link }, 400);
+    assert.match(r.error, /발송폰이 오프라인/);
+  }
+
+  // 예전 방식(센터마다 따로 저장)의 자료는 읽을 때 변환되고, 같은 사람이
+  // 따로 등록된 기록은 총괄이 합칠 수 있다.
+  const legacy = store.read();
+  delete legacy.workers;
+  legacy.centers[0].workers = [
+    {
+      id: "x1",
+      name: "박일터",
+      phone: "01033334444",
+      days: { "2026-03-02": "주간" },
+    },
+  ];
+  legacy.centers[1].workers = [
+    {
+      id: "x2",
+      name: "박일터",
+      phone: "01033334444",
+      days: {},
+      eligibility: { age: "adult" },
+    },
+  ];
+  legacy.centers[1].shifts.push({
+    id: "s9",
+    date: "2026-03-02",
+    people: [{ id: "x2", status: "만료" }],
+  });
+  store.save(legacy);
+  d = store.read();
+  assert.deepEqual(
+    d.workers.map((w) => [w.id, w.centers]),
+    [
+      ["x1", ["A"]],
+      ["x2", ["B"]],
+    ],
+  );
+  await op(
+    "mergeWorker",
+    { center: "A", worker: "x1", other: "x2", confirm: "다른이름" },
+    400,
+  );
+  await op("mergeWorker", {
+    center: "A",
+    worker: "x1",
+    other: "x2",
+    confirm: "박일터",
+  });
+  d = store.read();
+  assert.deepEqual(
+    d.workers.map((w) => [w.id, w.centers]),
+    [["x1", ["A", "B"]]],
+  );
+  assert.equal(d.workers[0].eligibility.age, "adult");
+  assert.equal(d.centers[1].shifts.at(-1).people[0].id, "x1");
 });
 test("계정 삭제는 대기 중인 재설정 코드도 무효화", async (t) => {
   const { control, client, store, password } = await securityFixture(t);
@@ -2983,7 +3113,15 @@ test("급여 계좌는 총괄 재인증 후 저장하고 이체 시 변경과 �
   await manage("saveBank", save);
   await manage("saveBank", save, 400);
   const w = view().workers[0];
-  assert.throws(() => store.openBank("other", w));
+  // 등록한 센터에 묶여 암호화되므로 다른 센터 이름으로 바꾸면 열리지 않는다.
+  assert.equal(w.payAccount.center, center);
+  assert.ok(store.openBank("other", w));
+  assert.throws(() =>
+    store.openBank(center, {
+      ...w,
+      payAccount: { ...w.payAccount, center: "other" },
+    }),
+  );
   assert.throws(() => store.openBank(center, { ...w, id: "other" }));
   const state = store.read();
   const owner = adminView(state, { role: "owner", center: null });
