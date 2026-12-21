@@ -1112,6 +1112,43 @@ const workerFilters = {
   retention: ["보관기한 경과", (w) => !!w.retainUntil && w.retainUntil < day()],
 };
 
+// Shows the authenticator field only while the second factor is required.
+function Login({ refresh }) {
+  const [otp, setOtp] = state(true);
+  effect(() => {
+    fetch("/login/policy")
+      .then((r) => r.json())
+      .then((x) => setOtp(x.otp !== false))
+      .catch(() => {});
+  }, []);
+  return (
+    <Form
+      submit={async (v) => {
+        await call("login", v);
+        await refresh();
+      }}
+      label="로그인"
+    >
+      <Field title="계정" name="name" autoComplete="username" />
+      {otp && (
+        <Field
+          title="인증 앱 번호"
+          name="code"
+          inputMode="numeric"
+          pattern="[0-9]{6}"
+          autoComplete="one-time-code"
+        />
+      )}
+      <Field
+        title="관리자 비밀번호"
+        name="password"
+        type="password"
+        autoComplete="current-password"
+      />
+    </Form>
+  );
+}
+
 function Admin() {
   const [monthly, monthMode] = state(false);
   const [data, set] = state(),
@@ -1193,32 +1230,7 @@ function Admin() {
         <section>
           <Brand />
           <h1>{data ? "첫 센터 등록" : "관리자 로그인"}</h1>
-          {data ? (
-            add
-          ) : (
-            <Form
-              submit={async (v) => {
-                await call("login", v);
-                await refresh();
-              }}
-              label="로그인"
-            >
-              <Field title="계정" name="name" autoComplete="username" />
-              <Field
-                title="인증 앱 번호"
-                name="code"
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                autoComplete="one-time-code"
-              />
-              <Field
-                title="관리자 비밀번호"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-              />
-            </Form>
-          )}
+          {data ? add : <Login refresh={refresh} />}
           {!data && <Registration call={call} Field={Field} Form={Form} />}
         </section>
       </main>

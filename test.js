@@ -1975,6 +1975,7 @@ test("총괄 보안 요약은 검토한 기록만 제외하고 이후 알림과 
     pending: 2,
     failures: 1,
     backup: "stale",
+    otp: true,
   });
   const events = (await admin("/admin/security")).events;
   const ids = events.filter((x) => x.alert).map((x) => x.id);
@@ -2849,4 +2850,67 @@ test("근로 적격 · 연소자와 외국인 체류기간을 배정 전에 검�
   assert.ok(!permitted({ center, role: "dispatch" }, "eligibility", center));
   const view = adminView(store.read(), { center, role: "manager" });
   assert.equal(view.centers[0].workers[0].eligibility.actor, "admin");
+});
+
+test("관리자 2단계 인증은 총괄이 비밀번호와 현재 번호로만 끄고 다시 켤 수 있다", async (t) => {
+  const password = "only_for_unit_tests";
+  const store = vault(":memory:", randomBytes(32).toString("hex"));
+  const owner = account("admin", password);
+  store.add(owner);
+  const server = service(store).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((r) => server.once("listening", r));
+  const root = "http://127.0.0.1:" + server.address().port;
+  const step = () => Math.floor(Date.now() / 30000);
+  const client = () => {
+    let cookie = "";
+    return async (path, data, status = 200) => {
+      const r = await fetch(root + path, {
+        method: data ? "POST" : "GET",
+        headers: { cookie, "content-type": "application/json" },
+        body: data && JSON.stringify(data),
+      });
+      if (r.headers.has("set-cookie"))
+        cookie = r.headers.get("set-cookie").split(";")[0];
+      const b = await r.json();
+      assert.equal(r.status, status, path + " " + JSON.stringify(b));
+      return b;
+    };
+  };
+  const a = client();
+  assert.deepEqual(await a("/login/policy"), { otp: true });
+  await a("/login", { name: "admin", password }, 401);
+  await a("/login", { name: "admin", password, code: totp(owner.seed) });
+  const center = (await a("/admin/center", { name: "인증" })).key;
+  const control = (b, status) =>
+    a("/admin/control", { action: "login-policy", ...b }, status);
+  await control({ otp: false, password: "wrong_password_x" }, 403);
+  await control({ otp: false, password, code: "000000" }, 400);
+  await control({ otp: true, password }, 400);
+  await control({ otp: false, password, code: totp(owner.seed, step() + 1) });
+  assert.deepEqual(await a("/login/policy"), { otp: false });
+  assert.equal((await a("/admin/security")).otp, false);
+  assert.equal((await a("/admin/state")).security.otp, false);
+  // A business save must not restore the old setting.
+  store.save(store.read());
+  assert.deepEqual(await a("/login/policy"), { otp: false });
+
+  const manager = account("lead", password, center, "manager");
+  store.add(manager);
+  const b = client();
+  await b("/login", { name: "lead", password: "wrong_password_x" }, 401);
+  await b("/login", { name: "lead", password });
+  await b(
+    "/admin/control",
+    { action: "login-policy", otp: true, password, center },
+    403,
+  );
+  store.change(store.user("lead"), { disabled: true }, "admin", "disabled");
+  await client()("/login", { name: "lead", password }, 401);
+
+  await control({ otp: true, password });
+  assert.deepEqual(await a("/login/policy"), { otp: true });
+  await client()("/login", { name: "admin", password }, 401);
+  const events = store.logs(50).map((x) => x.event);
+  assert.ok(events.includes("otp-disabled") && events.includes("otp-enabled"));
 });

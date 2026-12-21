@@ -126,6 +126,15 @@ export function vault(file, key) {
       .run(seal("state", d));
   if (!raw()) save({ centers: [], jobs: [] });
   const read = () => open("state", raw());
+  // Login and security settings live in their own row so a business save cannot revert them.
+  const settings = () => {
+    const row = db.prepare("SELECT body FROM state WHERE k=2").get()?.body;
+    return row ? open("settings", row) : {};
+  };
+  const saveSettings = (next) =>
+    db
+      .prepare("INSERT OR REPLACE INTO state VALUES(2,?)")
+      .run(seal("settings", next));
   function migrate() {
     const old = JSON.parse(raw());
     for (const c of old.centers) {
@@ -375,6 +384,8 @@ export function vault(file, key) {
     quarantine,
     read,
     save,
+    settings,
+    saveSettings,
     add,
     user,
     login,

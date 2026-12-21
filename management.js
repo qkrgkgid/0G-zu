@@ -21,7 +21,10 @@ const warnings = new Set([
   "reauth-failed",
   "backup-failed",
   "paused",
+  "otp-disabled",
 ]);
+// Second factor at admin login. Absent means required.
+export const otpRequired = (store) => store.settings().otp !== false;
 const snapshotId = /^day-[A-Za-z0-9]{6}$/;
 function backups(dir) {
   if (!dir) return [];
@@ -159,6 +162,8 @@ export function mountSecurity(
       stale,
       files: files.slice(0, 20),
       busy,
+      otp: otpRequired(store),
+      otpChanged: store.settings().otpChanged || null,
     });
   });
 
@@ -210,6 +215,26 @@ export function mountSecurity(
       } finally {
         busy = false;
       }
+    }
+    if (b.action === "login-policy") {
+      requireOk(
+        roleOf(req.user) === "owner",
+        "총괄 관리자만 변경할 수 있습니다.",
+      );
+      const otp = z.boolean().parse(b.otp);
+      requireOk(otp !== otpRequired(store), "이미 변경된 상태입니다.");
+      // Turning the second factor off needs the current code as well as the password.
+      if (!otp && !store.login(req.user, b.code)) {
+        audit(actor, "reauth-failed", req.user.center);
+        throw Error("인증 앱의 현재 6자리 번호를 확인하세요.");
+      }
+      store.saveSettings({
+        ...store.settings(),
+        otp,
+        otpChanged: { by: actor, at: Date.now() },
+      });
+      audit(actor, otp ? "otp-enabled" : "otp-disabled");
+      return res.json({});
     }
     const name = username.parse(b.name);
     if (b.action === "invite") {
@@ -344,6 +369,7 @@ export function mountSecurity(
             ? "stale"
             : "recent",
       lastBackup: files[0]?.at,
+      otp: otpRequired(store),
     };
   };
 }

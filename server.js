@@ -10,7 +10,7 @@ import {
   correctionDiff,
 } from "./domain.js";
 import { contractZip } from "./archive.js";
-import { mountSecurity } from "./management.js";
+import { mountSecurity, otpRequired } from "./management.js";
 import { kinds, renderNote, invitation } from "./messaging.js";
 import { saveEligibility, saveProfile, setCriteria } from "./profiles.js";
 import { restriction } from "./suitability.js";
@@ -221,20 +221,25 @@ export function service(
   const cookie = { httpOnly: true, sameSite: "strict", secure, path: "/" };
   const cookieName = secure ? "__Host-session" : "session";
 
+  app.get("/login/policy", (req, res) => res.json({ otp: otpRequired(store) }));
   app.post("/login", (req, res) => {
     limit("login" + req.ip, 10);
     const { name, password, code } = req.body;
     const user =
       typeof name === "string" && name.length <= 40 && store.user(name);
     const dummy = { salt: "00".repeat(16), password: "00".repeat(32) };
+    const otp = otpRequired(store);
     if (
       !matches(user || dummy, password) ||
       !user ||
-      !store.login(user, code)
+      user.disabled ||
+      (otp && !store.login(user, code))
     ) {
       audit(user?.name || "unknown", "login-failed");
       return res.status(401).json({
-        error: "계정, 비밀번호 및 사용하지 않은 인증번호를 확인하세요.",
+        error: otp
+          ? "계정, 비밀번호 및 사용하지 않은 인증번호를 확인하세요."
+          : "계정과 비밀번호를 확인하세요.",
       });
     }
     const key = id(),

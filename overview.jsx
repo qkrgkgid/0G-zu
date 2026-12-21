@@ -179,7 +179,7 @@ export function Overview({ trial, data, date, pick, open, review }) {
 }
 function SecuritySummary({ trial, summary, open }) {
   if (!summary) return null;
-  const { pending, failures, backup, lastBackup } = summary;
+  const { pending, failures, backup, lastBackup, otp } = summary;
   const backupLabel = {
     off: trial ? "체험용 알림 예시 · 백업 제외" : "웹 백업 미설정",
     error: "백업 저장소 접근 실패",
@@ -202,6 +202,11 @@ function SecuritySummary({ trial, summary, open }) {
           {failures > 0 && " · 로그인 실패 " + failures + "건"}
         </b>
         <small>최근 기록 200건 중 24시간 이내 · 기준일과 무관</small>
+        {otp === false && (
+          <small className="attention">
+            2단계 인증 꺼짐 · 아이디와 비밀번호만으로 로그인
+          </small>
+        )}
       </div>
       <span className={["stale", "error"].includes(backup) ? "attention" : ""}>
         {backupLabel}

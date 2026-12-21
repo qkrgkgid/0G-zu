@@ -19,11 +19,14 @@ const labels = {
   snapshot: "백업 생성",
   verify: "무결성 검사",
   recover: "격리 복구",
+  "login-policy": "로그인 방식 변경",
 };
 const events = {
   login: "로그인",
   logout: "로그아웃",
   "login-failed": "로그인 실패",
+  "otp-disabled": "2단계 인증 끔",
+  "otp-enabled": "2단계 인증 켬",
   denied: "권한 거부",
   "shift-denied": "근태 권한 거부",
   "reauth-failed": "재인증 실패",
@@ -216,6 +219,7 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
     const { action } = task;
     const r = await call("admin/control", {
       ...v,
+      ...(action === "login-policy" ? { otp: !info.otp } : {}),
       action,
       name: v.name || item.name,
       id: item.id,
@@ -277,6 +281,26 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
           </button>
         </section>
       )}
+      <section className="login-policy">
+        <header>
+          <h2>로그인 방식</h2>
+          {data.owner &&
+            !trial &&
+            controls("login-policy", {
+              name: info.otp ? "2단계 인증 끄기" : "2단계 인증 켜기",
+            })}
+        </header>
+        <p className={info.otp ? "" : "correction-note"}>
+          {info.otp
+            ? "아이디 · 비밀번호 · 인증 앱(Google Authenticator 등) 6자리 번호"
+            : "아이디 · 비밀번호만 사용 중 · 비밀번호가 유출되면 누구나 관리자 화면에 들어올 수 있습니다."}
+        </p>
+        {info.otpChanged && (
+          <small>
+            마지막 변경 {stamp(info.otpChanged.at)} · {info.otpChanged.by}
+          </small>
+        )}
+      </section>
       <section>
         <header>
           <h2>계정 및 세션</h2>
@@ -502,6 +526,29 @@ export function Security({ data, refresh, call, Form, Field, Box, trial }) {
               {["assign", "disable", "revoke"].includes(task.action) && (
                 <p>해당 계정의 로그인 세션이 종료됩니다.</p>
               )}
+              {task.action === "login-policy" &&
+                (info.otp ? (
+                  <>
+                    <p className="correction-note">
+                      모든 관리자 계정이 아이디와 비밀번호만으로 로그인합니다.
+                      외부 접속을 켠 상태라면 비밀번호만 알면 인터넷 어디서나
+                      로그인할 수 있습니다. 각 계정의 인증 앱 등록은 남아 있어
+                      다시 켜면 그대로 사용합니다.
+                    </p>
+                    <Field
+                      title="내 인증 앱의 현재 6자리 번호"
+                      name="code"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      autoComplete="one-time-code"
+                    />
+                  </>
+                ) : (
+                  <p>
+                    다음 로그인부터 모든 관리자 계정이 인증 앱 번호를 다시
+                    입력합니다. 휴대폰을 바꾼 계정은 인증 앱 등록을 확인하세요.
+                  </p>
+                ))}
               {task.action === "recover" && (
                 <p>
                   격리 복구본의 계정과 개인 링크를 폐기하고 문자 발송을
