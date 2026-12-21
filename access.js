@@ -36,6 +36,7 @@ const manager = [
   "document",
   "deliverPaper",
   "paperContract",
+  "contractDefaults",
   "amend",
   "reviewCorrection",
   "reissue",
@@ -221,7 +222,21 @@ export function adminView(data, user) {
           "warning",
           "templates",
           "contractForms",
+          "contractDefaults",
         ]),
+        // Managers see the standard clauses only when the owner let them
+        // apply automatically to new shifts.
+        ...(c.contractTemplate?.auto
+          ? {
+              autoTemplate: pick(c.contractTemplate, [
+                "version",
+                "employer",
+                "signer",
+                "body",
+                "seal",
+              ]),
+            }
+          : {}),
         shifts: c.shifts.map(({ contractTemplate, ...s }) => {
           if (!contractTemplate) return s;
           const { mark, ...meta } = contractTemplate;
@@ -236,6 +251,7 @@ export function adminView(data, user) {
                 "body",
                 "seal",
                 "markHash",
+                "auto",
               ]),
             }
           : {}),

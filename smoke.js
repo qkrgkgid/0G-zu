@@ -92,7 +92,10 @@ try {
     password,
   });
   await draw(admin);
-  await admin.getByRole("dialog").locator("input[type=checkbox]").check();
+  await admin
+    .getByRole("dialog")
+    .locator("input[type=checkbox][required]")
+    .check();
   await button("새 버전 저장");
   await button("직원");
   await button("직원 등록");
@@ -201,12 +204,11 @@ try {
   await fill(admin, { hourly: "9000", breaks: "19:00-19:30" });
   await checks.getByText(/30분 부족/).waitFor();
   assert.ok(
-    await admin
-      .getByRole("button", { name: "근무조 및 계약 조건 저장" })
-      .isDisabled(),
+    await admin.getByRole("button", { name: "근무조 등록하기" }).isDisabled(),
   );
   await fill(admin, { hourly: "13000", breaks: "19:00-20:00" });
   await admin.locator(".editor-preview .inspection:not(.stop)").waitFor();
+  await admin.locator("details.form-manage > summary").click();
   await admin.getByPlaceholder("예) 동탄 야간 분류조").fill("동탄 야간조");
   const blank = await browser.newPage();
   await blank.setContent(
@@ -234,6 +236,8 @@ try {
   await admin
     .locator(".editor-preview .paper-page img")
     .evaluate((el) => el.decode());
+  // Terms loaded from a form start folded; open them to edit.
+  await admin.locator("details.contract-terms > summary").click();
   await fill(admin, { payday: "변경", hourly: "11000" });
   await button("선택한 양식 불러오기");
   await admin.locator(".editor-preview").getByText("금요일 지급").waitFor();
@@ -243,7 +247,7 @@ try {
     .locator("input[type=checkbox]")
     .last()
     .check();
-  await click(admin.getByRole("dialog"), "근무조 및 계약 조건 저장");
+  await click(admin.getByRole("dialog"), "근무조 등록하기");
   await button("전자계약");
   await admin.getByText("계약서 보기 · 변경 이력").click();
   await admin.getByText("표준 특약 제1판 적용").click();

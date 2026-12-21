@@ -1099,3 +1099,29 @@ details.other-workers summary {
 details.other-workers input[type="search"] {
   margin: 0.4rem 0;
 }
+details.contract-terms {
+  border: 1px solid #ccd6de;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 12px 0;
+}
+details.contract-terms > summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+details.contract-terms[open] > summary {
+  margin-bottom: 10px;
+}
+fieldset.defaults-group {
+  border: 1px solid #ccd6de;
+  border-radius: 10px;
+  margin: 10px 0;
+}
+details.form-manage > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+details.form-manage[open] {
+  display: grid;
+  gap: 8px;
+}

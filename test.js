@@ -3528,3 +3528,74 @@ test("종이 계약 등록 · 스캔본 검사, 현재 조건 확인, 서명본�
   await manage("paperContract", args, 400);
   assert.ok(store.logs().some((e) => e.event === "paper-contract"));
 });
+
+test("센터 계약 기본 정보·기본 양식 저장과 표준 특약 자동 적용", async (t) => {
+  const { adminView, permitted } = await import("./access.js");
+  const { store, manage, center } = await adminFixture(t);
+  const manager = { role: "manager", center };
+  assert.ok(permitted(manager, "contractDefaults", center));
+  const password = "test-password-only";
+  const fields = { employer: s.employer, signer: s.signer, payday: "익일" };
+  await manage("contractDefaults", { version: 1, fields }, 400);
+  await manage(
+    "contractDefaults",
+    { version: 0, fields, defaultForm: "x" },
+    400,
+  );
+  await manage(
+    "contractDefaults",
+    { version: 0, fields: { ...fields, task: "가".repeat(241) } },
+    400,
+  );
+  await manage("contractDefaults", { version: 0, fields });
+  let c = store.read().centers[0];
+  assert.equal(c.contractDefaults.fields.payday, "익일");
+  assert.equal(c.contractDefaults.fields.address, "");
+  assert.equal(
+    adminView(store.read(), manager).centers[0].contractDefaults.version,
+    1,
+  );
+  // A default form that is later removed is cleared from the defaults.
+  const { contractTemplate, ...form } = { ...s, clauses: sampleShift.clauses };
+  const { formId } = await manage("saveForm", {
+    version: 0,
+    approved: true,
+    name: "기본",
+    fields: (({ date, count, ...rest }) => rest)(form),
+  });
+  await manage("contractDefaults", { version: 1, fields, defaultForm: formId });
+  await manage("removeForm", { formId, version: 1, approved: true });
+  assert.equal(store.read().centers[0].contractDefaults.defaultForm, "");
+  // Standard clauses: applied to new shifts only when the owner allowed it.
+  const template = {
+    password,
+    version: 0,
+    approved: true,
+    signer: s.signer,
+    employer: s.employer,
+    body: "안전화 지급",
+    seal: "",
+  };
+  await manage("saveTemplate", template);
+  await manage("shift", { ...s, clauses: sampleShift.clauses });
+  assert.equal(store.read().centers[0].shifts[0].contractTemplate, undefined);
+  assert.equal(
+    adminView(store.read(), manager).centers[0].autoTemplate,
+    undefined,
+  );
+  await manage("saveTemplate", { ...template, version: 1, auto: true });
+  assert.equal(
+    adminView(store.read(), manager).centers[0].autoTemplate.version,
+    2,
+  );
+  const shift = { ...s, clauses: sampleShift.clauses };
+  await manage("shift", { ...shift, templateVersion: 1 }, 400);
+  await manage("shift", { ...shift, templateVersion: 2 });
+  c = store.read().centers[0];
+  assert.equal(c.shifts[0].contractTemplate.version, 2);
+  assert.ok(terms(c.shifts[0]).includes("안전화 지급"));
+  assert.equal(c.shifts[0].rosterLog[0].auto, true);
+  // Another employer: no standard clauses.
+  await manage("shift", { ...shift, employer: "다른 사업주" });
+  assert.equal(store.read().centers[0].shifts[0].contractTemplate, undefined);
+});

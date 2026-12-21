@@ -125,6 +125,86 @@ function Form({ submit, children, label = "저장", className = "" }) {
     </form>
   );
 }
+// Center contract defaults: filled into each new shift's contract terms.
+function ContractDefaults({ c, run }) {
+  const d = c.contractDefaults || {},
+    f = d.fields || {},
+    forms = c.contractForms || [];
+  const groups = [
+    [
+      "계약 당사자",
+      ["employer", "signer", "representative", "address", "contact"],
+    ],
+    ["근무와 지급", ["place", "task", "bonus", "payday", "method"]],
+    ["휴일·휴가", ["leave", "annual"]],
+    ["사회보험", Object.keys(insuranceLabels)],
+  ];
+  const titles = {
+    ...fullLabels,
+    employer: "실제 고용 사업주",
+    signer: "승인 권한자 성명",
+  };
+  return (
+    <section key={c.id + (d.version || 0)}>
+      <h2>계약 기본 정보</h2>
+      <p>
+        근무조를 등록할 때 계약 조건에 자동으로 채워집니다. 비워 둔 칸은 그때
+        입력합니다. 기본 양식을 고르면 양식 내용이 우선합니다.
+      </p>
+      <Form
+        label="계약 기본 정보 저장"
+        submit={(v) =>
+          run(
+            "contractDefaults",
+            {
+              version: d.version || 0,
+              defaultForm: v.defaultForm,
+              fields: Object.fromEntries(
+                Object.keys(titles).map((k) => [k, (v[k] || "").trim()]),
+              ),
+            },
+            "저장했습니다. 새로 등록하는 근무조부터 적용됩니다.",
+          )
+        }
+      >
+        <label>
+          기본 계약 양식
+          <select name="defaultForm" defaultValue={d.defaultForm || ""}>
+            <option value="">사용 안 함 · 아래 기본 정보 사용</option>
+            {forms.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name} · 제{x.version}판
+              </option>
+            ))}
+          </select>
+        </label>
+        {groups.map(([title, keys]) => (
+          <fieldset key={title} className="defaults-group">
+            <legend>{title}</legend>
+            <div className="two">
+              {keys.map((k) => (
+                <Field
+                  key={k}
+                  name={k}
+                  title={titles[k]}
+                  value={f[k] || ""}
+                  maxLength={240}
+                  optional
+                />
+              ))}
+            </div>
+          </fieldset>
+        ))}
+        {d.by && (
+          <small>
+            최근 수정 · {d.by} · {new Date(d.at).toLocaleString("ko-KR")}
+          </small>
+        )}
+      </Form>
+    </section>
+  );
+}
+
 // Owner: people registered at other centers who can be added to this one.
 function OtherCenterWorkers({ data, c, centerName, run }) {
   const [q, setQ] = state("");
@@ -487,13 +567,26 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
   const [layout, setLayout] = state(null);
   const dirty = !!layout?.edited;
   const forms = c.contractForms || [];
-  const [selected, selectForm] = state(formId || "");
+  const defaults = c.contractDefaults || {};
+  const startForm =
+    formId ||
+    (forms.some((f) => f.id === defaults.defaultForm)
+      ? defaults.defaultForm
+      : "");
+  const standard = c.contractTemplate?.auto
+    ? c.contractTemplate
+    : c.autoTemplate;
+  // Contract terms stay folded when they come from a form or center defaults.
+  const [expanded, expand] = state(
+    !startForm && !Object.values(defaults.fields || {}).some(Boolean),
+  );
+  const [selected, selectForm] = state(startForm);
   const [preset, setPreset] = state(null);
   const [loaded, load] = state(null);
   const [name, rename] = state("");
   const [serial, remount] = state(0);
   function apply(initial = false) {
-    const f = forms.find((x) => x.id === selected);
+    const f = forms.find((x) => x.id === (initial ? startForm : selected));
     if (
       !f ||
       (!initial &&
@@ -595,8 +688,15 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
     const trimmed = Object.fromEntries(
       Object.entries(v).map(([key, val]) => [key, val.trim()]),
     );
+    const t =
+      standard &&
+      standard.employer === trimmed.employer &&
+      standard.signer === trimmed.signer
+        ? standard
+        : null;
     return {
       ...asRates(trimmed),
+      ...(t ? { contractTemplate: t, templateVersion: t.version } : {}),
       layout: layout || undefined,
       formId: loaded?.id,
       formVersion: loaded?.version,
@@ -637,8 +737,14 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
     update();
   }, [layout, loaded]);
   effect(() => {
-    if (formId) apply(true);
-    else update();
+    if (startForm) apply(true);
+    else {
+      for (const [k, v] of Object.entries(defaults.fields || {})) {
+        const el = ref.current.elements.namedItem(k);
+        if (v && el && el.type !== "checkbox") el.value = v;
+      }
+      update();
+    }
   }, []);
   return (
     <form
@@ -728,7 +834,8 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
             </small>
           )}
           {manage && (
-            <>
+            <details className="form-manage">
+              <summary>양식 만들기·수정 (총괄)</summary>
               <small>
                 아래 계약 내용을 입력한 뒤 양식으로 저장하세요.
                 근무일·인원·서명·직인은 제외됩니다. 근로자 개인정보는 입력하지
@@ -782,14 +889,14 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
                   </button>
                 </div>
               )}
-            </>
+            </details>
           )}
           <small>
             1회 근무용입니다. 저장한 단가와 보험 적용 여부는 계약마다 다시
             확인하세요.
           </small>
         </div>
-        <h3>1. 근무조와 계약 당사자</h3>
+        <h3>1. 근무조</h3>
         <div className="two">
           <Field name="date" type="date" title="근무일" value={date} />
           <Field
@@ -817,84 +924,115 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
             <option key={x.id} value={x.name} />
           ))}
         </datalist>
-        <div className="two">
-          <Field name="employer" title="실제 고용 사업주" />
-          <Field name="signer" title="승인 권한자 성명" />
-        </div>
-        {["representative", "address", "contact"].map((key) => (
-          <Field key={key} name={key} title={fullLabels[key]} maxLength={240} />
-        ))}
-        <Field
-          name="place"
-          title="근무 장소"
-          maxLength={240}
-          placeholder="주소와 집합 위치"
-        />
-        <Field
-          name="task"
-          title="담당 업무"
-          maxLength={240}
-          placeholder="예) 상품 분류 및 포장"
-        />
-        <h3>2. 근로시간과 임금</h3>
         <Hours />
-        <RatePicker key={serial} center={c} preset={preset} />
-        <Field
-          name="bonus"
-          title={fullLabels.bonus}
-          maxLength={240}
-          placeholder="없으면 ‘없음’ 입력 · 별도 지급분은 정산 시 확인"
-        />
-        <h3>3. 지급 조건과 휴일</h3>
-        <Field
-          name="payday"
-          title="임금 지급일"
-          maxLength={240}
-          placeholder="예) 근무일 다음 영업일"
-        />
-        <Field
-          name="method"
-          title="지급 방법"
-          maxLength={240}
-          placeholder="예) 본인 명의 계좌 입금"
-        />
-        <Field
-          name="leave"
-          title={fullLabels.leave}
-          maxLength={240}
-          placeholder="사업장 적용 기준 입력"
-        />
-        <label>
-          연차 유급휴가
-          <input
-            name="annual"
-            required
-            maxLength={240}
-            placeholder="예) 근로기준법에 따른 연차 유급휴가 부여"
-          />
-        </label>
-        <h3>4. 사회보험과 추가 조건</h3>
-        <small>
-          근로자별 가입 요건을 확인하고 적용 여부 또는 적용 기준을 적으세요.
-        </small>
-        <div className="two">
-          {Object.entries(insuranceLabels).map(([key, title]) => (
+        <details
+          className="contract-terms"
+          open={expanded}
+          onToggle={(e) => expand(e.currentTarget.open)}
+        >
+          <summary>
+            2. 계약 조건 ·{" "}
+            {loaded
+              ? "‘" + loaded.name + "’ 양식 적용"
+              : Object.values(defaults.fields || {}).some(Boolean)
+                ? "센터 기본 정보 적용"
+                : "직접 입력"}{" "}
+            · 펼쳐서 확인·수정
+          </summary>
+          <small>
+            일용직은 근무일마다 근로계약을 새로 맺습니다. 아래 조건은 이
+            근무조에 배정된 근로자의 계약서가 됩니다. 센터 설정의 계약 기본
+            정보나 기본 양식이 자동으로 채워집니다.
+          </small>
+          <div className="two">
+            <Field name="employer" title="실제 고용 사업주" />
+            <Field name="signer" title="승인 권한자 성명" />
+          </div>
+          {["representative", "address", "contact"].map((key) => (
             <Field
               key={key}
               name={key}
-              title={title}
+              title={fullLabels[key]}
               maxLength={240}
-              placeholder="적용 또는 미적용 사유"
             />
           ))}
-        </div>
-        <label>
-          추가 조건 (선택)
-          <textarea name="conditions" maxLength={1000} />
-        </label>
+          <Field
+            name="place"
+            title="근무 장소"
+            maxLength={240}
+            placeholder="주소와 집합 위치"
+          />
+          <Field
+            name="task"
+            title="담당 업무"
+            maxLength={240}
+            placeholder="예) 상품 분류 및 포장"
+          />
+          <h3>임금</h3>
+          <RatePicker key={serial} center={c} preset={preset} />
+          <Field
+            name="bonus"
+            title={fullLabels.bonus}
+            maxLength={240}
+            placeholder="없으면 ‘없음’ 입력 · 별도 지급분은 정산 시 확인"
+          />
+          <h3>지급 조건과 휴일</h3>
+          <Field
+            name="payday"
+            title="임금 지급일"
+            maxLength={240}
+            placeholder="예) 근무일 다음 영업일"
+          />
+          <Field
+            name="method"
+            title="지급 방법"
+            maxLength={240}
+            placeholder="예) 본인 명의 계좌 입금"
+          />
+          <Field
+            name="leave"
+            title={fullLabels.leave}
+            maxLength={240}
+            placeholder="사업장 적용 기준 입력"
+          />
+          <label>
+            연차 유급휴가
+            <input
+              name="annual"
+              required
+              maxLength={240}
+              placeholder="예) 근로기준법에 따른 연차 유급휴가 부여"
+            />
+          </label>
+          <h3>사회보험과 추가 조건</h3>
+          <small>
+            근로자별 가입 요건을 확인하고 적용 여부 또는 적용 기준을 적으세요.
+          </small>
+          <div className="two">
+            {Object.entries(insuranceLabels).map(([key, title]) => (
+              <Field
+                key={key}
+                name={key}
+                title={title}
+                maxLength={240}
+                placeholder="적용 또는 미적용 사유"
+              />
+            ))}
+          </div>
+          <label>
+            추가 조건 (선택)
+            <textarea name="conditions" maxLength={1000} />
+          </label>
+        </details>
+        {standard && (
+          <p className="hint">
+            사업주·승인 권한자가 ‘{standard.employer} · {standard.signer}’이면
+            총괄이 등록한 표준 특약 제{standard.version}판이 자동으로 붙습니다.
+          </p>
+        )}
       </div>
       <div className="editor-preview">
-        <strong>5. 계약서 미리보기</strong>
+        <strong>3. 계약서 미리보기</strong>
         <small>
           근로자 성명은 배정 후 표시됩니다. 저장해도 문자는 발송되지 않습니다.
         </small>
@@ -923,8 +1061,14 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
           />
           권한자로서 계약 내용을 검토하고 승인합니다.
         </label>
-        <button disabled={!preview || busy || !!report?.errors.length || dirty}>
-          {busy ? "저장 중…" : "근무조 및 계약 조건 저장"}
+        <button
+          disabled={!preview || busy || !!report?.errors.length || dirty}
+          onClick={() => {
+            // Required terms may sit in the folded section.
+            if (!ref.current.checkValidity()) expand(true);
+          }}
+        >
+          {busy ? "저장 중…" : "근무조 등록하기"}
         </button>
       </div>
     </form>
@@ -2540,6 +2684,7 @@ function Admin() {
                 <Rates r={c.rate} />
               </Form>
             </section>
+            <ContractDefaults c={c} run={run} />
             {data.owner && !trial && (
               <section>
                 <h2>안드로이드 발송폰</h2>

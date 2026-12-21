@@ -807,6 +807,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                     seal: v.seal,
                     password: v.password,
                     mark: mark(v),
+                    auto: v.auto === "on",
                     approved: true,
                     version: t?.version || 0,
                   },
@@ -815,8 +816,9 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               }
             >
               <p>
-                센터별 표준 특약은 출근 요청 전 근무조에 직접 적용합니다. 기존
-                적용본은 유지됩니다. 손서명은 저장할 때마다 새로 입력하세요.
+                센터별 표준 특약은 자동 적용을 켜면 새 근무조에 바로 붙고, 끄면
+                출근 요청 전 근무조에 직접 적용합니다. 기존 적용본은 유지됩니다.
+                손서명은 저장할 때마다 새로 입력하세요.
               </p>
               <label>
                 사업주
@@ -838,6 +840,12 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               <label>
                 전자직인 문구 (선택 · 8자 이내)
                 <input name="seal" maxLength={8} defaultValue={t?.seal} />
+              </label>
+              <label>
+                <input type="checkbox" name="auto" defaultChecked={!!t?.auto} />{" "}
+                근무조 등록 때 자동 적용 · 사업주와 서명자가 같은 새 근무조에
+                센터 관리자가 등록해도 이 특약을 붙입니다. 특약이 붙은 근무조의
+                조건 변경은 총괄만 할 수 있습니다.
               </label>
               <Signature label="사업주 손서명 (선택)" />
               {approval}

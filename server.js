@@ -941,6 +941,7 @@ export function service(
               .parse(b.seal),
             mark,
             markHash: mark && sha256(JSON.stringify(mark)),
+            auto: b.auto === true,
             ...approval,
           };
         } else {
@@ -1694,6 +1695,8 @@ export function service(
         if (op === "removeForm") {
           check(old, "삭제할 양식을 선택하세요.");
           forms.splice(forms.indexOf(old), 1);
+          if (c.contractDefaults?.defaultForm === old.id)
+            c.contractDefaults.defaultForm = "";
           response.formId = old.id;
         } else {
           const name = str.max(50).parse(b.name);
@@ -1773,6 +1776,34 @@ export function service(
         }
         break;
       }
+      case "contractDefaults": {
+        // Center contract defaults: filled into every new shift's contract,
+        // unless a saved form is chosen. A default form overrides them.
+        const old = c.contractDefaults;
+        check(
+          b.version === (old?.version || 0),
+          "다른 사용자가 먼저 수정했습니다. 다시 불러오세요.",
+        );
+        const text = z.string().trim().max(240);
+        const keys = ["employer", "signer", ...Object.keys(fullLabels)];
+        const fields = Object.fromEntries(
+          keys.map((k) => [k, text.parse(b.fields?.[k] ?? "")]),
+        );
+        const defaultForm = z.string().parse(b.defaultForm ?? "");
+        check(
+          !defaultForm ||
+            (c.contractForms || []).some((f) => f.id === defaultForm),
+          "기본 계약 양식을 다시 선택하세요.",
+        );
+        c.contractDefaults = {
+          fields,
+          defaultForm,
+          version: (old?.version || 0) + 1,
+          by: req.user.name,
+          at: Date.now(),
+        };
+        break;
+      }
       case "shift": {
         const s = newShift.parse(b);
         if (b.layout) {
@@ -1785,13 +1816,30 @@ export function service(
           );
           s.layout = form.layout;
         }
+        // The owner's standard clauses apply automatically when the owner
+        // allowed it and the employer and signer match.
+        const t = c.contractTemplate;
+        if (t?.auto && t.employer === s.employer && t.signer === s.signer) {
+          check(
+            b.templateVersion === t.version,
+            "표준 특약이 바뀌었습니다. 미리보기를 다시 확인하세요.",
+          );
+          s.contractTemplate = { ...t };
+        }
         requireContract(s);
+        const shiftId = id();
         c.shifts.unshift({
           ...s,
           approval: { by: req.user.name, at: Date.now() },
-          id: id(),
+          id: shiftId,
           people: [],
         });
+        if (s.contractTemplate)
+          record(c.shifts[0], req.user.name, "표준 특약 적용", {
+            version: t.version,
+            auto: true,
+          });
+        response.id = shiftId;
         break;
       }
       case "standby": {
