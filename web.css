@@ -856,3 +856,172 @@ details summary {
     grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
   }
 }
+
+/* Worker roster: filters, status flags and overflow menu */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 4px;
+}
+.chips button {
+  padding: 7px 12px;
+  font-size: 13px;
+  border-radius: 999px;
+}
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #00705e;
+  text-decoration: underline;
+  font-size: inherit;
+}
+.empty-note {
+  padding: 28px 0;
+  text-align: center;
+  color: #5c6d84;
+}
+.worker-line strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.day-chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e8f6f1;
+  color: #00705e;
+}
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.flag {
+  font-style: normal;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #eef2f7;
+  color: #38516d;
+}
+.flag.warn {
+  background: #fff4e5;
+  color: #9a3412;
+}
+.worker-line .actions {
+  flex-wrap: nowrap;
+}
+details.more {
+  position: relative;
+}
+details.more summary {
+  list-style: none;
+  padding: 10px 14px;
+  border: 1px solid #dce3ed;
+  border-radius: 10px;
+  background: white;
+  color: #23405e;
+  font-size: 14px;
+}
+details.more summary::-webkit-details-marker {
+  display: none;
+}
+details.more [role="menu"] {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 4;
+  display: grid;
+  min-width: 170px;
+  padding: 6px;
+  gap: 4px;
+  background: white;
+  border: 1px solid #dce3ed;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #16345622;
+}
+details.more [role="menu"] button {
+  justify-content: flex-start;
+  border: 0;
+  text-align: left;
+}
+.state-late {
+  color: #b42318;
+  font-weight: 700;
+}
+@media (max-width: 900px) {
+  .worker-line .actions {
+    flex-wrap: wrap;
+  }
+  /* Expand in place so the fixed bottom navigation never covers the menu. */
+  details.more[open] {
+    flex-basis: 100%;
+  }
+  details.more [role="menu"] {
+    position: static;
+    margin-top: 6px;
+    box-shadow: none;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  /* Eight sections do not fit a phone width: scroll instead of shrinking labels. */
+  nav {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  nav button {
+    flex: 1 0 68px;
+  }
+}
+
+/* Worker portal: current step and answers */
+.next-step {
+  background: #f1faf7;
+  border: 1px solid #c7ebe0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 8px 0 14px;
+}
+.next-step ol {
+  display: flex;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #6b7c92;
+}
+.next-step li {
+  flex: 1;
+  text-align: center;
+  padding: 4px 0;
+  border-bottom: 3px solid #dce3ed;
+}
+.next-step li.done {
+  color: #00705e;
+  border-color: #8fd6c3;
+}
+.next-step li.now {
+  color: #00705e;
+  font-weight: 700;
+  border-color: #007d6c;
+}
+.next-step p {
+  margin: 0;
+  color: #17324d;
+  font-weight: 600;
+}
+.portal-answer button {
+  flex: 1;
+}
+.privacy-note {
+  margin: 8px 0 24px;
+  font-size: 14px;
+  color: #4b5d74;
+}

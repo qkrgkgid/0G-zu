@@ -127,3 +127,51 @@
   display: block;
   margin-bottom: 4px;
 }
+.agreements article b.state {
+  justify-self: start;
+  font-size: 13px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #38516d;
+}
+.agreements article b.state.todo {
+  background: #fff4e5;
+  color: #9a3412;
+}
+.agreements article b.state.wait {
+  background: #eaf0ff;
+  color: #304596;
+}
+.agreements article b.state.done {
+  background: #dcf7ee;
+  color: #00705e;
+}
+.chips button.danger {
+  border-color: #f4b4ac;
+  color: #b42318;
+}
+.chips button.danger[aria-pressed="true"] {
+  background: #b42318;
+  color: white;
+}
+.more-rows {
+  width: 100%;
+  margin-top: 12px;
+}
+.agreements article .badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  margin-left: 16px;
+}
+.agreements .state-late {
+  font-size: 13px;
+}
+@media (max-width: 680px) {
+  .agreements article .badges {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}

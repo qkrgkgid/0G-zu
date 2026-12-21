@@ -132,7 +132,7 @@ node security.js role staff01 dispatch
 
 ### 전자계약 관리
 
-[계약 사전검사 화면](docs/contract-inspection.png) · 최저임금은 2024~2026년 기본 시급 기준으로 비교한다. 그 외 연도는 직접 확인 경고만 표시한다.
+[계약 사전검사 화면](docs/contract-inspection.png) · 최저임금은 2024~2027년 기본 시급 기준으로 비교한다. 12월 31일에 자정을 넘는 근무는 다음 해 기준액과도 비교한다. 그 외 연도는 직접 확인 경고만 표시한다.
 
 [실무 화면 점검 및 사용 순서](docs/workflow-review.md) · [계약서 작성 화면](docs/contract-editor.png) · [모의 계약서 PDF](docs/example-contract.pdf)
 

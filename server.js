@@ -12,7 +12,8 @@ import {
 import { contractZip } from "./archive.js";
 import { mountSecurity } from "./management.js";
 import { kinds, renderNote, invitation } from "./messaging.js";
-import { saveProfile, setCriteria } from "./profiles.js";
+import { saveEligibility, saveProfile, setCriteria } from "./profiles.js";
+import { restriction } from "./suitability.js";
 
 import {
   contractRate,
@@ -1156,6 +1157,10 @@ export function service(
         saveProfile(d, c, person(), b, req.user.name);
         break;
       }
+      case "eligibility": {
+        saveEligibility(d, c, person(), b, req.user.name);
+        break;
+      }
       case "criteria": {
         const s = schedule();
         check(shiftEnd(s) > Date.now(), "이미 종료된 근무입니다.");
@@ -1741,6 +1746,8 @@ export function service(
             !s.people.some((a) => a.id === key && a.status !== "만료"),
             "이미 요청한 직원입니다.",
           );
+          const why = restriction(w, s);
+          check(!why, w.name + " · " + why);
           check(available(w, s), "희망 일정과 배정 요건을 다시 확인하세요.");
           check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
           busy.add(w.phone);

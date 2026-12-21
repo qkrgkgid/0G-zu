@@ -110,7 +110,28 @@ export function contractStatus(a) {
       ? "PDF 열람"
       : "서명 완료";
 }
+// Work began without a signed contract: written terms must be issued at signing.
+export function lateUnsigned(s, a, now = Date.now()) {
+  return (
+    !!a &&
+    !a.absent &&
+    a.status === "확정" &&
+    (!a.contract || !!a.change) &&
+    Date.parse(s.date + "T" + s.start + ":00+09:00") <= now
+  );
+}
+const tone = {
+  미서명: "todo",
+  "재서명 대기": "todo",
+  요청: "wait",
+  "정정 검토 중": "todo",
+  "서명 완료": "done",
+  "PDF 열람": "done",
+  "수령 확인": "done",
+};
+const page = 20;
 export function Agreements({ c, owner, Form, Box, action, run, trial }) {
+  const [more, showMore] = useState(page);
   const [q, search] = useState(""),
     [date, pick] = useState(""),
     [filter, select] = useState(""),
@@ -140,9 +161,19 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
       !filter ||
       (filter === "종이 교부 대기"
         ? pendingPaper(r.a).length > 0
-        : filter === r.state),
+        : filter === "근무 후 미서명"
+          ? lateUnsigned(r.s, r.a)
+          : filter === r.state),
   );
-  const checkedRows = shown.map((row) => {
+  const late = rows.filter((r) => lateUnsigned(r.s, r.a)).length;
+  const counts = [
+    ["미서명", rows.filter((r) => r.state === "미서명").length],
+    ["재서명 대기", rows.filter((r) => r.state === "재서명 대기").length],
+    ["정정 검토 중", pendingReviews],
+    ["종이 교부 대기", rows.filter((r) => pendingPaper(r.a).length).length],
+    ["근무 후 미서명", late],
+  ];
+  const checkedRows = shown.slice(0, more).map((row) => {
     const { s, a } = row;
     if (!reports.has(s)) reports.set(s, inspectContract(s));
     const report = a?.change ? inspectContract(s, a) : reports.get(s);
@@ -226,26 +257,61 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             </button>
           )}
         </header>
+        <div className="chips" role="group" aria-label="처리할 계약">
+          {counts.map(([k, n]) => (
+            <button
+              key={k}
+              className={
+                (filter === k ? "" : "ghost") +
+                (k === "근무 후 미서명" && n ? " danger" : "")
+              }
+              aria-pressed={filter === k}
+              onClick={() => {
+                select(filter === k ? "" : k);
+                showMore(page);
+              }}
+            >
+              {k} {n}
+            </button>
+          ))}
+        </div>
+        {late > 0 && (
+          <p className="correction-note">
+            근무가 시작됐는데 서명하지 않은 계약이 {late}건 있습니다. 근로계약은
+            근무 전에 서면으로 체결·교부해야 합니다(근로기준법 제17조). 서명을
+            받기 어려우면 종이 계약서로 체결하고 교부 사실을 기록하세요.
+          </p>
+        )}
         <div className="filters">
           <input
             type="search"
             aria-label="계약 검색"
             placeholder="이름 또는 현장 검색"
             value={q}
-            onChange={(e) => search(e.target.value)}
+            onChange={(e) => {
+              search(e.target.value);
+              showMore(page);
+            }}
           />
           <input
             type="date"
             aria-label="근무일"
             value={date}
-            onChange={(e) => pick(e.target.value)}
+            onChange={(e) => {
+              pick(e.target.value);
+              showMore(page);
+            }}
           />
           <select
             aria-label="계약 상태"
             value={filter}
-            onChange={(e) => select(e.target.value)}
+            onChange={(e) => {
+              select(e.target.value);
+              showMore(page);
+            }}
           >
             <option value="">전체 상태</option>
+            <option value="근무 후 미서명">근무 후 미서명 · {late}</option>
             <option value="종이 교부 대기">
               종이 교부 대기 ·{" "}
               {rows.filter((r) => pendingPaper(r.a).length).length}
@@ -254,7 +320,12 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               ...new Set(
                 rows
                   .map((r) => r.state)
-                  .concat(filter && filter !== "종이 교부 대기" ? filter : []),
+                  .concat(
+                    filter &&
+                      !["종이 교부 대기", "근무 후 미서명"].includes(filter)
+                      ? filter
+                      : [],
+                  ),
               ),
             ].map((k) => (
               <option key={k} value={k}>
@@ -295,7 +366,12 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                   {s.date} · {s.start} ~ {s.end}
                 </small>
               </div>
-              <b>{state}</b>
+              <span className="badges">
+                <b className={"state " + (tone[state] || "")}>{state}</b>
+                {lateUnsigned(s, a) && (
+                  <strong className="state-late">근무 후 미서명</strong>
+                )}
+              </span>
               {blocked && (!a?.contract || a.change) && (
                 <strong role="alert">
                   서명 차단 · {report.errors.join(" / ")}
@@ -465,6 +541,15 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             </details>
           </article>
         ))}
+        {shown.length > more && (
+          <button
+            className="ghost more-rows"
+            onClick={() => showMore(more + page)}
+          >
+            {Math.min(page, shown.length - more)}건 더 보기 · {more} /{" "}
+            {shown.length}
+          </button>
+        )}
       </section>
       {modal && (
         <Box title={modal} close={() => open("")}>

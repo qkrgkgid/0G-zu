@@ -4,6 +4,7 @@ import { attendance, willing } from "./staffing.js";
 import { summary } from "./payroll.js";
 import { History, expiry, summaryLabel } from "./profile.jsx";
 import { contractStatus } from "./agreements.jsx";
+import { ages, nations, eligibilityLabel } from "./suitability.js";
 import "./personnel.css";
 
 const events = {
@@ -134,6 +135,125 @@ function BankPanel({ w, run, Form, Field }) {
             />
           </Form>
           <button className="ghost" type="button" onClick={() => change("")}>
+            취소
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+// Statutory work eligibility: age group and foreign work permit, checked in person.
+function EligibilityPanel({ w, run, Form, Field }) {
+  const e = w.eligibility;
+  const [editing, edit] = useState(false);
+  const [age, setAge] = useState(e?.age || "adult");
+  const [nation, setNation] = useState(e?.nation || "local");
+  return (
+    <section className="eligibility-panel">
+      <h3>근로 적격 확인</h3>
+      <p className={e ? "" : "correction-note"}>
+        {e
+          ? eligibilityLabel(w) + " · " + stamp(e.at) + " · " + e.actor
+          : "미확인 · 첫 근무 전에 나이와 체류자격을 대면으로 확인하세요."}
+      </p>
+      {!editing ? (
+        <button type="button" className="ghost" onClick={() => edit(true)}>
+          {e ? "적격 확인 수정" : "근로 적격 기록"}
+        </button>
+      ) : (
+        <>
+          <Form
+            label="확인 결과 저장"
+            submit={async (v) => {
+              if (
+                await run(
+                  "eligibility",
+                  {
+                    worker: w.id,
+                    revision: w.revision || 0,
+                    eligibility: {
+                      age,
+                      nation,
+                      guardian: v.guardian === "on",
+                      permit: v.permit === "on",
+                      until: v.until || "",
+                    },
+                  },
+                  "근로 적격 확인을 기록했습니다.",
+                )
+              )
+                edit(false);
+            }}
+          >
+            <small>
+              신분증·외국인등록증을 눈으로 확인한 결과만 기록합니다.
+              주민등록번호, 외국인등록번호와 사본은 저장하지 않습니다.
+            </small>
+            <label>
+              연령 구분
+              <select value={age} onChange={(x) => setAge(x.target.value)}>
+                {Object.entries(ages).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {age !== "adult" && (
+              <>
+                <p className="correction-note">
+                  {age === "child"
+                    ? "만 15세 미만은 고용노동부 취직인허증이 있어야 합니다. 이 서비스에서는 배정할 수 없습니다."
+                    : "연소자는 1일 7시간 이내로만 배정되고 야간(22~06시)·휴일 근무는 자동 제외됩니다. 위험·유해 업무에 배치하지 마세요."}
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="guardian"
+                    defaultChecked={e?.guardian}
+                  />
+                  친권자(후견인) 동의서와 가족관계기록사항 증명서를 받아
+                  비치했습니다.
+                </label>
+              </>
+            )}
+            <label>
+              국적 구분
+              <select
+                value={nation}
+                onChange={(x) => setNation(x.target.value)}
+              >
+                {Object.entries(nations).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {nation === "foreign" && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="permit"
+                    required
+                    defaultChecked={e?.permit}
+                  />
+                  외국인등록증 등으로 취업 활동이 가능한 체류자격임을
+                  확인했습니다.
+                </label>
+                <Field
+                  title="체류기간 만료일"
+                  name="until"
+                  type="date"
+                  min={day()}
+                  value={e?.until || ""}
+                />
+              </>
+            )}
+          </Form>
+          <button type="button" className="ghost" onClick={() => edit(false)}>
             취소
           </button>
         </>
@@ -283,6 +403,7 @@ export function PersonnelCard({
                   : "미등록"}
             </button>
           )}
+          <EligibilityPanel w={w} run={run} Form={Form} Field={Field} />
           <h3>대면 본인확인</h3>
           {identity === "대면 재확인 필요" && (
             <p className="correction-note">

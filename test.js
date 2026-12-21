@@ -2517,13 +2517,26 @@ test("계약 사전검사 · 기준 연도, 4·8시간 경계, 자정과 근무 
     check({ date: "2099-01-01" }).warnings.join(),
     /최저임금 미등록/,
   );
+  assert.deepEqual(check({ date: "2027-01-04", hourly: 10700 }).errors, []);
   assert.match(
-    check({
-      date: "2026-12-31",
-      start: "20:00",
-      end: "05:00",
-      breaks: "23:30-00:30",
-    }).warnings.join(),
+    check({ date: "2027-01-04", hourly: 10699 }).errors[0],
+    /2027년 기준 시급 10,700원보다 1원 낮습니다/,
+  );
+  const yearEnd = {
+    start: "20:00",
+    end: "05:00",
+    breaks: "23:30-00:30",
+  };
+  assert.match(
+    check({ ...yearEnd, date: "2026-12-31" }).errors.join(),
+    /자정 이후 2027년 기준 시급/,
+  );
+  assert.deepEqual(
+    check({ ...yearEnd, date: "2026-12-31", hourly: 10700 }).errors,
+    [],
+  );
+  assert.match(
+    check({ ...yearEnd, date: "2027-12-31", hourly: 10700 }).warnings.join(),
     /연도 변경/,
   );
   for (const [end, breaks, work, rest, required] of [
@@ -2748,4 +2761,92 @@ test("급여 계좌는 총괄 재인증 후 저장하고 이체 시 변경과 �
     account,
   );
   assert.ok(!JSON.stringify(store.logs()).includes(next));
+});
+
+test("근로 적격 · 연소자와 외국인 체류기간을 배정 전에 검사한다", async (t) => {
+  const { restriction, eligible } = await import("./suitability.js");
+  const { store, manage, center } = await adminFixture(t);
+  const { permitted, adminView } = await import("./access.js");
+  const shift = {
+    date: day(1),
+    start: "09:00",
+    end: "15:00",
+    breaks: "12:00-12:30",
+    hourly: 13000,
+    meal: 0,
+    fixed: 0,
+    premium: true,
+  };
+  const minor = {
+    eligibility: { age: "minor", nation: "local", guardian: true },
+  };
+  assert.equal(restriction(minor, shift), "");
+  assert.match(restriction(minor, { ...shift, end: "18:00" }), /7시간/);
+  assert.match(
+    restriction(minor, { ...shift, start: "17:00", end: "23:00", breaks: "" }),
+    /야간/,
+  );
+  assert.match(restriction(minor, { ...shift, holiday: true }), /휴일/);
+  assert.match(
+    restriction({ eligibility: { age: "minor", guardian: false } }, shift),
+    /친권자/,
+  );
+  assert.match(restriction({ age: "16" }, shift), /친권자/);
+  assert.match(
+    restriction({ eligibility: { age: "child", guardian: true } }, shift),
+    /15세 미만/,
+  );
+  const foreign = (until) => ({
+    eligibility: { age: "adult", nation: "foreign", permit: true, until },
+  });
+  assert.equal(restriction(foreign(day(1)), shift), "");
+  assert.match(restriction(foreign(day(0)), shift), /체류/);
+  assert.match(
+    restriction(foreign(day(1)), { ...shift, start: "22:00", end: "06:00" }),
+    /체류/,
+  );
+  assert.ok(!eligible({ ...foreign(day(0)), profile: {} }, shift));
+
+  await manage("worker", {
+    name: "적격 시험",
+    phone: "01000000031",
+    age: "",
+    gender: "",
+    memo: "",
+    license: "",
+  });
+  const id = store.read().centers[0].workers[0].id;
+  const save = (eligibility, revision = 0, status) =>
+    manage(
+      "eligibility",
+      {
+        worker: id,
+        revision,
+        eligibility: {
+          age: "adult",
+          nation: "local",
+          guardian: false,
+          permit: false,
+          until: "",
+          ...eligibility,
+        },
+      },
+      status,
+    );
+  await save({ nation: "foreign", permit: true }, 0, 400);
+  await save({ nation: "foreign", permit: true, until: day(-1) }, 0, 400);
+  await save({ age: "minor" }, 0, 400);
+  await save({ age: "minor", guardian: true, registration: "x" }, 0, 400);
+  await save({ nation: "foreign", permit: true, until: day(30) });
+  await save({ age: "minor", guardian: true }, 0, 400);
+  await save({ age: "minor", guardian: true }, 1);
+  const w = store.read().centers[0].workers[0];
+  assert.equal(w.eligibility.age, "minor");
+  assert.equal(w.eligibility.until, "");
+  assert.equal(w.eligibilityLog.length, 1);
+  assert.equal(w.eligibilityLog[0].until, day(30));
+  assert.ok(permitted({ center, role: "manager" }, "eligibility", center));
+  assert.ok(!permitted({ center, role: "dispatch" }, "eligibility", center));
+  const view = adminView(store.read(), { center, role: "manager" });
+  assert.equal(view.centers[0].workers[0].eligibility.actor, "admin");
 });

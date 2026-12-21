@@ -47,7 +47,13 @@ import "./contract-sheet.css";
 import { day, won, fullLabels, insuranceLabels } from "./domain.js";
 import "./web.css";
 import { PersonnelCard, identityLabel } from "./personnel.jsx";
-import { Agreements, Signature, Differences } from "./agreements.jsx";
+import { eligibilityLabel } from "./suitability.js";
+import {
+  Agreements,
+  Signature,
+  Differences,
+  lateUnsigned,
+} from "./agreements.jsx";
 
 const pages = [
   "근무 배정",
@@ -1083,6 +1089,29 @@ function Archive({ entry, ...props }) {
   );
 }
 
+// Hyphenated display only. Stored numbers keep the 11-digit form.
+const phoneLabel = (phone) =>
+  typeof phone === "string" && /^010[0-9*]{8}$/.test(phone)
+    ? phone.slice(0, 3) + "-" + phone.slice(3, 7) + "-" + phone.slice(7)
+    : phone;
+const workerFilters = {
+  all: ["전체", () => true],
+  identity: ["대면 확인 필요", (w) => identityLabel(w) !== "대면 확인 완료"],
+  eligibility: ["근로 적격 미확인", (w) => !w.eligibility],
+  available: [
+    "선택일 출근 가능",
+    (w, date) => !!w.days[date] && !["미정", "불가"].includes(w.days[date]),
+  ],
+  expiring: [
+    "자격증 30일 내 만료",
+    (w) =>
+      (w.profile?.certificates || []).some(
+        (x) => x.until && x.until >= day() && x.until <= day(30),
+      ),
+  ],
+  retention: ["보관기한 경과", (w) => !!w.retainUntil && w.retainUntil < day()],
+};
+
 function Admin() {
   const [monthly, monthMode] = state(false);
   const [data, set] = state(),
@@ -1091,6 +1120,7 @@ function Admin() {
     [modal, open] = state(),
     [date, pick] = state(day()),
     [query, search] = state(""),
+    [roster, filterRoster] = state("all"),
     [pin, show] = state(""),
     [filterSms, filterMessages] = state("all");
   async function refresh() {
@@ -1127,6 +1157,7 @@ function Admin() {
         ![
           "standby",
           "verifyIdentity",
+          "eligibility",
           "saveBank",
           "removeBank",
           "saveForm",
@@ -1238,6 +1269,9 @@ function Admin() {
           ].some((x) => x?.toLowerCase().replace(/[- ]/g, "").includes(needle)),
         )
       : [];
+  const listed = matches.filter((w) =>
+    (workerFilters[roster] || workerFilters.all)[1](w, date),
+  );
   const pending = jobs.filter((j) => j.status === "queued");
   const period = monthly && !field && page === 2 ? date.slice(0, 7) : date;
   const shifts = c.shifts.filter((s) => s.date.startsWith(period));
@@ -1588,102 +1622,172 @@ function Admin() {
             />
             <input
               type="search"
+              aria-label="직원 검색"
               placeholder="이름, 전화번호, 자격증 검색"
               value={query}
               onChange={(e) => search(e.target.value)}
             />
+            <div className="chips" role="group" aria-label="직원 상태">
+              {Object.entries(workerFilters)
+                .filter(([key]) => key !== "retention" || data.owner)
+                .filter(([key]) => !dispatch || key === "all")
+                .map(([key, [label, test]]) => (
+                  <button
+                    key={key}
+                    className={roster === key ? "" : "ghost"}
+                    aria-pressed={roster === key}
+                    onClick={() => filterRoster(key)}
+                  >
+                    {label} {c.workers.filter((w) => test(w, date)).length}
+                  </button>
+                ))}
+            </div>
             <p>
-              등록 인원 {c.workers.length}명 · {dateLabel(date)} 기준
-              {data.owner &&
-                " · 보관기한 경과 " +
-                  c.workers.filter((w) => w.retainUntil < day()).length +
-                  "명"}
-            </p>
-            {query && (
-              <div className="actions">
-                <span role="status">검색 결과 {matches.length}명</span>
-                <button className="ghost" onClick={() => search("")}>
-                  검색 초기화
-                </button>
-              </div>
-            )}
-            {matches.map((w) =>
-              line(
-                w.name + " · " + (w.days[date] || "미정"),
-                [
-                  w.phone,
-                  w.license,
-                  summaryLabel(w),
-                  !dispatch && identityLabel(w),
-                  w.memo,
-                  w.retainUntil &&
-                    "보관 " +
-                      w.retainUntil +
-                      (w.retainUntil < day() ? " · 기한 경과" : ""),
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
+              등록 인원 {c.workers.length}명 · {dateLabel(date)} 희망 일정 기준
+              {(query || roster !== "all") && (
                 <>
-                  {!dispatch && (
-                    <button onClick={() => inspectWorker(w.id, true)}>
-                      인사카드
-                    </button>
-                  )}
-                  {!dispatch && (
-                    <button
-                      className="ghost"
-                      onClick={() => inspectWorker(w.id)}
-                    >
-                      근무 정보
-                    </button>
-                  )}
-                  {data.owner && (
-                    <button
-                      className="ghost"
-                      onClick={() =>
-                        action("개인정보 관리", {
-                          worker: w.id,
-                          revision: w.revision || 0,
-                        })
-                      }
-                    >
-                      보관·파기
-                    </button>
-                  )}
-                  {!dispatch && (
-                    <button
-                      className="ghost"
-                      onClick={() =>
-                        action("직원 수정", {
-                          worker: w.id,
-                          revision: w.revision || 0,
-                        })
-                      }
-                    >
-                      수정
-                    </button>
-                  )}
+                  {" "}
+                  · <span role="status">표시 {listed.length}명</span>{" "}
                   <button
-                    className="ghost"
-                    onClick={() => action("희망일 입력", { worker: w.id })}
+                    className="link"
+                    onClick={() => {
+                      search("");
+                      filterRoster("all");
+                    }}
                   >
-                    희망일 입력
+                    조건 초기화
                   </button>
-                  <button
-                    onClick={() =>
-                      run(
-                        "survey",
-                        { worker: w.id },
-                        "희망일 조사 문자를 대기열에 추가했습니다.",
-                      )
-                    }
-                  >
-                    조사 문자
-                  </button>
-                </>,
-                w.id,
-              ),
+                </>
+              )}
+            </p>
+            {!listed.length && (
+              <p className="empty-note">조건에 맞는 직원이 없습니다.</p>
             )}
+            {listed.map((w) => {
+              const flags = [
+                !dispatch && identityLabel(w) !== "대면 확인 완료" && (
+                  <em key="id" className="flag warn">
+                    {identityLabel(w)}
+                  </em>
+                ),
+                !dispatch && (
+                  <em
+                    key="ok"
+                    className={"flag" + (w.eligibility ? "" : " warn")}
+                  >
+                    {eligibilityLabel(w)}
+                  </em>
+                ),
+                w.profile?.hold && w.profile.hold.until >= day() && (
+                  <em key="hold" className="flag warn">
+                    배정 제한 ~{w.profile.hold.until}
+                  </em>
+                ),
+                data.owner && w.retainUntil && w.retainUntil < day() && (
+                  <em key="ret" className="flag warn">
+                    보관기한 경과
+                  </em>
+                ),
+              ].filter(Boolean);
+              return (
+                <div className="line worker-line" key={w.id}>
+                  <div>
+                    <strong>
+                      {w.name}
+                      <span className="day-chip">{w.days[date] || "미정"}</span>
+                    </strong>
+                    <small>
+                      {[
+                        phoneLabel(w.phone),
+                        w.license,
+                        summaryLabel(w),
+                        w.memo,
+                        data.owner && w.retainUntil && "보관 " + w.retainUntil,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                    {flags.length > 0 && <div className="flags">{flags}</div>}
+                  </div>
+                  <div className="actions">
+                    {!dispatch && (
+                      <button onClick={() => inspectWorker(w.id, true)}>
+                        인사카드
+                      </button>
+                    )}
+                    <button
+                      className="ghost"
+                      onClick={() => action("희망일 입력", { worker: w.id })}
+                    >
+                      희망일
+                    </button>
+                    <button
+                      className="ghost"
+                      onClick={() =>
+                        confirm(
+                          w.name +
+                            " 님에게 희망일 조사 문자를 보낼까요? 발송폰 대기열에 추가됩니다.",
+                        ) &&
+                        run(
+                          "survey",
+                          { worker: w.id },
+                          "희망일 조사 문자를 대기열에 추가했습니다.",
+                        )
+                      }
+                    >
+                      조사 문자
+                    </button>
+                    {!dispatch && (
+                      <details className="more">
+                        <summary aria-label={w.name + " 추가 작업"}>
+                          더보기
+                        </summary>
+                        <div
+                          role="menu"
+                          onClick={(e) =>
+                            (e.currentTarget.parentElement.open = false)
+                          }
+                        >
+                          <button
+                            role="menuitem"
+                            className="ghost"
+                            onClick={() => inspectWorker(w.id)}
+                          >
+                            근무 정보·자격증
+                          </button>
+                          <button
+                            role="menuitem"
+                            className="ghost"
+                            onClick={() =>
+                              action("직원 수정", {
+                                worker: w.id,
+                                revision: w.revision || 0,
+                              })
+                            }
+                          >
+                            기본정보 수정
+                          </button>
+                          {data.owner && (
+                            <button
+                              role="menuitem"
+                              className="ghost"
+                              onClick={() =>
+                                action("개인정보 관리", {
+                                  worker: w.id,
+                                  revision: w.revision || 0,
+                                })
+                              }
+                            >
+                              보관·파기
+                            </button>
+                          )}
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </section>
         )}
         {page === 2 && (
@@ -1809,7 +1913,9 @@ function Admin() {
                             ? "수령 확인"
                             : a.contract
                               ? "서명 완료"
-                              : "계약 미서명"),
+                              : lateUnsigned(s, a)
+                                ? "근무 후 미서명 · 서면 계약 확인 필요"
+                                : "계약 미서명"),
                         a.actual
                           ? a.actual.start + " ~ " + a.actual.end
                           : a.checkin
@@ -2348,6 +2454,34 @@ function Admin() {
                 수집 목적과 보존 의무를 확인해 마지막 보관일을 지정하세요. 다음
                 날부터 파기를 검토할 수 있습니다.
               </p>
+              {(() => {
+                const worked = c.shifts.flatMap((x) =>
+                  x.people
+                    .filter(
+                      (p) =>
+                        p.id === w.id &&
+                        (p.contract || p.actual || p.checkin || p.pay),
+                    )
+                    .map((p) => [x.date, p.paid?.date || ""]),
+                );
+                if (!worked.length)
+                  return (
+                    <p>
+                      근무·계약 이력 없음 · 등록 목적(배정 연락)이 끝나면 바로
+                      파기할 수 있습니다.
+                    </p>
+                  );
+                const last = worked.flat().filter(Boolean).sort().at(-1);
+                const until = Number(last.slice(0, 4)) + 3 + last.slice(4);
+                return (
+                  <p className="correction-note">
+                    마지막 근무·지급일 {last} · 근로계약서와 임금대장 등은 이
+                    날부터 3년, {until}까지 보존합니다(근로기준법 제42조).
+                    근무·계약 이력이 있는 직원은 현재 이 화면에서 파기되지
+                    않으므로 별도 절차로 처리하세요.
+                  </p>
+                );
+              })()}
               <Form
                 label="기한 저장"
                 submit={(v) =>
@@ -2829,6 +2963,43 @@ function Admin() {
     </div>
   );
 }
+// Tells the worker the one thing to do now, in order: accept, sign, then check in.
+function NextStep({ a, proposal, correction }) {
+  const step =
+    a.status === "요청"
+      ? "근로조건을 끝까지 읽고 출근 수락 또는 거절을 눌러 주세요."
+      : a.status !== "확정" || a.closed
+        ? ""
+        : correction
+          ? "정정 요청을 검토 중입니다. 새 문자 링크를 기다려 주세요."
+          : a.recheck && proposal
+            ? "센터에서 본인 확인을 다시 받은 뒤 서명할 수 있습니다."
+            : proposal
+              ? "출근 전에 아래 계약서를 확인하고 맨 아래에서 전자서명해 주세요."
+              : a.contract && !a.contract.received
+                ? "서명본을 저장하고 수령 확인을 눌러 주세요. 근무 당일 현장 QR로 출퇴근을 기록합니다."
+                : "근무 당일 현장 QR로 출퇴근을 기록합니다.";
+  if (!step) return null;
+  const order = ["출근 수락", "계약 서명", "출퇴근 기록"],
+    at = a.status === "요청" ? 0 : proposal || correction ? 1 : 2;
+  return (
+    <div className="next-step" role="status">
+      <ol>
+        {order.map((label, i) => (
+          <li
+            key={label}
+            className={i < at ? "done" : i === at ? "now" : ""}
+            aria-current={i === at ? "step" : undefined}
+          >
+            {label}
+          </li>
+        ))}
+      </ol>
+      <p>{step}</p>
+    </div>
+  );
+}
+
 function Portal() {
   const [session, auth] = state(""),
     [info, update] = state(),
@@ -2921,6 +3092,7 @@ function Portal() {
             ({ id, text, sheet, proposal, correction, review, entry: a }) => (
               <section key={id}>
                 <h3>근무 안내 · {a.status}</h3>
+                <NextStep a={a} proposal={proposal} correction={correction} />
                 {a.status === "취소" && (
                   <p>배정이 취소되었습니다. 계약과 정산은 센터에 문의하세요.</p>
                 )}
@@ -2946,7 +3118,9 @@ function Portal() {
                     </details>
                   )
                 )}
-                {a.status === "확정" && <Scanner shift={id} act={act} a={a} />}
+                {a.status === "확정" && !proposal && (
+                  <Scanner shift={id} act={act} a={a} />
+                )}
                 {a.closed && (
                   <PayButton
                     path="portal"
@@ -2984,17 +3158,27 @@ function Portal() {
                     <pre>{text}</pre>
                   ))}
                 {a.status === "요청" && (
-                  <div className="actions">
-                    {["accept", "decline"].map((op) => (
-                      <button
-                        key={op}
-                        onClick={() =>
-                          act(op, { shift: id }).catch((e) => alert(e.message))
-                        }
-                      >
-                        {op === "accept" ? "출근 수락" : "거절"}
-                      </button>
-                    ))}
+                  <div className="actions portal-answer">
+                    <button
+                      onClick={() =>
+                        act("accept", { shift: id }).catch((e) =>
+                          alert(e.message),
+                        )
+                      }
+                    >
+                      출근 수락
+                    </button>
+                    <button
+                      className="ghost"
+                      onClick={() =>
+                        confirm("이 근무 요청을 거절할까요?") &&
+                        act("decline", { shift: id }).catch((e) =>
+                          alert(e.message),
+                        )
+                      }
+                    >
+                      거절
+                    </button>
                   </div>
                 )}
                 {correction ? (
@@ -3068,6 +3252,9 @@ function Portal() {
                     </label>
                   </Form>
                 )}
+                {a.status === "확정" && proposal && (
+                  <Scanner shift={id} act={act} a={a} />
+                )}
                 {a.contract && (
                   <>
                     <Archive
@@ -3117,6 +3304,21 @@ function Portal() {
               />
             </section>
           )}
+          <details className="privacy-note">
+            <summary>개인정보 처리 안내</summary>
+            <p>
+              {info.center}는 근무 배정, 근로계약 체결·교부, 출퇴근 기록과 임금
+              지급을 위해 성명, 휴대폰 번호, 희망 일정, 출퇴근·휴게 기록,
+              전자서명과 급여 지급 정보를 처리합니다(개인정보 보호법 제15조
+              제1항 제4호).
+            </p>
+            <p>
+              근로계약서와 임금 관련 서류는 근로관계가 끝난 날부터 3년간
+              보존하고(근로기준법 제42조) 보존 기간이 지나면 파기합니다. 열람,
+              정정, 처리 정지 요청은 센터 담당자에게 하세요. 문자 링크를 다른
+              사람에게 전달하지 마세요.
+            </p>
+          </details>
         </>
       )}
     </main>

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { day } from "./domain.js";
-import { eligible, levels, wishes } from "./suitability.js";
+import { ages, eligible, levels, nations, wishes } from "./suitability.js";
 import { record } from "./roster.js";
 import { reserved } from "./staffing.js";
 import { sha256 } from "./contracts.js";
@@ -106,4 +106,44 @@ export function setCriteria(s, b, actor) {
     version: b.version + 1,
   };
   record(s, actor, "배정 요건 변경", { criteria: s.criteria });
+}
+
+const eligibility = z
+  .object({
+    age: z.enum(Object.keys(ages)),
+    nation: z.enum(Object.keys(nations)),
+    guardian: z.boolean(),
+    permit: z.boolean(),
+    until: z.union([z.iso.date(), z.literal("")]),
+  })
+  .strict();
+
+// Records what the staff member checked in person. No ID numbers or document copies.
+export function saveEligibility(d, c, w, b, actor) {
+  if (b.revision !== (w.revision || 0))
+    throw Error("수정된 정보입니다. 다시 확인하세요.");
+  const e = eligibility.parse(b.eligibility);
+  if (e.nation === "foreign" && (!e.permit || !e.until))
+    throw Error(
+      "외국인은 취업 가능 체류자격 확인과 체류기간 만료일이 필요합니다.",
+    );
+  if (e.nation === "foreign" && e.until < day())
+    throw Error("체류기간이 지났습니다. 갱신 여부를 확인하세요.");
+  if (e.age === "minor" && !e.guardian)
+    throw Error(
+      "연소자는 친권자(후견인) 동의서와 가족관계기록사항 증명서 비치를 확인하세요.",
+    );
+  const next = {
+    ...e,
+    guardian: e.age !== "adult" && e.guardian,
+    permit: e.nation === "foreign" && e.permit,
+    until: e.nation === "foreign" ? e.until : "",
+    actor,
+    at: Date.now(),
+  };
+  w.eligibilityLog ??= [];
+  if (w.eligibility) w.eligibilityLog.push(w.eligibility);
+  w.eligibility = next;
+  w.revision = b.revision + 1;
+  expirePending(d, c, w, actor);
 }

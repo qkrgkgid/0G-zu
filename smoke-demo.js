@@ -104,8 +104,11 @@ try {
   await page.locator("input[name=code]").fill(pin);
   await button("인증하기");
   await page.getByText("한강 물류센터 · 김일터님").waitFor();
+  await page.getByText(/출근 수락 또는 거절/).waitFor();
   await button("출근 수락");
   await page.getByText("근무 안내 · 확정").waitFor();
+  await page.getByText(/맨 아래에서 전자서명/).waitFor();
+  await page.getByText("개인정보 처리 안내").waitFor();
   await page.getByText("배정 취소 요청", { exact: true }).click();
   await page.locator("input[name=reason]").fill("개인 일정");
   await button("취소 요청 제출");
@@ -141,6 +144,18 @@ try {
   await button("닫기");
   await button("직원");
   await page.getByText(/등록 인원 8명/).waitFor();
+  await button("근로 적격 미확인 8");
+  await page.getByText("표시 8명").waitFor();
+  await page.getByRole("button", { name: "인사카드" }).first().click();
+  await dialog.getByRole("button", { name: "근로 적격 기록" }).click();
+  await dialog.getByLabel("연령 구분").selectOption("minor");
+  await dialog.getByText(/1일 7시간 이내로만 배정/).waitFor();
+  await dialog.getByLabel(/친권자/).check();
+  await dialog.getByRole("button", { name: "확인 결과 저장" }).click();
+  await dialog.getByText(/만 15세 이상 18세 미만 · /).waitFor();
+  await button("닫기");
+  await page.getByText("표시 7명").waitFor();
+  await button("조건 초기화");
   await button("문자 발송");
   await button("문자 템플릿");
   await dialog

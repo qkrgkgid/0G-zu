@@ -602,11 +602,18 @@ try {
   await imported.promise.finally(() => clearTimeout(timeout));
   await admin.locator("strong", { hasText: "엑셀등록" }).first().waitFor();
   const line = admin.locator(".line").filter({ hasText: "엑셀등록" });
-  await click(line, "보관·파기");
+  const menu = async (name) => {
+    await line.locator("summary", { hasText: "더보기" }).click();
+    await line.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await menu("보관·파기");
   await fill(admin.getByRole("dialog"), { date: "2020-01-01" });
   await button("기한 저장");
-  await line.getByText(/기한 경과/).waitFor();
-  await click(line, "보관·파기");
+  await line
+    .getByText(/기한 경과/)
+    .first()
+    .waitFor();
+  await menu("보관·파기");
   await fill(admin.getByRole("dialog"), { confirm: "엑셀등록" });
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("파기 실행");

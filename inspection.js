@@ -8,7 +8,8 @@ import {
 } from "./domain.js";
 
 // Internal screening against the configured base hourly wage only.
-const hourlyFloor = { 2024: 9860, 2025: 10030, 2026: 10320 };
+// Hourly minimum wage notices by the Ministry of Employment and Labor (2027 notice: 2026-08-05).
+const hourlyFloor = { 2024: 9860, 2025: 10030, 2026: 10320, 2027: 10700 };
 
 export function timeReview(s, actual = s) {
   const p = pay(s, actual);
@@ -79,8 +80,25 @@ export function inspectContract(s, a) {
     warnings.push(
       year + "년 최저임금 미등록 · 해당 연도 고시액을 직접 확인하세요.",
     );
-  if (s.date?.endsWith("-12-31") && s.end < s.start && s.end !== "00:00")
-    warnings.push("연도 변경 근무 · 자정 이후 적용 단가를 별도로 확인하세요.");
+  if (s.date?.endsWith("-12-31") && s.end < s.start && s.end !== "00:00") {
+    // Hours after midnight fall under the next year's minimum wage notice.
+    const next = String(Number(year) + 1),
+      later = hourlyFloor[next];
+    if (!later)
+      warnings.push(
+        "연도 변경 근무 · 자정 이후 적용 단가를 별도로 확인하세요.",
+      );
+    else if (Number.isInteger(s.hourly) && s.hourly < later)
+      errors.push(
+        "연도 변경 근무 · 자정 이후 " +
+          next +
+          "년 기준 시급 " +
+          won(later) +
+          "보다 " +
+          won(later - s.hourly) +
+          " 낮습니다.",
+      );
+  }
   let time;
   try {
     time = timeReview(s);
