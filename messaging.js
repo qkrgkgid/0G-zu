@@ -1,4 +1,4 @@
-import { pay, won } from "./domain.js";
+import { pay, won, wageLabel } from "./domain.js";
 
 // Keep the free-text contract, names and signatures behind phone verification.
 export function invitation(center, s, until) {
@@ -11,8 +11,8 @@ export function invitation(center, s, until) {
     s.start +
       "~" +
       s.end +
-      " · 시급 " +
-      won(s.hourly) +
+      " · " +
+      wageLabel(s) +
       " · 예상 일급 " +
       won(pay(s, s).total),
     deadline +

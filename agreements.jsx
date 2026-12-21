@@ -7,6 +7,7 @@ import {
   labelsFor,
   contractFields,
   correctionDiff,
+  wageLabel,
 } from "./domain.js";
 import { rosterVersion } from "./roster.js";
 import "./agreements.css";
@@ -582,8 +583,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                     {f.fields.employer} · {f.fields.site}
                   </span>
                   <span>
-                    {f.fields.start} ~ {f.fields.end} · 시급{" "}
-                    {f.fields.hourly.toLocaleString("ko-KR")}원
+                    {f.fields.start} ~ {f.fields.end} · {wageLabel(f.fields)}
                   </span>
                   <small>
                     최종 저장 {new Date(f.at).toLocaleDateString("ko-KR")} ·{" "}

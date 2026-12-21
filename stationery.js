@@ -1,5 +1,5 @@
 import { createElement as h } from "react";
-import { won, pay } from "./domain.js";
+import { won, pay, wageLabel } from "./domain.js";
 export const slots = {
   worker: "근로자 성명",
   mark: "근로자 손서명",
@@ -10,7 +10,7 @@ export const slots = {
   task: "업무",
   hours: "근무시간",
   breaks: "휴게시간",
-  hourly: "시급",
+  hourly: "임금(시급·일급)",
   total: "예상 일급",
   payday: "지급일",
 };
@@ -23,7 +23,7 @@ export function entries(s) {
     task: s.clauses.task,
     hours: s.start + " ~ " + (s.end < s.start ? "익일 " : "") + s.end,
     breaks: s.breaks || "없음",
-    hourly: won(s.hourly),
+    hourly: wageLabel(s),
     total: won(pay(s, s).total),
     payday: s.clauses.payday,
   };

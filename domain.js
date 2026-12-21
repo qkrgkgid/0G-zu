@@ -32,7 +32,48 @@ export function workIntervals(actual) {
   }
   return { start, end, pauses };
 }
+// Contracted work minutes of a planned shift (breaks excluded).
+export function scheduledMinutes(s) {
+  const { start, end, pauses } = workIntervals(s);
+  return end - start - pauses.reduce((n, [a, b]) => n + b - a, 0);
+}
+// The hourly rate every calculation uses. A daily wage is converted to its
+// ordinary hourly rate over the contracted minutes; it may not cover overtime.
+export function hourlyOf(s) {
+  if (s.wage !== "daily") {
+    if (!(Number.isInteger(s.hourly) && s.hourly > 0))
+      throw Error("기준 시급을 입력하세요.");
+    return s.hourly;
+  }
+  if (!(Number.isInteger(s.daily) && s.daily > 0))
+    throw Error("일급을 입력하세요.");
+  const planned = scheduledMinutes(s);
+  if (planned > 480)
+    throw Error(
+      "일급제는 소정근로 하루 8시간 이내만 지원합니다. 연장근로가 예정된 근무는 시급으로 입력하세요.",
+    );
+  return (s.daily * 60) / planned;
+}
+const hm = (n) =>
+  Math.floor(n / 60) + "시간" + (n % 60 ? " " + (n % 60) + "분" : "");
+// "시급 13,000원" or "일급 100,000원 (소정 8시간 · 시간급 12,500원)"
+export function wageLabel(s) {
+  if (s.wage !== "daily") return "시급 " + won(s.hourly || 0);
+  let detail = "";
+  try {
+    const h = hourlyOf(s);
+    detail =
+      " (소정 " +
+      hm(scheduledMinutes(s)) +
+      " · 시간급 " +
+      (Number.isInteger(h) ? "" : "약 ") +
+      won(Math.floor(h)) +
+      ")";
+  } catch {}
+  return "일급 " + won(s.daily || 0) + detail;
+}
 export function pay(rate, actual) {
+  const hourly = hourlyOf(rate);
   const { start, end, pauses } = workIntervals(actual);
   let work = 0,
     night = 0;
@@ -43,14 +84,12 @@ export function pay(rate, actual) {
   }
   if (!work) throw Error("실근무 시간이 없습니다.");
   const overtime = Math.max(0, work - 480);
-  const base = Math.round((rate.hourly * Math.min(work, 480)) / 60);
-  const extra = Math.round(
-    (rate.hourly * overtime * (rate.premium ? 1.5 : 1)) / 60,
-  );
-  const dark = rate.premium ? Math.round((rate.hourly * night) / 120) : 0;
+  const base = Math.round((hourly * Math.min(work, 480)) / 60);
+  const extra = Math.round((hourly * overtime * (rate.premium ? 1.5 : 1)) / 60);
+  const dark = rate.premium ? Math.round((hourly * night) / 120) : 0;
   // The overtime component already includes 50% after 8 hours.
   const holiday =
-    rate.premium && rate.holiday ? Math.round((rate.hourly * work) / 120) : 0;
+    rate.premium && rate.holiday ? Math.round((hourly * work) / 120) : 0;
   const total =
     base +
     rate.meal +
@@ -182,14 +221,15 @@ export function contractRows(s) {
           ["상여금·지급 조건", f.bonus],
           [
             "임금 계산",
-            "실근로 분수 × 시급 ÷ 60에 약정 수당 및 해당 가산액을 합산합니다.",
+            s.wage === "daily"
+              ? "일급제 · 소정근로시간을 모두 근무하면 일급 전액을 지급합니다. 시간급(일급 ÷ 소정근로시간)으로 조퇴·지각 등 미근로 시간은 비례 차감하고, 소정근로 초과분과 가산액을 더해 약정 수당과 합산합니다."
+              : "실근로 분수 × 시급 ÷ 60에 약정 수당 및 해당 가산액을 합산합니다.",
           ],
         ]
       : []),
     [
       "임금 구성",
-      "시급 " +
-        won(s.hourly) +
+      wageLabel(s) +
         "  ·  기본급 " +
         won(p.base) +
         "  ·  식대 " +

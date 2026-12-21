@@ -8,6 +8,7 @@ import {
   fullLabels,
   contractFields,
   correctionDiff,
+  hourlyOf,
 } from "./domain.js";
 import { contractZip } from "./archive.js";
 import { mountSecurity, otpRequired } from "./management.js";
@@ -99,7 +100,10 @@ function checkDaily(d, c, s, a, review) {
 
 const hours = z.object({ start: time, end: time, breaks: note });
 const rates = z.object({
-  hourly: cash.positive(),
+  // Hourly by default; a daily wage is converted per shift (domain.hourlyOf).
+  wage: z.enum(["hourly", "daily"]).default("hourly"),
+  hourly: cash.default(0),
+  daily: cash.default(0),
   meal: cash,
   transport: cash.default(0),
   allowance: cash.default(0),
@@ -1072,6 +1076,12 @@ export function service(
           actor: req.user.name,
         });
         c.rate = rates.parse(b);
+        check(
+          c.rate.wage === "daily" ? c.rate.daily > 0 : c.rate.hourly > 0,
+          c.rate.wage === "daily"
+            ? "일급을 입력하세요."
+            : "기준 시급을 입력하세요.",
+        );
         break;
       case "importWorkers":
         return res.json(importRows(true));
@@ -2515,13 +2525,14 @@ export function service(
       "지급액",
       "지급 상태",
       "지급일",
-      "시급",
+      "시급(일급은 시간급 환산)",
       "사업주",
       "근로자 번호",
       "소득세",
       "지방소득세",
       ...Object.values(insurance),
       "기타 공제",
+      "일급",
     ]);
     for (const s of selected)
       for (const a of s.people) {
@@ -2553,13 +2564,14 @@ export function service(
           p.net ?? p.total,
           a.paid ? "지급 완료" : a.closed ? "미지급" : "검토",
           a.paid?.date || "",
-          s.hourly,
+          Math.round(hourlyOf(s) * 100) / 100,
           s.employer,
           a.id.slice(-8),
           p.income ?? "",
           p.local ?? "",
           ...Object.keys(insurance).map((k) => p[k] ?? ""),
           a.review?.deduction ?? "",
+          s.wage === "daily" ? s.daily : "",
         ]);
       }
     for (const [name, size] of [

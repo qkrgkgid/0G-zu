@@ -1025,3 +1025,39 @@ details.more [role="menu"] button {
   font-size: 14px;
   color: #4b5d74;
 }
+
+/* 임금 형태 (시급 / 일급) */
+fieldset.wage-kind {
+  display: flex;
+  gap: 1.25rem;
+  align-items: center;
+  border: 0;
+  padding: 0;
+  margin: 0 0 0.5rem;
+}
+fieldset.wage-kind legend {
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+fieldset.wage-kind label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 500;
+}
+p.hint {
+  font-size: 0.85rem;
+  color: var(--muted, #64748b);
+  margin: 0 0 0.75rem;
+}
+form fieldset.wage-kind label {
+  display: inline-flex;
+  flex-direction: row;
+  white-space: nowrap;
+  width: auto;
+}
+form fieldset.wage-kind input[type="radio"] {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}

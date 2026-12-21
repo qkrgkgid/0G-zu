@@ -1,6 +1,6 @@
 import { levels, requirements, eligible } from "./suitability.js";
 import React, { useState, useEffect } from "react";
-import { day, won, fullLabels } from "./domain.js";
+import { day, won, wageLabel, fullLabels } from "./domain.js";
 import { stats, vacancies, willing } from "./staffing.js";
 
 const workers = {
@@ -96,7 +96,7 @@ export function Bulk({ center, people, call, run }) {
             · 휴일 예/아니오
           </p>
           <p>
-            모든 행에 센터 기본 단가 적용 · 시급 {won(rate.hourly)}, 식대{" "}
+            모든 행에 센터 기본 단가 적용 · {wageLabel(rate)}, 식대{" "}
             {won(rate.meal)}, 교통비 {won(rate.transport || 0)}, 기타수당{" "}
             {won(rate.allowance || 0)}, 고정 야간 {won(rate.fixed)}, 가산{" "}
             {rate.premium ? "적용" : "없음"}

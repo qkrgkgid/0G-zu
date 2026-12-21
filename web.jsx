@@ -44,7 +44,7 @@ import {
 import { PaperEditor } from "./paper-editor.jsx";
 import { ContractSheet, sheetData } from "./contract-sheet.js";
 import "./contract-sheet.css";
-import { day, won, fullLabels, insuranceLabels } from "./domain.js";
+import { day, won, wageLabel, fullLabels, insuranceLabels } from "./domain.js";
 import "./web.css";
 import { PersonnelCard, identityLabel } from "./personnel.jsx";
 import { eligibilityLabel } from "./suitability.js";
@@ -310,11 +310,38 @@ function Hours({ s = {} }) {
   );
 }
 function Rates({ r }) {
+  const [wage, setWage] = state(r.wage || "hourly");
   return (
     <>
+      <fieldset className="wage-kind">
+        <legend>임금 형태</legend>
+        {[
+          ["hourly", "시급"],
+          ["daily", "일급"],
+        ].map(([k, v]) => (
+          <label key={k}>
+            <input
+              type="radio"
+              name="wage"
+              value={k}
+              checked={wage === k}
+              onChange={() => setWage(k)}
+            />{" "}
+            {v}
+          </label>
+        ))}
+      </fieldset>
+      {wage === "daily" && (
+        <p className="hint">
+          일급은 소정근로시간(출퇴근 시각에서 무급 휴게 제외, 하루 8시간 이내)을
+          모두 근무할 때의 금액입니다. 시간급으로 환산해 최저임금을 확인하고,
+          조퇴·지각은 비례 차감, 초과·야간·휴일 가산은 시간급 기준으로
+          계산합니다.
+        </p>
+      )}
       <div className="two">
         {Object.entries({
-          hourly: "기준 시급",
+          ...(wage === "daily" ? { daily: "일급" } : { hourly: "기준 시급" }),
           meal: "식대",
           transport: "교통비",
           allowance: "기타수당",
@@ -323,7 +350,7 @@ function Rates({ r }) {
           <Field
             key={name}
             type="number"
-            min={name === "hourly" ? 1 : 0}
+            min={["hourly", "daily"].includes(name) ? 1 : 0}
             title={title + " (원)"}
             name={name}
             value={r[name] ?? 0}
@@ -339,7 +366,9 @@ function Rates({ r }) {
 }
 const asRates = (b) => ({
   ...b,
-  hourly: +b.hourly,
+  wage: b.wage === "daily" ? "daily" : "hourly",
+  hourly: b.wage === "daily" ? 0 : +b.hourly,
+  daily: b.wage === "daily" ? +b.daily : 0,
   meal: +b.meal,
   transport: +b.transport,
   allowance: +b.allowance,
@@ -362,7 +391,7 @@ function RatePicker({ center, preset }) {
           {options.map(({ rate, at, title }, i) => (
             <option key={i} value={i}>
               {title || new Date(at).toLocaleString("ko-KR") + " 이전"} ·{" "}
-              {won(rate.hourly)}
+              {wageLabel(rate)}
             </option>
           ))}
         </select>
@@ -1503,7 +1532,7 @@ function Admin() {
                       </header>
                       <small>
                         {s.start} – {s.end}
-                        {!dispatch && <> · 시급 {won(s.hourly)}</>}
+                        {!dispatch && <> · {wageLabel(s)}</>}
                       </small>
                       <CriteriaSummary
                         c={c}
@@ -2242,7 +2271,7 @@ function Admin() {
                   <p key={i}>
                     {new Date(at).toLocaleString("ko-KR")} · {actor} 변경 전
                     <br />
-                    시급 {won(rate.hourly)} · 식대 {won(rate.meal)} · 교통비{" "}
+                    {wageLabel(rate)} · 식대 {won(rate.meal)} · 교통비{" "}
                     {won(rate.transport || 0)} · 기타 {won(rate.allowance || 0)}{" "}
                     · 고정 야간 {won(rate.fixed)}
                   </p>

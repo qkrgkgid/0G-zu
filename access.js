@@ -156,6 +156,8 @@ function operationalView(c, role) {
           "meal",
           "fixed",
           "hourly",
+          "wage",
+          "daily",
           "premium",
           "transport",
           "allowance",

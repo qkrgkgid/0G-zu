@@ -1,5 +1,5 @@
 import { deductions, insurance } from "./finance.js";
-import { pay, won } from "./domain.js";
+import { pay, won, hourlyOf, wageLabel } from "./domain.js";
 
 export function monday(date) {
   const t = new Date(date);
@@ -60,7 +60,7 @@ export function settle(s, actual, review = {}) {
   const avg = review.average || 0;
   const weekly =
     review.eligible && avg >= 900
-      ? Math.round((s.hourly * Math.min(2400, avg)) / 300)
+      ? Math.round((hourlyOf(s) * Math.min(2400, avg)) / 300)
       : 0;
   const adjustment = review.adjustment || 0;
 
@@ -91,12 +91,7 @@ export function breakdown(s, a) {
       "분 · 야간 " +
       p.night +
       "분",
-    "기준 시급 " +
-      won(s.hourly) +
-      " · 기본급 " +
-      Math.min(p.work, 480) +
-      "분 = " +
-      won(p.base),
+    wageLabel(s) + " · 기본급 " + Math.min(p.work, 480) + "분 = " + won(p.base),
     "식대 " +
       won(s.meal) +
       " · 교통비 " +

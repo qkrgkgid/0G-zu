@@ -5,6 +5,7 @@ import {
   workIntervals,
   pay,
   won,
+  hourlyOf,
 } from "./domain.js";
 
 // Internal screening against the configured base hourly wage only.
@@ -65,15 +66,23 @@ export function inspectContract(s, a) {
   if (missing.length) errors.push("미입력 · " + missing.join(", "));
   const year = s.date?.slice(0, 4);
   const floor = hourlyFloor[year];
-  if (!Number.isInteger(s.hourly) || s.hourly <= 0)
-    errors.push("기준 시급을 입력하세요.");
-  else if (floor && s.hourly < floor)
+  // A daily wage is checked through its hourly equivalent over the contracted hours.
+  let hourly = null;
+  try {
+    hourly = hourlyOf(s);
+  } catch (e) {
+    errors.push(e.message);
+  }
+  const short = (n) => won(Math.ceil(n - hourly));
+  const basis = s.wage === "daily" ? "일급의 시간급 환산액이 " : "기준 시급이 ";
+  if (hourly !== null && floor && hourly < floor)
     errors.push(
-      year +
-        "년 기준 시급 " +
+      basis +
+        year +
+        "년 최저시급 " +
         won(floor) +
         "보다 " +
-        won(floor - s.hourly) +
+        short(floor) +
         " 낮습니다.",
     );
   if (year && !floor)
@@ -88,14 +97,14 @@ export function inspectContract(s, a) {
       warnings.push(
         "연도 변경 근무 · 자정 이후 적용 단가를 별도로 확인하세요.",
       );
-    else if (Number.isInteger(s.hourly) && s.hourly < later)
+    else if (hourly !== null && hourly < later)
       errors.push(
         "연도 변경 근무 · 자정 이후 " +
           next +
-          "년 기준 시급 " +
+          "년 최저시급 " +
           won(later) +
           "보다 " +
-          won(later - s.hourly) +
+          short(later) +
           " 낮습니다.",
       );
   }

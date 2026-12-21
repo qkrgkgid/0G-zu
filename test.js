@@ -49,6 +49,66 @@ test("자정 통과 및 연장·야간 중첩", () => {
   assert.equal(pay({ ...s, fixed: 15000 }, s).total, 179000);
   assert.equal(pay({ ...s, fixed: 30000 }, s).total, 183000);
 });
+test("일급제 · 시간급 환산, 비례 차감, 가산, 최저임금과 8시간 한도", async () => {
+  const { inspectContract } = await import("./inspection.js");
+  const { settle } = await import("./payroll.js");
+  const { contractRows, wageLabel, hourlyOf } = await import("./domain.js");
+  const daily = {
+    ...sampleShift,
+    date: "2026-03-02",
+    start: "09:00",
+    end: "18:00",
+    breaks: "12:00-13:00",
+    wage: "daily",
+    daily: 100000,
+    hourly: 0,
+    meal: 0,
+    fixed: 0,
+    premium: true,
+    holiday: false,
+  };
+  assert.equal(hourlyOf(daily), 12500);
+  assert.equal(pay(daily, daily).base, 100000);
+  assert.equal(pay(daily, daily).total, 100000);
+  // 조퇴 2시간 → 시간급 기준 비례 차감
+  assert.equal(pay(daily, { ...daily, end: "16:00" }).base, 75000);
+  // 1시간 연장 → 시간급 × 1.5
+  const late = pay(daily, { ...daily, end: "19:00" });
+  assert.equal(late.extra, 18750);
+  assert.equal(late.total, 118750);
+  // 7시간 소정 근로: 8시간까지는 시간급 그대로, 이후 가산
+  const seven = { ...daily, end: "17:00", daily: 91000 };
+  assert.equal(hourlyOf(seven), 13000);
+  assert.equal(pay(seven, { ...seven, end: "18:00" }).total, 104000);
+  // 주휴수당도 시간급 기준
+  assert.equal(
+    settle(daily, daily, { eligible: true, average: 2400 }).weekly,
+    100000,
+  );
+  assert.match(
+    wageLabel(daily),
+    /일급 100,000원 \(소정 8시간 · 시간급 12,500원\)/,
+  );
+  assert.match(
+    new Map(contractRows(daily)).get("임금 구성"),
+    /^일급 100,000원/,
+  );
+  // 최저임금: 2026년 10,320원 × 8시간 = 82,560원
+  assert.ok(!inspectContract({ ...daily, daily: 82560 }).errors.length);
+  assert.match(
+    inspectContract({ ...daily, daily: 82559 }).errors.join(),
+    /일급의 시간급 환산액이 2026년 최저시급 10,320원보다 1원 낮습니다/,
+  );
+  // 소정근로 8시간 초과 일급(연장 포함)은 받지 않는다
+  assert.throws(() => pay({ ...daily, end: "19:00" }, daily), /8시간 이내/);
+  assert.match(
+    inspectContract({ ...daily, end: "19:00" }).errors.join(),
+    /8시간 이내/,
+  );
+  assert.throws(() => pay({ ...daily, daily: 0 }, daily), /일급을 입력/);
+  // 기존 시급 근무조는 그대로
+  assert.equal(wageLabel(s), "시급 13,000원");
+});
 test("중복 휴게와 근무 밖 시간 거부", () => {
   for (const breaks of [
     "12:00-13:00",
@@ -2650,7 +2710,7 @@ test("계약 사전검사 · 기준 연도, 4·8시간 경계, 자정과 근무 
   assert.deepEqual(check({ date: "2027-01-04", hourly: 10700 }).errors, []);
   assert.match(
     check({ date: "2027-01-04", hourly: 10699 }).errors[0],
-    /2027년 기준 시급 10,700원보다 1원 낮습니다/,
+    /2027년 최저시급 10,700원보다 1원 낮습니다/,
   );
   const yearEnd = {
     start: "20:00",
@@ -2659,7 +2719,7 @@ test("계약 사전검사 · 기준 연도, 4·8시간 경계, 자정과 근무 
   };
   assert.match(
     check({ ...yearEnd, date: "2026-12-31" }).errors.join(),
-    /자정 이후 2027년 기준 시급/,
+    /자정 이후 2027년 최저시급/,
   );
   assert.deepEqual(
     check({ ...yearEnd, date: "2026-12-31", hourly: 10700 }).errors,
