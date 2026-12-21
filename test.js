@@ -1808,6 +1808,16 @@ test("야간 자격 기한과 숙련도, 배정 제한을 계획·예비·일괄
   const candidates = async () =>
     (await manage("candidates", { shift })).candidates.map((x) => x.id);
   assert.deepEqual(await candidates(), ["e", "a"]);
+  const why = Object.fromEntries(
+    (await manage("candidates", { shift })).excluded.map((x) => [
+      x.id,
+      x.reason,
+    ]),
+  );
+  assert.match(why.b, /^자격증 없음/);
+  assert.equal(why.c, "숙련도 부족");
+  assert.match(why.d, /^배정 보류 기간/);
+  assert.ok(!why.a && !why.e);
   assert.equal(
     plan(store.read().centers, s.date, Date.now())[0].rows[0].candidates,
     2,

@@ -1272,6 +1272,7 @@ function Admin() {
     [date, pick] = state(day()),
     [query, search] = state(""),
     [roster, filterRoster] = state("all"),
+    [shown, showMore] = state({ key: "", count: 50 }),
     [pin, show] = state(""),
     [filterSms, filterMessages] = state("all");
   async function refresh() {
@@ -1424,6 +1425,10 @@ function Admin() {
   const listed = matches.filter((w) =>
     (workerFilters[roster] || workerFilters.all)[1](w, date),
   );
+  // Show the staff list 50 at a time; a new search, filter, date or center
+  // starts from the top again.
+  const listKey = [c?.id, query, roster, date].join("|"),
+    pageSize = shown.key === listKey ? shown.count : 50;
   const pending = jobs.filter((j) => j.status === "queued");
   const period = monthly && !field && page === 2 ? date.slice(0, 7) : date;
   const shifts = c.shifts.filter((s) => s.date.startsWith(period));
@@ -1824,7 +1829,7 @@ function Admin() {
             {!listed.length && (
               <p className="empty-note">조건에 맞는 직원이 없습니다.</p>
             )}
-            {listed.map((w) => {
+            {listed.slice(0, pageSize).map((w) => {
               const flags = [
                 !dispatch && identityLabel(w) !== "대면 확인 완료" && (
                   <em key="id" className="flag warn">
@@ -1999,6 +2004,29 @@ function Admin() {
                 </div>
               );
             })}
+            {listed.length > pageSize && (
+              <div className="actions more">
+                <span>
+                  {pageSize}명 표시 / 전체 {listed.length}명
+                </span>
+                <button
+                  className="ghost"
+                  onClick={() =>
+                    showMore({ key: listKey, count: pageSize + 50 })
+                  }
+                >
+                  50명 더 보기
+                </button>
+                <button
+                  className="ghost"
+                  onClick={() =>
+                    showMore({ key: listKey, count: listed.length })
+                  }
+                >
+                  모두 보기
+                </button>
+              </div>
+            )}
           </section>
         )}
         {page === 2 && (

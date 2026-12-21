@@ -26,7 +26,13 @@ import {
 import { price } from "./sales.js";
 import { insurance } from "./finance.js";
 import { transferBook, bankDetails } from "./transfer.js";
-import { ranked, record, canRelease, rosterVersion } from "./roster.js";
+import {
+  ranked,
+  excluded,
+  record,
+  canRelease,
+  rosterVersion,
+} from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
 import { available, reserved, vacancies, willing } from "./staffing.js";
@@ -1887,12 +1893,12 @@ export function service(
         break;
       }
       case "candidates": {
-        const s = schedule();
+        const s = schedule(),
+          live = shiftEnd(s) > Date.now() && s.count,
+          busy = live ? blockedPhones(s) : null;
         return res.json({
-          candidates:
-            shiftEnd(s) <= Date.now() || !s.count
-              ? []
-              : ranked(c, s, blockedPhones(s)),
+          candidates: live ? ranked(c, s, busy) : [],
+          excluded: live ? excluded(c, s, busy) : [],
         });
       }
       case "invite": {

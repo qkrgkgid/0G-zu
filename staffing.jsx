@@ -239,6 +239,7 @@ export function Schedule({ c, edit }) {
 
 export function Candidates({ c, s, call, run, dispatch }) {
   const [list, set] = useState([]),
+    [out, setOut] = useState([]),
     [selected, pick] = useState([]),
     [message, info] = useState("조회 중…"),
     [busy, lock] = useState(false);
@@ -250,6 +251,7 @@ export function Candidates({ c, s, call, run, dispatch }) {
       .then((r) => {
         if (active) {
           set(r.candidates);
+          setOut(r.excluded || []);
           pick((ids) =>
             ids.filter((id) => r.candidates.some((x) => x.id === id)),
           );
@@ -392,6 +394,30 @@ export function Candidates({ c, s, call, run, dispatch }) {
           </div>
         );
       })}
+      {out.length > 0 && (
+        <details className="excluded">
+          <summary>후보에서 빠진 직원 {out.length}명 · 사유 보기</summary>
+          <small>
+            직원 화면에서 희망일, 근무 정보·자격증, 인사카드의 근로 적격을
+            고치면 후보에 다시 나타납니다.
+          </small>
+          {[...Map.groupBy(out, (x) => x.reason)]
+            .sort((a, b) => b[1].length - a[1].length)
+            .map(([reason, rows]) => (
+              <p key={reason}>
+                <strong>
+                  {reason} {rows.length}명
+                </strong>
+                <br />
+                {rows
+                  .map((x) => people.get(x.id))
+                  .filter(Boolean)
+                  .map((w) => w.name + "(" + w.phone.slice(-4) + ")")
+                  .join(", ")}
+              </p>
+            ))}
+        </details>
+      )}
     </>
   );
 }

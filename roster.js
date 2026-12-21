@@ -1,4 +1,4 @@
-import { reserved, available } from "./staffing.js";
+import { reserved, available, unavailableReason } from "./staffing.js";
 
 // Include the decision inputs, not the employee profile or the full contract.
 export function rosterVersion(s) {
@@ -28,6 +28,23 @@ export function record(s, actor, type, values) {
   s.rosterLog ??= [];
   s.rosterLog.push({ at: Date.now(), actor, type, ...values });
 }
+// Workers left out of ranked(), each with the reason, so a manager can see
+// who could be asked after a fix (eligibility record, availability call).
+export function excluded(c, s, busy) {
+  const current = new Set(
+    s.people.filter((a) => a.status !== "만료").map((a) => a.id),
+  );
+  return c.workers
+    .filter((w) => !current.has(w.id))
+    .map((w) => ({
+      id: w.id,
+      reason:
+        unavailableReason(w, s) ||
+        (busy.has(w.phone) ? "같은 시간 다른 근무 확정·요청 중" : ""),
+    }))
+    .filter((x) => x.reason);
+}
+
 export function ranked(c, s, busy) {
   const current = new Set(
     s.people.filter((a) => a.status !== "만료").map((a) => a.id),
