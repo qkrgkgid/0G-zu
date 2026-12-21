@@ -37,6 +37,26 @@ bash deploy/lab/install.sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18300:127.0.0.1:18300 dayadmin@172.23.94.17
 ```
 
+### 재부팅 후 접속이 안 될 때
+
+Hyper-V 기본 스위치는 Windows나 가상 머신을 다시 시작하면 가상 서버에 새 IP를 줄 수 있다. 이전 IP로 접속하면 연결 시간 초과가 난다.
+
+1. Hyper-V 관리자에서 Daycenter-Lab에 연결해 dayadmin으로 로그인한다.
+2. `hostname -I`를 실행한다. 첫 번째 `172.` 주소가 Hyper-V 내부 IP다. `100.`으로 시작하는 주소는 Tailscale IP이며 바뀌지 않는다.
+3. 접속 도구를 쓰면 `%LOCALAPPDATA%\DaycenterLab\address.txt`를 새 IP로 고치거나 삭제한 뒤 다시 실행한다. PowerShell이면 위 명령의 IP를 바꾼다.
+4. 새 IP로 처음 접속하면 서버 지문을 묻는다. 콘솔에서 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`로 지문을 확인해 같을 때만 `yes`를 입력한다.
+5. 그래도 안 되면 콘솔에서 `systemctl status ssh --no-pager`로 SSH 서비스를 확인하고, 꺼져 있으면 `sudo systemctl enable --now ssh`로 켠다.
+
+업데이트는 SSH 없이 Hyper-V 콘솔에서도 같은 명령으로 할 수 있다.
+
+**IP가 바뀌지 않게 하려면** Windows PC에도 Tailscale을 설치하고 가상 서버와 같은 회사 계정으로 로그인한 뒤, 바뀌지 않는 Tailscale IP로 접속한다.
+
+```powershell
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18300:127.0.0.1:18300 dayadmin@100.x.x.x
+```
+
+`100.x.x.x`는 가상 서버에서 `tailscale ip -4`로 확인한 주소다. Tailscale 연결은 회사 계정의 기기끼리만 열리며 외부에 공개되지 않는다.
+
 웹 포트는 Ubuntu 루프백에만 바인딩한다. 공유기와 포티넷 설정을 변경하지 않는다. 이 단계에서는 외부 사용자 링크와 실제 발송폰을 사용할 수 없다. 외부 휴대폰에서 시험하려면 아래 외부 접속을 설정한다.
 
 ## 외부 접속 (Tailscale Funnel)
