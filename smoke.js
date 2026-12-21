@@ -150,7 +150,8 @@ try {
   await phone("report", { id: job.id, attempt: job.attempt, result: "sent" });
   await admin.reload();
   await button("문자 발송");
-  await admin.getByText(/최근 1분 1\/15/).waitFor();
+  await admin.locator("details.sms-advanced > summary").click();
+  await admin.getByText(/1분에 1\/15건/).waitFor();
   await button("발송 긴급 중지");
   await admin.getByText(/관리자 긴급 중지/).waitFor();
   assert.ok((await phone("claim")).stop);

@@ -1125,3 +1125,57 @@ details.form-manage[open] {
   display: grid;
   gap: 8px;
 }
+.sms-status {
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 12px 0;
+  border: 1px solid #ccd6de;
+  background: #f7fafc;
+}
+.sms-status p {
+  margin: 6px 0 0;
+}
+.sms-status.ok {
+  border-color: #9fd8c9;
+  background: #eef9f5;
+}
+.sms-status.warn {
+  border-color: #f0c36d;
+  background: #fff8e8;
+}
+.sms-status.stop {
+  border-color: #e6a19a;
+  background: #fff1ef;
+}
+.sms-attention {
+  border: 1px solid #f0c36d;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin: 12px 0;
+}
+.sms-attention h3 {
+  margin: 0 0 4px;
+}
+.sms-center .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+.sms-state {
+  font-weight: 700;
+}
+.sms-state.failed,
+.sms-state.unknown {
+  color: #b3261e;
+}
+.sms-state.sent {
+  color: #00715f;
+}
+details.sms-advanced {
+  margin-top: 20px;
+}
+details.sms-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+}

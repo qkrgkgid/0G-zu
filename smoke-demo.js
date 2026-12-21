@@ -157,21 +157,22 @@ try {
   await page.getByText("표시 7명").waitFor();
   await button("조건 초기화");
   await button("문자 발송");
-  await button("문자 템플릿");
+  await page.locator("details.sms-advanced > summary").click();
+  await button("문자 문구 바꾸기");
   await dialog
     .getByLabel("추가 안내 문구")
     .fill("{센터}에서 일정을 확인합니다.");
   await button("문구 저장");
-  await button("희망일 일괄 조사");
-  await dialog.getByLabel("이름 또는 연락처 끝 4자리").fill("최가온");
-  await button("검색 결과 최대 100명 선택");
+  await button("희망일 조사 문자 보내기");
+  await dialog.getByLabel("이름 또는 연락처 끝 4자리로 찾기").fill("최가온");
+  await dialog.getByRole("button", { name: /찾은 사람 선택/ }).click();
   await dialog.locator('input[type="datetime-local"]').fill(day(1) + "T12:00");
-  await dialog.getByLabel(/수신 대상과/).check();
-  await button("예약 등록");
-  await button("묶음 취소");
-  await page.getByLabel("발송 상태").selectOption("cancelled");
+  await dialog.getByLabel(/받는 사람과/).check();
+  await button("예약하기");
+  await button("남은 문자 취소");
+  await page.getByRole("tab", { name: /전체/ }).click();
   await page
-    .getByText(/희망일 · /)
+    .getByText(/ · 희망일/)
     .first()
     .waitFor();
   assert.equal(

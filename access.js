@@ -324,6 +324,10 @@ export function adminView(data, user) {
           j,
         ),
       attempts: j.attempts?.length || 0,
+      // Who it went to, so staff need not match masked numbers by hand.
+      name: data.centers
+        .find((c) => c.id === j.center)
+        ?.workers.find((w) => w.phone === j.phone)?.name,
       phone: mask(j.phone),
       body: "",
     }));

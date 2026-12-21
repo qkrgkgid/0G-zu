@@ -1,7 +1,7 @@
 import { inspectContract } from "./inspection.js";
 import { Inspection, PayInspection } from "./inspection.jsx";
 import { Security, Registration, ChangePassword } from "./management.jsx";
-import { MessagePanel, Templates, SurveyBatch } from "./messaging.jsx";
+import { MessageCenter, Templates, SurveyBatch } from "./messaging.jsx";
 import {
   Criteria,
   CriteriaSummary,
@@ -1418,8 +1418,7 @@ function Admin() {
     [query, search] = state(""),
     [roster, filterRoster] = state("all"),
     [shown, showMore] = state({ key: "", count: 50 }),
-    [pin, show] = state(""),
-    [filterSms, filterMessages] = state("all");
+    [pin, show] = state("");
   async function refresh() {
     try {
       set(await call("admin/state"));
@@ -2422,187 +2421,17 @@ function Admin() {
           </>
         )}
         {page === 3 && (
-          <section>
-            <h2>문자 내역 · 대기 {pending.length}건</h2>
-            <MessagePanel
-              data={data}
-              c={c}
-              jobs={jobs}
-              action={action}
-              run={run}
-              dispatch={dispatch}
-              refresh={refresh}
-            />
-            <p>
-              최근 24시간에 등록한 문자 기준 ·{" "}
-              {online ? "발송폰 연결됨" : "발송폰 오프라인"}
-            </p>
-            <div className="stats">
-              {Object.entries({
-                sent: "발송 처리",
-                sending: "처리 중",
-                failed: "실패",
-                unknown: "결과 불명",
-              }).map(([status, label]) => (
-                <div key={status}>
-                  {label}
-                  <b>
-                    {
-                      jobs.filter(
-                        (j) =>
-                          j.created > Date.now() - 86400000 &&
-                          j.status === status,
-                      ).length
-                    }
-                    <em>건</em>
-                  </b>
-                </div>
-              ))}
-            </div>
-            {c.quota && (
-              <p>
-                발송 요청 횟수 · 최근 1분 {c.quota.recent}/15 · 최근 24시간{" "}
-                {c.quota.daily}/200
-              </p>
-            )}
-            {c.warning && (
-              <p role="alert">
-                {new Date(c.warning.at).toLocaleString("ko-KR")} ·{" "}
-                {c.warning.message} 한도 회복 후 발송폰에서 시작하세요.
-              </p>
-            )}
-            {data.owner && !c.paused && (
-              <button
-                className="ghost"
-                onClick={() =>
-                  confirm(
-                    "이미 인계된 문자는 취소할 수 없습니다. 새 발송 요청을 중지할까요?",
-                  ) && run("pause")
-                }
-              >
-                발송 긴급 중지
-              </button>
-            )}
-            {c.paused && (
-              <div role="alert">
-                <strong>{c.paused} · 발송 중지</strong>
-                <p>
-                  단말과 통신 상태를 확인하세요. 중지 해제 후 앱에서 다시
-                  시작하세요.
-                </p>
-                {data.owner && (
-                  <button
-                    onClick={() =>
-                      confirm("발송폰 상태를 점검했습니까?") && run("resume")
-                    }
-                  >
-                    발송 중지 해제
-                  </button>
-                )}
-              </div>
-            )}
-            <p>
-              발송 처리는 수신 확인과 다릅니다. 결과 불명은 단말에서 확인하세요.
-              실패가 확인된 일반 문자만 최초 포함 3회까지 요청할 수 있습니다.
-            </p>
-            <label>
-              발송 상태
-              <select
-                value={filterSms}
-                onChange={(e) => filterMessages(e.target.value)}
-              >
-                <option value="all">전체</option>
-                <option value="queued">대기</option>
-                <option value="reserved">예약</option>
-                <option value="failed">실패</option>
-                <option value="unknown">결과 불명</option>
-                <option value="sent">발송 처리</option>
-                <option value="expired">만료</option>
-                <option value="cancelled">취소</option>
-                <option value="sending">처리 중</option>
-              </select>
-            </label>
-            {jobs
-              .filter(
-                (j) =>
-                  filterSms === "all" ||
-                  (j.status === "queued" && j.sendAt > Date.now()
-                    ? "reserved"
-                    : j.status) === filterSms,
-              )
-              .map((j) =>
-                line(
-                  j.kind + " · " + j.phone,
-                  <>
-                    {
-                      {
-                        queued: "대기",
-                        sent: "발송 처리",
-                        failed: "실패",
-                        unknown: "결과 불명",
-                        sending: "처리 중",
-                        expired: "만료",
-                        cancelled: "취소",
-                      }[j.status]
-                    }{" "}
-                    ·{" "}
-                    {j.sendAt
-                      ? "예약 " + kst(j.sendAt).replace("T", " ") + " KST"
-                      : new Date(j.created).toLocaleString("ko-KR")}
-                    <br />
-                    {j.attempts > 0 && "발송 요청 " + j.attempts + "회"}
-                    {j.templateVersion && " · 문구 " + j.templateVersion + "판"}
-                  </>,
-                  j.retryable && !c.paused ? (
-                    <button
-                      onClick={() =>
-                        confirm("단말에서 미발송을 확인했습니까?") &&
-                        run("retry", { job: j.id })
-                      }
-                    >
-                      다시 대기열에 넣기
-                    </button>
-                  ) : (
-                    (data.owner || (!dispatch && j.kind === "출근 알림")) &&
-                      j.status === "queued" &&
-                      j.kind !== "인증" && (
-                        <>
-                          <button
-                            className="ghost"
-                            onClick={() => run("cancel", { job: j.id })}
-                          >
-                            취소
-                          </button>
-                          {data.owner && !trial && (
-                            <button
-                              disabled={j.sendAt > Date.now()}
-                              onClick={async () => {
-                                try {
-                                  const msg = await call("admin/manual", {
-                                    center: c.id,
-                                    job: j.id,
-                                  });
-                                  location.href =
-                                    "sms:" +
-                                    msg.phone +
-                                    "?body=" +
-                                    encodeURIComponent(msg.body);
-                                  refresh();
-                                } catch (err) {
-                                  alert(err.message);
-                                }
-                              }}
-                            >
-                              문자 앱 열기
-                            </button>
-                          )}
-                        </>
-                      )
-                  ),
-                  j.id,
-                ),
-              )}
-          </section>
+          <MessageCenter
+            data={data}
+            c={c}
+            jobs={jobs}
+            run={run}
+            action={action}
+            call={call}
+            refresh={refresh}
+            dispatch={dispatch}
+            trial={trial}
+          />
         )}
         {page === 4 && data.owner && data.centers.length > 1 && (
           <section className="center-picker">
@@ -2818,10 +2647,10 @@ function Admin() {
           {modal.kind === "배정 요건" && (
             <Criteria c={c} s={s} run={run} Form={Form} Field={Field} />
           )}
-          {modal.kind === "문자 템플릿" && (
+          {modal.kind === "문자 문구 바꾸기" && (
             <Templates c={c} run={run} Form={Form} />
           )}
-          {modal.kind === "희망일 일괄 조사" && (
+          {modal.kind === "희망일 조사 문자 보내기" && (
             <SurveyBatch c={c} jobs={jobs} run={run} Form={Form} />
           )}
           {modal.mode && (
