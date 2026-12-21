@@ -87,34 +87,53 @@ export async function renderPdf(doc, title = "일용 근로계약서") {
       executablePath: process.env.CHROME || "/usr/bin/chromium",
     });
     const page = await browser.newPage({ offline: true });
-    const body = doc.sheet
+    const body = doc.scans
       ? renderToStaticMarkup(
-          createElement(ContractSheet, {
-            sheet: doc.sheet,
-            stage: doc.signed
-              ? "전자서명 완료 · 제" + doc.version + "판"
-              : "모의 계약 · 연습용",
-            evidence: doc.evidence,
-            digest: doc.digest,
-            workerMark: doc.workerMark,
-            employerMark: doc.employerMark,
-            seal: doc.seal,
-          }),
-        )
-      : renderToStaticMarkup(
           createElement(
             "main",
             null,
             createElement("h1", null, title),
             createElement("pre", null, doc.text),
             createElement("footer", null, "본문 SHA-256 · " + doc.digest),
+            ...doc.scans.map((scan, i) =>
+              createElement("img", {
+                key: i,
+                className: "scan",
+                alt: "스캔 " + (i + 1) + "쪽",
+                src: "data:image/jpeg;base64," + scan,
+              }),
+            ),
           ),
-        );
+        )
+      : doc.sheet
+        ? renderToStaticMarkup(
+            createElement(ContractSheet, {
+              sheet: doc.sheet,
+              stage: doc.signed
+                ? "전자서명 완료 · 제" + doc.version + "판"
+                : "모의 계약 · 연습용",
+              evidence: doc.evidence,
+              digest: doc.digest,
+              workerMark: doc.workerMark,
+              employerMark: doc.employerMark,
+              seal: doc.seal,
+            }),
+          )
+        : renderToStaticMarkup(
+            createElement(
+              "main",
+              null,
+              createElement("h1", null, title),
+              createElement("pre", null, doc.text),
+              createElement("footer", null, "본문 SHA-256 · " + doc.digest),
+            ),
+          );
     await page.setContent(`<!doctype html><html lang="ko"><meta charset="utf-8">
     <style>@page{size:A4;margin:15mm}body{margin:0;font:11pt/1.8 "Noto Sans CJK KR",sans-serif;color:#152b43}
     h1{border-top:5px solid #007d6c;padding-top:16px;font-size:22pt}
     pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
     footer{border-top:1px solid #ccd6de;padding-top:10px;overflow-wrap:anywhere;font-size:9pt}
+    img.scan{display:block;break-before:page;width:100%;height:265mm;object-fit:contain}
     ${sheetCSS}</style><body>${body}</body></html>`);
     await page.evaluate(async () => {
       await Promise.all([...document.images].map((img) => img.decode()));

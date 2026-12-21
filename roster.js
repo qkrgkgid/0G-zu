@@ -30,7 +30,7 @@ export function record(s, actor, type, values) {
 }
 // Workers left out of ranked(), each with the reason, so a manager can see
 // who could be asked after a fix (eligibility record, availability call).
-export function excluded(c, s, busy) {
+export function excluded(c, s, busy, extra = () => "") {
   const current = new Set(
     s.people.filter((a) => a.status !== "만료").map((a) => a.id),
   );
@@ -40,12 +40,13 @@ export function excluded(c, s, busy) {
       id: w.id,
       reason:
         unavailableReason(w, s) ||
-        (busy.has(w.phone) ? "같은 시간 다른 근무 확정·요청 중" : ""),
+        (busy.has(w.phone) ? "같은 시간 다른 근무 확정·요청 중" : "") ||
+        extra(w),
     }))
     .filter((x) => x.reason);
 }
 
-export function ranked(c, s, busy) {
+export function ranked(c, s, busy, extra = () => "") {
   const current = new Set(
     s.people.filter((a) => a.status !== "만료").map((a) => a.id),
   );
@@ -56,7 +57,13 @@ export function ranked(c, s, busy) {
   );
   const order = new Map((s.standby || []).map((id, i) => [id, i]));
   return c.workers
-    .filter((w) => !current.has(w.id) && available(w, s) && !busy.has(w.phone))
+    .filter(
+      (w) =>
+        !current.has(w.id) &&
+        available(w, s) &&
+        !busy.has(w.phone) &&
+        !extra(w),
+    )
     .map((w) => ({
       id: w.id,
       experienced: experienced.has(w.id),

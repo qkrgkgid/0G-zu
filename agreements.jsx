@@ -10,6 +10,7 @@ import {
   wageLabel,
 } from "./domain.js";
 import { rosterVersion } from "./roster.js";
+import { convert } from "./paper-editor.jsx";
 import "./agreements.css";
 
 export function Signature({ label = "근로자 손서명 (선택)" }) {
@@ -105,6 +106,7 @@ export function contractStatus(a) {
   if (a.correction) return "정정 검토 중";
   if (a.change) return "재서명 대기";
   if (!a.contract) return "미서명";
+  if (a.contract.paper) return "종이 계약";
   return a.contract.received
     ? "수령 확인"
     : a.contract.opened
@@ -129,7 +131,127 @@ const tone = {
   "서명 완료": "done",
   "PDF 열람": "done",
   "수령 확인": "done",
+  "종이 계약": "done",
 };
+
+// Register a contract the worker signed on paper: scans (PDF or photos) are
+// redrawn in the browser, then stored with the current terms as one PDF.
+function PaperContract({ s, a, name, run }) {
+  const [open, toggle] = useState(false),
+    [pages, setPages] = useState([]),
+    [note, info] = useState(""),
+    [busy, lock] = useState(false);
+  if (!open)
+    return (
+      <button className="ghost" onClick={() => toggle(true)}>
+        종이 계약 등록
+      </button>
+    );
+  async function pick(files) {
+    lock(true);
+    info("변환 중…");
+    try {
+      const next = [...pages];
+      for (const file of files) {
+        const r = await convert(file, {
+          max: 6,
+          type: "image/jpeg",
+          budget: 12000000,
+        });
+        next.push(...r.pages);
+      }
+      if (next.length > 6) throw Error("6쪽까지 등록할 수 있습니다.");
+      setPages(next);
+      info("");
+    } catch (e) {
+      info(e.message);
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <form
+      className="paper-contract"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        lock(true);
+        const ok = await run(
+          "paperContract",
+          {
+            shift: s.id,
+            worker: a.id,
+            current: a.contract?.digest,
+            signedOn: f.get("signedOn"),
+            pages,
+            confirmed: f.get("confirmed") === "on",
+            copy: f.get("copy") === "on",
+          },
+          name + " 종이 계약을 등록했습니다.",
+        );
+        lock(false);
+        if (ok) toggle(false);
+      }}
+    >
+      <h4>종이 계약 등록 · {name}</h4>
+      <p className="hint">
+        근로자가 서명한 종이 계약서를 스캔하거나 사진으로 찍어 올립니다. 화면의
+        근로조건과 스캔본이 한 PDF로 묶여 전자계약 서명본처럼 보관됩니다.
+      </p>
+      <label>
+        근로자 서명일
+        <input type="date" name="signedOn" required max={today()} />
+      </label>
+      <label>
+        스캔 파일 (PDF·JPG·PNG, 최대 6쪽)
+        <input
+          type="file"
+          multiple
+          accept="application/pdf,image/png,image/jpeg"
+          disabled={busy}
+          onChange={(e) => {
+            pick([...e.target.files]);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      {pages.length > 0 && (
+        <div className="scan-pages">
+          {pages.map((x, i) => (
+            <figure key={i}>
+              <img src={"data:image/jpeg;base64," + x} alt={i + 1 + "쪽"} />
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => setPages(pages.filter((_, k) => k !== i))}
+              >
+                {i + 1}쪽 빼기
+              </button>
+            </figure>
+          ))}
+        </div>
+      )}
+      {note && <p role="status">{note}</p>}
+      <label className="check">
+        <input type="checkbox" name="confirmed" required />
+        종이 계약서의 근무일·시간·임금·업무가 아래 계약서 내용과 같습니다.
+      </label>
+      <label className="check">
+        <input type="checkbox" name="copy" defaultChecked />
+        근로자에게 계약서 사본을 줬습니다.
+      </label>
+      <div className="actions">
+        <button disabled={busy || !pages.length}>
+          {busy ? "처리 중…" : "등록"}
+        </button>
+        <button type="button" className="ghost" onClick={() => toggle(false)}>
+          닫기
+        </button>
+      </div>
+    </form>
+  );
+}
+const today = () => new Date(Date.now() + 32400000).toISOString().slice(0, 10);
 const page = 20;
 export function Agreements({ c, owner, Form, Box, action, run, trial }) {
   const [more, showMore] = useState(page);
@@ -381,6 +503,12 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
               {pendingPaper(a).map((doc) => (
                 <strong key={doc.id}>제{doc.version}판 종이 교부 대기</strong>
               ))}
+              {a?.contract?.paper && (
+                <small>
+                  종이 계약 · 서명일 {a.contract.paper.signedOn} ·{" "}
+                  {a.contract.paper.by} 등록
+                </small>
+              )}
               {a?.contract?.paperDelivered && (
                 <small>종이 교부 기록 완료</small>
               )}
@@ -430,6 +558,12 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
                     서명 재요청
                   </button>
                 )}
+                {["미서명", "재서명 대기"].includes(state) &&
+                  !a.closed &&
+                  !trial &&
+                  !blocked && (
+                    <PaperContract s={s} a={a} name={name} run={run} />
+                  )}
                 {!a && s.count > 0 && (
                   <button
                     disabled={blocked}

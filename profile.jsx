@@ -303,6 +303,7 @@ export function Criteria({ c, s, run, Form, Field }) {
           version: base.version || 0,
           minimum: +v.minimum,
           certificate: v.certificate,
+          hazard: v.hazard === "on",
         })
       }
     >
@@ -327,6 +328,11 @@ export function Criteria({ c, s, run, Form, Field }) {
         확인된 자격증 이름이 정확히 일치하고 근무 종료까지 유효해야 합니다. 배정
         전 설정하세요.
       </small>
+      <label>
+        <input type="checkbox" name="hazard" defaultChecked={!!base.hazard} />{" "}
+        위험·유해 업무 · 18세 미만 배정 금지 (근로기준법 제65조: 높은 곳,
+        중량물, 유해물질, 위험 기계 등)
+      </label>
     </Form>
   );
 }

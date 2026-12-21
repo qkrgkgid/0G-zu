@@ -55,3 +55,39 @@ export function paperImage(page) {
   }
   fail();
 }
+
+// A scanned page of a paper contract: the browser redraws the photo or PDF
+// page onto a fixed 1200x1698 canvas and sends it as baseline/progressive JPEG.
+export function scanImage(page) {
+  const fail = () => {
+    throw Error("스캔 이미지를 확인하세요.");
+  };
+  if (typeof page !== "string" || page.length > 2000000) fail();
+  const bytes = Buffer.from(page, "base64");
+  if (
+    bytes.toString("base64") !== page ||
+    bytes.length < 200 ||
+    bytes[0] !== 0xff ||
+    bytes[1] !== 0xd8 ||
+    bytes.at(-2) !== 0xff ||
+    bytes.at(-1) !== 0xd9
+  )
+    fail();
+  for (let i = 2; i + 4 <= bytes.length;) {
+    if (bytes[i] !== 0xff) fail();
+    const marker = bytes[i + 1],
+      size = bytes.readUInt16BE(i + 2);
+    if ([0xc0, 0xc1, 0xc2].includes(marker)) {
+      if (
+        i + 9 > bytes.length ||
+        bytes.readUInt16BE(i + 5) !== 1698 ||
+        bytes.readUInt16BE(i + 7) !== 1200
+      )
+        fail();
+      return page;
+    }
+    if (marker === 0xda) break;
+    i += 2 + size;
+  }
+  fail();
+}

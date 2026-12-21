@@ -490,8 +490,31 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   assert.equal(cell("명세서 교부"), "미교부 1건");
   await admin("adjust", { worker, shift }, 400);
   await admin("paid", { worker, shift, date: day(), amount: 179001 }, 400);
-  await admin("paid", { worker, shift, date: day(), amount: 179000 });
+  const before = store.read().workers.find((x) => x.id === worker).links;
+  await admin("paid", {
+    worker,
+    shift,
+    date: day(),
+    amount: 179000,
+    notify: true,
+  });
   await admin("paid", { worker, shift, date: day(), amount: 179000 }, 400);
+  {
+    // The payslip text carries a fresh personal link to the shift. Keep the
+    // verified session of the old link so the portal call below stays short.
+    const state = store.read();
+    const job = state.jobs.find((j) => j.kind === "임금명세서");
+    assert.match(job.body, /임금명세서 · 지급액 179,000원/);
+    const entry = state.centers
+      .find((x) => x.id === center)
+      .shifts[0].people.find((x) => x.id === worker);
+    assert.equal(entry.slip.sent.job, job.id);
+    link = job.body.split("/#").at(-1);
+    const w = state.workers.find((x) => x.id === worker);
+    assert.notEqual(w.links[shift].digest, before[shift].digest);
+    w.links[shift] = { ...before[shift], digest: w.links[shift].digest };
+    store.save(state);
+  }
   const pdf = await fetch(root + "/portal/payslip", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -3239,6 +3262,42 @@ test("근로 적격 · 연소자와 외국인 체류기간을 배정 전에 검�
   );
   assert.match(restriction(minor, { ...shift, holiday: true }), /휴일/);
   assert.match(
+    restriction(minor, { ...shift, criteria: { hazard: true } }),
+    /위험·유해/,
+  );
+  assert.equal(
+    restriction(
+      { eligibility: { age: "adult" } },
+      {
+        ...shift,
+        criteria: { hazard: true },
+      },
+    ),
+    "",
+  );
+  {
+    const { minorWeek } = await import("./suitability.js");
+    const { monday } = await import("./payroll.js");
+    // Five 5.5-hour shifts (27.5h) Monday-Friday, then a sixth: 33h ok,
+    // a seventh would be 38.5h and is refused. Adults are never limited.
+    const start = monday(day(14));
+    const date = (n) =>
+      new Date(Date.parse(start) + n * 86400000).toISOString().slice(0, 10);
+    const person = { ...minor, id: "m" };
+    const week = [0, 1, 2, 3, 4, 5].map((n) => ({
+      ...shift,
+      id: "x" + n,
+      date: date(n),
+      people: [{ id: "m", status: n === 5 ? "요청" : "확정" }],
+    }));
+    const next = { ...shift, id: "new", date: date(6), people: [] };
+    assert.equal(minorWeek(person, next, week.slice(0, 5)), "");
+    assert.match(minorWeek(person, next, week), /주 35시간 초과/);
+    week[5].people[0].absent = true;
+    assert.equal(minorWeek(person, next, week), "");
+    assert.equal(minorWeek({ id: "m" }, next, week.concat(week)), "");
+  }
+  assert.match(
     restriction({ eligibility: { age: "minor", guardian: false } }, shift),
     /친권자/,
   );
@@ -3402,4 +3461,70 @@ test("관리자 2단계 인증은 총괄이 비밀번호와 현재 번호로만 
   const events = store.logs(50).map((x) => x.event);
   assert.ok(events.includes("otp-disabled") && events.includes("otp-enabled"));
   assert.ok(events.includes("otp-enrolled"));
+});
+
+test("종이 계약 등록 · 스캔본 검사, 현재 조건 확인, 서명본처럼 보관과 교부 기록", async (t) => {
+  const { chromium } = await import("playwright-core");
+  const { scanImage } = await import("./paper-image.js");
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME || "/usr/bin/chromium",
+  });
+  const page = await browser.newPage();
+  const scan = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 1698;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 1200, 1698);
+    ctx.fillStyle = "black";
+    ctx.fillText("signed", 100, 100);
+    return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+  });
+  await browser.close();
+  assert.equal(scanImage(scan), scan);
+  assert.throws(() => scanImage(scan.slice(0, -8)));
+  const { store, manage } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0];
+  c.workers.push({ id: "w", name: "김종이", phone: "01000000077", days: {} });
+  c.shifts.push({
+    ...sampleShift,
+    id: "work",
+    count: 1,
+    people: [{ id: "w", status: "확정" }],
+  });
+  store.save(d);
+  const args = {
+    shift: "work",
+    worker: "w",
+    signedOn: day(),
+    pages: [scan],
+    confirmed: true,
+    copy: true,
+  };
+  await manage("paperContract", { ...args, confirmed: false }, 400);
+  await manage("paperContract", { ...args, signedOn: day(1) }, 400);
+  await manage("paperContract", { ...args, pages: ["iVBORw0KGgo="] }, 400);
+  await manage("paperContract", { ...args, pages: [] }, 400);
+  const { id } = await manage("paperContract", args);
+  const a = store.read().centers[0].shifts[0].people[0];
+  assert.equal(a.contract.id, id);
+  assert.equal(a.contract.paper.signedOn, day());
+  assert.equal(a.contract.paper.pages, 1);
+  assert.ok(a.contract.paperDelivered);
+  assert.deepEqual(
+    a.events.map((e) => e.type),
+    ["종이 계약 등록", "종이 교부 기록"],
+  );
+  const bytes = store.document(a.contract);
+  assert.equal(sha256(bytes), a.contract.pdfHash);
+  const content = execFileSync("pdftotext", ["-", "-"], { input: bytes })
+    .toString()
+    .replace(/\s/g, "");
+  assert.ok(content.includes("종이근로계약서등록본"));
+  assert.ok(content.includes("근로자서명일" + day()));
+  // Already contracted: a second registration is refused.
+  await manage("paperContract", args, 400);
+  assert.ok(store.logs().some((e) => e.event === "paper-contract"));
 });

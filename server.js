@@ -1,5 +1,5 @@
 import { requireContract, wageMismatch } from "./inspection.js";
-import { paperImage } from "./paper-image.js";
+import { paperImage, scanImage } from "./paper-image.js";
 import { slots, boxSize } from "./stationery.js";
 import { sheetData } from "./contract-sheet.js";
 import {
@@ -10,12 +10,13 @@ import {
   correctionDiff,
   hourlyOf,
   wageLabel,
+  won,
 } from "./domain.js";
 import { contractZip } from "./archive.js";
 import { mountSecurity, otpRequired } from "./management.js";
 import { kinds, renderNote, invitation } from "./messaging.js";
 import { saveEligibility, saveProfile, setCriteria } from "./profiles.js";
-import { restriction } from "./suitability.js";
+import { restriction, minorWeek } from "./suitability.js";
 
 import {
   contractRate,
@@ -43,7 +44,7 @@ import { adminView, roleOf, permitted, fieldShift } from "./access.js";
 import express from "express";
 import { localVault, matches } from "./security.js";
 
-import { randomBytes, randomInt, createHash } from "node:crypto";
+import { randomBytes, randomInt, createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import Excel from "exceljs";
 import { terms, day, pay, interval } from "./domain.js";
@@ -216,6 +217,7 @@ export function service(
     express.json({ limit: "512kb" }),
   );
   app.use("/admin/saveForm", express.json({ limit: "2mb" }));
+  app.use("/admin/paperContract", express.json({ limit: "13mb" }));
   app.use(express.json({ limit: "64kb" }));
   app.use(express.static("public"));
   app.get("/", (_, res) => res.sendFile("index.html", { root: process.cwd() }));
@@ -753,6 +755,97 @@ export function service(
       check(!c.billing?.[schedule().id]?.invoice, "청구가 끝난 근무조입니다.");
     let response = {};
     switch (op) {
+      case "paperContract": {
+        // A contract signed on paper (no phone, or signed before the link
+        // arrived). Staff confirm the paper matches the current terms; the
+        // terms and the scans become one PDF kept like an e-signed copy.
+        limit("pdf" + req.user.name, 5);
+        const signedOn = z.iso.date().parse(b.signedOn);
+        check(signedOn <= day(), "서명일은 오늘 이전이어야 합니다.");
+        const scans = z.array(z.string()).min(1).max(6).parse(b.pages);
+        scans.forEach(scanImage);
+        check(
+          b.confirmed === true,
+          "종이 계약서의 근로조건이 화면과 같은지 확인하세요.",
+        );
+        const ready = (d) => {
+          const c = get(d.centers, b.center),
+            s = get(c.shifts, b.shift),
+            a = get(s.people, b.worker);
+          check(
+            a.status === "확정" &&
+              !a.absent &&
+              !a.correction &&
+              !a.closed &&
+              (!a.contract || a.change) &&
+              (a.contract?.digest ?? null) === (b.current ?? null),
+            "현재 계약을 다시 확인하세요.",
+          );
+          requireContract(s, a);
+          check(
+            !wageMismatch(s, a),
+            "서명본의 시간·임금 기준이 달라 등록할 수 없습니다.",
+          );
+          return { c, s, a, w: get(c.workers, b.worker) };
+        };
+        const first = ready(d),
+          proposal = draft(first.s, first.a),
+          at = Date.now(),
+          docId = randomUUID();
+        const evidence = [
+          "문서 번호 " + docId + "  ·  제" + proposal.version + "판",
+          proposal.previous && "직전 서명본 SHA-256  " + proposal.previous,
+          "종이 계약 · 근로자 서명일 " + signedOn,
+          "등록 계정 " + req.user.name + " · " + new Date(at).toISOString(),
+          "종이 계약서의 근로조건이 위 본문과 같음을 등록 계정이 확인",
+          ...scans.map(
+            (x, i) => "스캔 " + (i + 1) + "쪽 SHA-256  " + sha256(x),
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n");
+        const text = proposal.text + "\n" + evidence;
+        const doc = {
+          id: docId,
+          version: proposal.version,
+          conditions: proposal.conditions,
+          clauses: contractFields(first.s, first.a).clauses,
+          evidence,
+          text,
+          signed: Date.parse(signedOn + "T00:00:00+09:00"),
+          digest: sha256(text),
+          previous: proposal.previous,
+          paper: { signedOn, by: req.user.name, at, pages: scans.length },
+        };
+        const bytes = await renderPdf(
+          { text, digest: doc.digest, scans },
+          "종이 근로계약서 등록본",
+        );
+        // Re-read: other requests may have changed the shift while rendering.
+        const fresh = clean(),
+          { c: center, s, a, w } = ready(fresh);
+        check(
+          draft(s, a).digest === proposal.digest,
+          "근로조건이 바뀌었습니다. 다시 등록하세요.",
+        );
+        doc.pdfHash = sha256(bytes);
+        if (a.contract) {
+          a.previous ??= [];
+          a.previous.push(a.contract);
+        }
+        a.contract = doc;
+        delete a.change;
+        logEvent(a, "종이 계약 등록", doc);
+        a.events.at(-1).actor = req.user.name;
+        if (b.copy === true) {
+          doc.paperDelivered = at;
+          logEvent(a, "종이 교부 기록", doc);
+          a.events.at(-1).actor = req.user.name;
+        }
+        store.commitDocument(fresh, center, w, doc, bytes);
+        audit(req.user.name, "paper-contract", center.id, doc.id);
+        return res.json({ id: doc.id });
+      }
       case "deliverPaper": {
         const a = entry();
         const doc = get(
@@ -1895,10 +1988,12 @@ export function service(
       case "candidates": {
         const s = schedule(),
           live = shiftEnd(s) > Date.now() && s.count,
-          busy = live ? blockedPhones(s) : null;
+          busy = live ? blockedPhones(s) : null,
+          all = d.centers.flatMap((x) => x.shifts),
+          week = (w) => minorWeek(w, s, all);
         return res.json({
-          candidates: live ? ranked(c, s, busy) : [],
-          excluded: live ? excluded(c, s, busy) : [],
+          candidates: live ? ranked(c, s, busy, week) : [],
+          excluded: live ? excluded(c, s, busy, week) : [],
         });
       }
       case "invite": {
@@ -1919,7 +2014,13 @@ export function service(
             !s.people.some((a) => a.id === key && a.status !== "만료"),
             "이미 요청한 직원입니다.",
           );
-          const why = restriction(w, s);
+          const why =
+            restriction(w, s) ||
+            minorWeek(
+              w,
+              s,
+              d.centers.flatMap((x) => x.shifts),
+            );
           check(!why, w.name + " · " + why);
           check(available(w, s), "희망 일정과 배정 요건을 다시 확인하세요.");
           check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
@@ -2180,6 +2281,31 @@ export function service(
           actor: req.user.name,
           at: Date.now(),
         };
+        // 임금명세서 교부: text the worker a fresh link to this shift, where
+        // the closed payslip PDF is available after phone verification.
+        if (b.notify === true) {
+          const s = schedule(),
+            w = person();
+          enqueue(
+            d,
+            c,
+            w,
+            "임금명세서",
+            "[" +
+              c.name +
+              "] " +
+              s.date +
+              " " +
+              s.site +
+              " 임금명세서 · 지급액 " +
+              won(b.amount) +
+              " · 본인 인증 후 확인하세요. " +
+              link(w, s.id),
+            Date.now() + 7 * 1440 * minute,
+          );
+          a.slip ??= {};
+          a.slip.sent = { at: Date.now(), job: d.jobs[0].id };
+        }
         break;
       }
       case "payslip":
@@ -2516,11 +2642,18 @@ export function service(
         }
       } else {
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
-        if (op === "accept")
+        if (op === "accept") {
           check(
             available(w, s),
             "희망 시간이나 배정 요건이 변경되었습니다. 센터에 문의하세요.",
           );
+          const week = minorWeek(
+            w,
+            s,
+            d.centers.flatMap((x) => x.shifts),
+          );
+          check(!week, week + " · 센터에 문의하세요.");
+        }
         for (const j of d.jobs) {
           if (
             j.center === c.id &&
@@ -2816,7 +2949,9 @@ export function service(
     for (const key of [...rows.keys()].sort()) {
       const { s, a, items } = rows.get(key);
       const p = (f) => total(items, ({ a }) => f(a.pay));
-      const slips = items.map(({ a }) => a.slip?.viewed || a.slip?.issued?.at);
+      const slips = items.map(
+        ({ a }) => a.slip?.viewed || a.slip?.issued?.at || a.slip?.sent?.at,
+      );
       ledger.addRow([
         s.date.slice(0, 7),
         s.employer,

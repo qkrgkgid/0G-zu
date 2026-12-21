@@ -35,6 +35,7 @@ const manager = [
   "cancel",
   "document",
   "deliverPaper",
+  "paperContract",
   "amend",
   "reviewCorrection",
   "reissue",

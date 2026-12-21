@@ -1,12 +1,17 @@
 import { pay } from "./domain.js";
+import { monday } from "./payroll.js";
 
 export const levels = ["미평가", "기초", "일반", "숙련"];
 export const wishes = ["미확인", "희망", "비희망"];
 
 export function requirements(s) {
-  const { minimum = 0, certificate = "" } = s.criteria || {};
+  const { minimum = 0, certificate = "", hazard } = s.criteria || {};
   return (
-    [minimum ? levels[minimum] + " 이상" : "", certificate]
+    [
+      minimum ? levels[minimum] + " 이상" : "",
+      certificate,
+      hazard ? "위험·유해 업무(18세 미만 제외)" : "",
+    ]
       .filter(Boolean)
       .join(" · ") || "별도 요건 없음"
   );
@@ -35,6 +40,8 @@ export function restriction(w, s) {
   if (!isMinor(w)) return "";
   if (e.age === "child")
     return "만 15세 미만 · 취직인허증 없이 배정할 수 없습니다.";
+  if (s.criteria?.hazard)
+    return "연소자 · 위험·유해 업무로 지정된 근무에는 배정할 수 없습니다.";
   if (!e.guardian)
     return "연소자 · 친권자 동의서와 가족관계기록사항 증명서 비치를 먼저 기록하세요.";
   let p;
@@ -82,5 +89,34 @@ export function eligible(w, s) {
       certificates.some(
         (x) => x.name === certificate && (!x.until || x.until >= last),
       ))
+  );
+}
+
+// Minors may work at most 35 hours a week (Labor Standards Act 69). Counts the
+// planned hours of every confirmed or pending shift in the same Monday-Sunday
+// week, at any center, plus this one.
+export function minorWeek(w, s, shifts) {
+  if (!isMinor(w)) return "";
+  const week = monday(s.date);
+  let total = 0;
+  for (const x of shifts) {
+    if (x.id === s.id || monday(x.date) !== week) continue;
+    const a = x.people.find((p) => p.id === w.id);
+    if (!a || a.absent || !["확정", "요청"].includes(a.status)) continue;
+    try {
+      total += pay(x, x).work;
+    } catch {}
+  }
+  let own = 0;
+  try {
+    own = pay(s, s).work;
+  } catch {}
+  if (total + own <= 2100) return "";
+  return (
+    "연소자 · 주 35시간 초과 (이번 주 예정 " +
+    Math.round((total / 60) * 10) / 10 +
+    "시간 + 이 근무 " +
+    Math.round((own / 60) * 10) / 10 +
+    "시간)"
   );
 }

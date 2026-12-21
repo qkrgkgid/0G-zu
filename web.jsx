@@ -938,6 +938,7 @@ function slipLabel(slip) {
     new Date(t + 32400000).toISOString().slice(5, 10).replace("-", ".");
   if (slip?.viewed) return "명세서 근로자 열람 " + date(slip.viewed);
   if (slip?.issued) return "명세서 출력 " + date(slip.issued.at);
+  if (slip?.sent) return "명세서 문자 발송 " + date(slip.sent.at) + " · 미열람";
   return "명세서 미교부";
 }
 
@@ -2939,6 +2940,7 @@ function Admin() {
               submit={(v) =>
                 run("paid", {
                   ...v,
+                  notify: v.notify === "on",
                   amount: +v.amount,
                   worker: w.id,
                   shift: s.id,
@@ -2962,6 +2964,10 @@ function Admin() {
                 title="실제 지급액 (원)"
                 min="0"
               />
+              <label>
+                <input type="checkbox" name="notify" defaultChecked />{" "}
+                근로자에게 임금명세서 문자 보내기 (본인 인증 후 PDF 확인)
+              </label>
             </Form>
           )}
           {modal.kind === "엑셀 다운로드" && (

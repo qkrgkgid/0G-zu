@@ -1,7 +1,11 @@
 import React, { useState } from "react";
 import { PaperPage, slots, boxSize } from "./stationery.js";
 
-async function convert(file) {
+// PNG for form layouts; JPEG for scanned paper contracts (photos stay small).
+export async function convert(
+  file,
+  { max = 3, type = "image/png", budget = 1800000 } = {},
+) {
   if (file.size > 8 * 1024 * 1024) throw Error("8MB 이하 파일을 선택하세요.");
   const canvas = document.createElement("canvas");
   canvas.width = 1200;
@@ -9,8 +13,8 @@ async function convert(file) {
   const ctx = canvas.getContext("2d", { alpha: false });
   const pages = [];
   function capture() {
-    pages.push(canvas.toDataURL("image/png").split(",")[1]);
-    if (pages.join("").length > 1800000)
+    pages.push(canvas.toDataURL(type, 0.85).split(",")[1]);
+    if (pages.join("").length > budget)
       throw Error("변환 용량 초과 · 사진이나 배경을 줄인 문서를 선택하세요.");
   }
   function fit(width, height) {
@@ -33,7 +37,7 @@ async function convert(file) {
     });
     try {
       const doc = await task.promise;
-      if (doc.numPages > 3) throw Error("3쪽 이하의 PDF를 선택하세요.");
+      if (doc.numPages > max) throw Error(max + "쪽 이하의 PDF를 선택하세요.");
       for (let n = 1; n <= doc.numPages; n++) {
         const page = await doc.getPage(n);
         const { width, height } = page.getViewport({ scale: 1 });

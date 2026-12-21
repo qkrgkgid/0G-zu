@@ -103,6 +103,7 @@ export function setCriteria(s, b, actor) {
   s.criteria = {
     minimum: level.parse(b.minimum),
     certificate: z.string().trim().max(100).parse(b.certificate),
+    hazard: b.hazard === true,
     version: b.version + 1,
   };
   record(s, actor, "배정 요건 변경", { criteria: s.criteria });
