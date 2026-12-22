@@ -215,3 +215,26 @@
   border: 1px solid #ccd6de;
   background: #fff;
 }
+.view-switch {
+  margin: 0 0 14px;
+}
+.contract-todo {
+  display: grid;
+  gap: 22px;
+}
+.todo-group > small {
+  display: block;
+  color: #5b6b80;
+  margin: 2px 0 6px;
+}
+.late-group > summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 18px;
+  padding: 6px 0;
+}
+.late-group > summary small {
+  font-weight: 400;
+  font-size: 14px;
+  color: #5b6b80;
+}

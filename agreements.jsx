@@ -255,6 +255,8 @@ const today = () => new Date(Date.now() + 32400000).toISOString().slice(0, 10);
 const page = 20;
 export function Agreements({ c, owner, Form, Box, action, run, trial }) {
   const [more, showMore] = useState(page);
+  const [mode, setMode] = useState("");
+  const [lateMore, showLate] = useState(page);
   const [q, search] = useState(""),
     [date, pick] = useState(""),
     [filter, select] = useState(""),
@@ -296,12 +298,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
     ["종이 교부 대기", rows.filter((r) => pendingPaper(r.a).length).length],
     ["근무 후 미서명", late],
   ];
-  const checkedRows = shown.slice(0, more).map((row) => {
-    const { s, a } = row;
-    if (!reports.has(s)) reports.set(s, inspectContract(s));
-    const report = a?.change ? inspectContract(s, a) : reports.get(s);
-    return { ...row, report, blocked: report.errors.length > 0 };
-  });
+  const checkedRows = shown.slice(0, more);
   const ids = shown.map((r) => r.a?.contract?.id).filter(Boolean);
   const auth = (
     <label>
@@ -321,6 +318,240 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
     </label>
   );
   const manage = owner && !trial;
+  const check = (row) => {
+    const { s, a } = row;
+    if (!reports.has(s)) reports.set(s, inspectContract(s));
+    const report = a?.change ? inspectContract(s, a) : reports.get(s);
+    return { ...row, report, blocked: report.errors.length > 0 };
+  };
+  const card = ({ s, a, name, state, report, blocked }) => (
+    <article key={s.id + (a?.id || "")}>
+      <div className="line">
+        <div>
+          <strong>
+            {name} · {s.site}
+          </strong>
+          <small>
+            {s.date} · {s.start} ~ {s.end}
+          </small>
+        </div>
+        <span className="badges">
+          <b className={"state " + (tone[state] || "")}>{state}</b>
+          {lateUnsigned(s, a) && (
+            <strong className="state-late">근무 후 미서명</strong>
+          )}
+        </span>
+        {blocked && (!a?.contract || a.change) && (
+          <strong role="alert">서명 차단 · {report.errors.join(" / ")}</strong>
+        )}
+        {pendingPaper(a).map((doc) => (
+          <strong key={doc.id}>제{doc.version}판 종이 교부 대기</strong>
+        ))}
+        {a?.contract?.paper && (
+          <small>
+            종이 계약 · 서명일 {a.contract.paper.signedOn} ·{" "}
+            {a.contract.paper.by} 등록
+          </small>
+        )}
+        {a?.contract?.paperDelivered && <small>종이 교부 기록 완료</small>}
+        <div className="actions">
+          {state === "정정 검토 중" &&
+            (s.contractTemplate && !owner ? (
+              <small>총괄 관리자 승인 필요</small>
+            ) : (
+              <ReviewCorrection
+                key={a.correction.id}
+                s={s}
+                a={a}
+                name={name}
+                run={run}
+                Form={Form}
+                Box={Box}
+              />
+            ))}
+          {a?.contract && (
+            <button
+              onClick={() => action("계약 관리", { worker: a.id, shift: s.id })}
+            >
+              계약 관리
+            </button>
+          )}
+          {["미서명", "재서명 대기"].includes(state) && !a.closed && (
+            <button
+              disabled={blocked}
+              className="ghost"
+              onClick={() =>
+                confirm(
+                  "기존 링크와 인증 세션이 만료됩니다. 새 서명 요청을 문자 대기열에 등록할까요?",
+                ) &&
+                run(
+                  "remindSign",
+                  {
+                    worker: a.id,
+                    shift: s.id,
+                    current: a.contract?.digest,
+                  },
+                  "문자 대기열에 등록했습니다.",
+                )
+              }
+            >
+              서명 재요청
+            </button>
+          )}
+          {["미서명", "재서명 대기"].includes(state) &&
+            !a.closed &&
+            !trial &&
+            !blocked && <PaperContract s={s} a={a} name={name} run={run} />}
+          {!a && s.count > 0 && (
+            <button
+              disabled={blocked}
+              onClick={() => action("출근 요청", { shift: s.id })}
+            >
+              후보자 및 응답 보기
+            </button>
+          )}
+        </div>
+      </div>
+      <details>
+        <summary>계약서 보기 · 변경 이력</summary>
+        <Inspection report={report} />
+        {a?.contract && !a.change ? (
+          a.contract.sheet ? (
+            <ContractSheet
+              sheet={a.contract.sheet}
+              stage={"서명 완료 · 제" + a.contract.version + "판"}
+              evidence={a.contract.evidence}
+            />
+          ) : (
+            <pre>{a.contract.text}</pre>
+          )
+        ) : (
+          <ContractSheet
+            sheet={sheetData(
+              { ...s, ...contractFields(s, a) },
+              a ? name : undefined,
+            )}
+            stage={a?.change ? "변경안 · 미서명" : state}
+          />
+        )}
+        {(a?.correction || a?.cancelled?.correction) && (
+          <p className="correction-note">
+            정정 요청 · {(a.correction || a.cancelled.correction).reason}
+          </p>
+        )}
+        {a?.corrections?.map((r) => (
+          <details key={r.id}>
+            <summary>
+              제{r.version}판 정정 검토 ·{" "}
+              {new Date(r.at).toLocaleString("ko-KR")} · {r.by}
+            </summary>
+            <p>
+              요청 · {new Date(r.requestedAt).toLocaleString("ko-KR")} ·{" "}
+              {r.reason}
+            </p>
+            <Differences items={r.differences} />
+            <p>답변 · {r.reply}</p>
+          </details>
+        ))}
+        {a?.cancelled && (
+          <p>
+            배정 취소 · {a.cancelled.by} ·{" "}
+            {new Date(a.cancelled.at).toLocaleString("ko-KR")}
+          </p>
+        )}
+        {a?.change && <p>변경 사유 · {a.change.reason}</p>}
+        {s.rosterLog
+          ?.filter((l) => !l.worker || l.worker === a?.id)
+          .map((l, i) => (
+            <p key={i}>
+              {new Date(l.at).toLocaleString("ko-KR")} · {l.type} {l.reason}{" "}
+              {l.oldConditions && l.oldConditions + " → " + l.conditions}
+            </p>
+          ))}
+        {a?.events?.map((e, i) => (
+          <p key={i}>
+            {new Date(e.at).toLocaleString("ko-KR")} · 제{e.version}판 ·{" "}
+            {e.type}
+          </p>
+        ))}
+        {!a &&
+          manage &&
+          t &&
+          s.count > 0 &&
+          t.version !== s.contractTemplate?.version && (
+            <details>
+              <summary>표준 특약 제{t.version}판 적용</summary>
+              <ContractSheet
+                sheet={sheetData({ ...s, contractTemplate: t })}
+                stage="특약 적용 전 검토"
+              />
+              {s.employer === t.employer && s.signer === t.signer ? (
+                <Form
+                  label="이 근무조에 적용"
+                  submit={(v) =>
+                    run(
+                      "applyTemplate",
+                      {
+                        shift: s.id,
+                        version: t.version,
+                        password: v.password,
+                        current: rosterVersion(s),
+                        approved: true,
+                      },
+                      "특약을 적용했습니다.",
+                    )
+                  }
+                >
+                  {approval}
+                  {auth}
+                </Form>
+              ) : (
+                <p>사업주와 서명자가 일치해야 합니다.</p>
+              )}
+            </details>
+          )}
+      </details>
+    </article>
+  );
+  // 처리할 계약: what needs doing, nearest work first; old unsigned folded.
+  const all = c.shifts.flatMap((s) =>
+    s.people.map((a) => ({
+      s,
+      a,
+      name: workers.get(a.id) || "배정 전",
+      state: contractStatus(a),
+    })),
+  );
+  const when = (r) => r.s.date + r.s.start;
+  const groups = [
+    [
+      "근무 전에 서명 받기",
+      "근무가 시작되기 전에 서명을 받아야 합니다. 가까운 근무일부터 보여줍니다.",
+      all
+        .filter(
+          (r) =>
+            ["미서명", "재서명 대기"].includes(r.state) &&
+            !r.a.closed &&
+            !lateUnsigned(r.s, r.a),
+        )
+        .sort((x, y) => when(x).localeCompare(when(y))),
+    ],
+    [
+      "정정 요청 검토",
+      "근로자가 계약 내용 정정을 요청했습니다.",
+      all.filter((r) => r.state === "정정 검토 중"),
+    ],
+    [
+      "종이 계약서 교부 기록",
+      "근로자가 종이 사본을 요청했습니다. 건넨 뒤 교부를 기록하세요.",
+      all.filter((r) => pendingPaper(r.a).length),
+    ],
+  ];
+  const lateRows = all
+    .filter((r) => lateUnsigned(r.s, r.a))
+    .sort((x, y) => when(y).localeCompare(when(x)));
+  const todo = groups.reduce((n, g) => n + g[2].length, 0) + lateRows.length;
+  const view = mode || (todo ? "todo" : "all");
   return (
     <main className="agreements">
       <header>
@@ -355,7 +586,66 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
         <li>본인 인증·서명</li>
         <li>사본 교부·수령 확인</li>
       </ol>
-      <section>
+      <div className="chips view-switch" role="tablist" aria-label="계약 보기">
+        {[
+          ["todo", "처리할 계약 " + todo + "건"],
+          ["all", "전체 기록 " + rows.length + "건"],
+        ].map(([k, label]) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={view === k}
+            className={view === k ? "" : "ghost"}
+            onClick={() => setMode(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === "todo" && (
+        <section className="contract-todo">
+          {!todo && <h2>처리할 계약이 없습니다</h2>}
+          {groups
+            .filter((g) => g[2].length)
+            .map(([title, hint, list]) => (
+              <div className="todo-group" key={title}>
+                <h2>
+                  {title} · {list.length}건
+                </h2>
+                <small>{hint}</small>
+                {list.map((r) => card(check(r)))}
+              </div>
+            ))}
+          {lateRows.length > 0 && (
+            <details
+              className="todo-group late-group"
+              open={groups.every((g) => !g[2].length)}
+            >
+              <summary>
+                근무 후 미서명 · {lateRows.length}건 &nbsp;
+                <small>펼쳐서 종이 계약으로 정리</small>
+              </summary>
+              <p className="correction-note">
+                근무가 시작됐는데 서명하지 않은 계약입니다. 근로계약은 근무 전에
+                서면으로 체결·교부해야 합니다(근로기준법 제17조). 종이 계약서로
+                체결했다면 각 줄의 [종이 계약 등록]으로 스캔본을 올려
+                정리하세요.
+              </p>
+              {lateRows.slice(0, lateMore).map((r) => card(check(r)))}
+              {lateRows.length > lateMore && (
+                <button
+                  className="ghost more-rows"
+                  onClick={() => showLate(lateMore + page)}
+                >
+                  {Math.min(page, lateRows.length - lateMore)}건 더 보기 ·{" "}
+                  {lateMore} / {lateRows.length}
+                </button>
+              )}
+            </details>
+          )}
+        </section>
+      )}
+      <section hidden={view !== "all"}>
         <header>
           <h2>계약 현황 · {shown.length}건</h2>
           {pendingReviews > 0 && (
@@ -478,204 +768,7 @@ export function Agreements({ c, owner, Form, Box, action, run, trial }) {
             )}
           </div>
         )}
-        {checkedRows.map(({ s, a, name, state, report, blocked }) => (
-          <article key={s.id + (a?.id || "")}>
-            <div className="line">
-              <div>
-                <strong>
-                  {name} · {s.site}
-                </strong>
-                <small>
-                  {s.date} · {s.start} ~ {s.end}
-                </small>
-              </div>
-              <span className="badges">
-                <b className={"state " + (tone[state] || "")}>{state}</b>
-                {lateUnsigned(s, a) && (
-                  <strong className="state-late">근무 후 미서명</strong>
-                )}
-              </span>
-              {blocked && (!a?.contract || a.change) && (
-                <strong role="alert">
-                  서명 차단 · {report.errors.join(" / ")}
-                </strong>
-              )}
-              {pendingPaper(a).map((doc) => (
-                <strong key={doc.id}>제{doc.version}판 종이 교부 대기</strong>
-              ))}
-              {a?.contract?.paper && (
-                <small>
-                  종이 계약 · 서명일 {a.contract.paper.signedOn} ·{" "}
-                  {a.contract.paper.by} 등록
-                </small>
-              )}
-              {a?.contract?.paperDelivered && (
-                <small>종이 교부 기록 완료</small>
-              )}
-              <div className="actions">
-                {state === "정정 검토 중" &&
-                  (s.contractTemplate && !owner ? (
-                    <small>총괄 관리자 승인 필요</small>
-                  ) : (
-                    <ReviewCorrection
-                      key={a.correction.id}
-                      s={s}
-                      a={a}
-                      name={name}
-                      run={run}
-                      Form={Form}
-                      Box={Box}
-                    />
-                  ))}
-                {a?.contract && (
-                  <button
-                    onClick={() =>
-                      action("계약 관리", { worker: a.id, shift: s.id })
-                    }
-                  >
-                    계약 관리
-                  </button>
-                )}
-                {["미서명", "재서명 대기"].includes(state) && !a.closed && (
-                  <button
-                    disabled={blocked}
-                    className="ghost"
-                    onClick={() =>
-                      confirm(
-                        "기존 링크와 인증 세션이 만료됩니다. 새 서명 요청을 문자 대기열에 등록할까요?",
-                      ) &&
-                      run(
-                        "remindSign",
-                        {
-                          worker: a.id,
-                          shift: s.id,
-                          current: a.contract?.digest,
-                        },
-                        "문자 대기열에 등록했습니다.",
-                      )
-                    }
-                  >
-                    서명 재요청
-                  </button>
-                )}
-                {["미서명", "재서명 대기"].includes(state) &&
-                  !a.closed &&
-                  !trial &&
-                  !blocked && (
-                    <PaperContract s={s} a={a} name={name} run={run} />
-                  )}
-                {!a && s.count > 0 && (
-                  <button
-                    disabled={blocked}
-                    onClick={() => action("출근 요청", { shift: s.id })}
-                  >
-                    후보자 및 응답 보기
-                  </button>
-                )}
-              </div>
-            </div>
-            <details>
-              <summary>계약서 보기 · 변경 이력</summary>
-              <Inspection report={report} />
-              {a?.contract && !a.change ? (
-                a.contract.sheet ? (
-                  <ContractSheet
-                    sheet={a.contract.sheet}
-                    stage={"서명 완료 · 제" + a.contract.version + "판"}
-                    evidence={a.contract.evidence}
-                  />
-                ) : (
-                  <pre>{a.contract.text}</pre>
-                )
-              ) : (
-                <ContractSheet
-                  sheet={sheetData(
-                    { ...s, ...contractFields(s, a) },
-                    a ? name : undefined,
-                  )}
-                  stage={a?.change ? "변경안 · 미서명" : state}
-                />
-              )}
-              {(a?.correction || a?.cancelled?.correction) && (
-                <p className="correction-note">
-                  정정 요청 · {(a.correction || a.cancelled.correction).reason}
-                </p>
-              )}
-              {a?.corrections?.map((r) => (
-                <details key={r.id}>
-                  <summary>
-                    제{r.version}판 정정 검토 ·{" "}
-                    {new Date(r.at).toLocaleString("ko-KR")} · {r.by}
-                  </summary>
-                  <p>
-                    요청 · {new Date(r.requestedAt).toLocaleString("ko-KR")} ·{" "}
-                    {r.reason}
-                  </p>
-                  <Differences items={r.differences} />
-                  <p>답변 · {r.reply}</p>
-                </details>
-              ))}
-              {a?.cancelled && (
-                <p>
-                  배정 취소 · {a.cancelled.by} ·{" "}
-                  {new Date(a.cancelled.at).toLocaleString("ko-KR")}
-                </p>
-              )}
-              {a?.change && <p>변경 사유 · {a.change.reason}</p>}
-              {s.rosterLog
-                ?.filter((l) => !l.worker || l.worker === a?.id)
-                .map((l, i) => (
-                  <p key={i}>
-                    {new Date(l.at).toLocaleString("ko-KR")} · {l.type}{" "}
-                    {l.reason}{" "}
-                    {l.oldConditions && l.oldConditions + " → " + l.conditions}
-                  </p>
-                ))}
-              {a?.events?.map((e, i) => (
-                <p key={i}>
-                  {new Date(e.at).toLocaleString("ko-KR")} · 제{e.version}판 ·{" "}
-                  {e.type}
-                </p>
-              ))}
-              {!a &&
-                manage &&
-                t &&
-                s.count > 0 &&
-                t.version !== s.contractTemplate?.version && (
-                  <details>
-                    <summary>표준 특약 제{t.version}판 적용</summary>
-                    <ContractSheet
-                      sheet={sheetData({ ...s, contractTemplate: t })}
-                      stage="특약 적용 전 검토"
-                    />
-                    {s.employer === t.employer && s.signer === t.signer ? (
-                      <Form
-                        label="이 근무조에 적용"
-                        submit={(v) =>
-                          run(
-                            "applyTemplate",
-                            {
-                              shift: s.id,
-                              version: t.version,
-                              password: v.password,
-                              current: rosterVersion(s),
-                              approved: true,
-                            },
-                            "특약을 적용했습니다.",
-                          )
-                        }
-                      >
-                        {approval}
-                        {auth}
-                      </Form>
-                    ) : (
-                      <p>사업주와 서명자가 일치해야 합니다.</p>
-                    )}
-                  </details>
-                )}
-            </details>
-          </article>
-        ))}
+        {view === "all" && checkedRows.map((r) => card(check(r)))}
         {shown.length > more && (
           <button
             className="ghost more-rows"

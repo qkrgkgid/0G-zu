@@ -9,6 +9,7 @@ import { staffing, payError, bounds, punch } from "./onsite.js";
 import { restore } from "./security.js";
 import { ledger, months, purge } from "./operations.js";
 import { stats } from "./staffing.js";
+import { todayTasks } from "./today.js";
 import { settle, summary, weekInfo } from "./payroll.js";
 import { testPhone } from "./test-phone.js";
 import { execFileSync } from "node:child_process";
@@ -3598,4 +3599,99 @@ test("센터 계약 기본 정보·기본 양식 저장과 표준 특약 자동 
   // Another employer: no standard clauses.
   await manage("shift", { ...shift, employer: "다른 사업주" });
   assert.equal(store.read().centers[0].shifts[0].contractTemplate, undefined);
+});
+
+test("오늘 할 일 · 역할별로 처리할 일만 급한 순서로 모은다", () => {
+  const now = Date.parse("2026-12-22T10:00:00+09:00");
+  const person = (id, extra = {}) => ({ id, status: "확정", ...extra });
+  const centers = [
+    {
+      id: "A",
+      name: "한강",
+      seen: 0,
+      workers: [],
+      shifts: [
+        // Today, started 09:00: 1 unchecked, 1 unsigned, gap of 1.
+        {
+          id: "s1",
+          date: "2026-12-22",
+          start: "09:00",
+          end: "18:00",
+          site: "입고",
+          count: 3,
+          people: [person("w1", { contract: { id: "c" } }), person("w2")],
+        },
+        // Tomorrow: unsigned before work, a cancellation request.
+        {
+          id: "s2",
+          date: "2026-12-23",
+          start: "09:00",
+          end: "18:00",
+          site: "출고",
+          count: 1,
+          people: [person("w3", { withdrawal: { reason: "x" } })],
+        },
+        // Last week: hours missing, pay waiting.
+        {
+          id: "s3",
+          date: "2026-12-15",
+          start: "09:00",
+          end: "18:00",
+          site: "입고",
+          count: 2,
+          people: [
+            person("w4", { contract: { id: "d" } }),
+            person("w5", {
+              contract: { id: "e" },
+              actual: {},
+              pay: {},
+              closed: true,
+            }),
+          ],
+        },
+      ],
+    },
+  ];
+  const jobs = [
+    { center: "A", status: "queued", created: now },
+    { center: "A", status: "failed", created: now - 1000 },
+  ];
+  const keys = (pages, role) =>
+    todayTasks(centers, jobs, now, { pages, role }).map((t) => t.key);
+  const manager = todayTasks(centers, jobs, now, {
+    pages: [9, 0, 1, 7, 2, 3, 4, 8],
+    role: "manager",
+  });
+  assert.deepEqual(manager.map((t) => t.key).sort(), [
+    "checkinA",
+    "gaps1",
+    "hoursA",
+    "lateA",
+    "payA",
+    "phoneA",
+    "signA",
+    "smsA",
+    "withdraws2",
+  ]);
+  assert.ok(manager.findIndex((t) => t.tone !== "urgent") >= 5);
+  assert.match(manager.find((t) => t.key === "checkinA").title, /2명/);
+  assert.match(manager.find((t) => t.key === "signA").title, /1명/);
+  assert.match(manager.find((t) => t.key === "lateA").title, /1건/);
+  assert.equal(manager.find((t) => t.key === "phoneA").page, 4);
+  // 배정 담당: staffing and messages only, no cancellation approval.
+  assert.deepEqual(keys([9, 0, 1, 3, 8], "dispatch").sort(), [
+    "gaps1",
+    "phoneA",
+    "smsA",
+  ]);
+  assert.equal(
+    todayTasks(centers, jobs, now, {
+      pages: [9, 0, 1, 3, 8],
+      role: "dispatch",
+    }).find((t) => t.key === "phoneA").page,
+    3,
+  );
+  // 급여 담당: money only. 현장 담당: today's check-ins only.
+  assert.deepEqual(keys([9, 2, 8], "payroll"), ["payA"]);
+  assert.deepEqual(keys([2, 8], "field"), ["checkinA"]);
 });

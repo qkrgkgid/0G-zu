@@ -41,7 +41,10 @@ import {
   Download,
   Clock3,
   BookOpen,
+  ListChecks,
+  Ellipsis,
 } from "lucide-react";
+import { Today } from "./today.jsx";
 import { Manual } from "./manual.jsx";
 import "./manual.css";
 import { PaperEditor } from "./paper-editor.jsx";
@@ -68,6 +71,7 @@ const pages = [
   "보안 관리",
   "전자계약",
   "사용 설명서",
+  "오늘 할 일",
 ];
 const icons = [
   CalendarDays,
@@ -79,6 +83,7 @@ const icons = [
   ShieldCheck,
   ClipboardCheck,
   BookOpen,
+  ListChecks,
 ];
 const dateLabel = (d) =>
   new Date(d).toLocaleDateString("ko-KR", {
@@ -1411,13 +1416,16 @@ function Admin() {
   const [monthly, monthMode] = state(false);
   const [help, setHelp] = state(false);
   const [data, set] = state(),
-    [selected, go] = state(5),
+    [selected, go] = state(9),
+    [menu, openMenu] = state(false),
     [center, choose] = state(""),
     [modal, open] = state(),
     [date, pick] = state(day()),
     [query, search] = state(""),
     [roster, filterRoster] = state("all"),
     [shown, showMore] = state({ key: "", count: 50 }),
+    [todoOnly, onlyTodo] = state(false),
+    [moneyOpen, openMoney] = state(null),
     [pin, show] = state("");
   async function refresh() {
     try {
@@ -1427,7 +1435,7 @@ function Admin() {
       show("");
       search("");
       choose("");
-      go(5);
+      go(9);
       set(null);
     }
   }
@@ -1531,13 +1539,19 @@ function Admin() {
     owner: "총괄 관리자",
   }[data.role];
   const visible = data.owner
-    ? [5, 0, 1, 7, 2, 3, 4, 6, 8]
-    : field || payroll
+    ? [9, 5, 0, 1, 7, 2, 3, 4, 6, 8]
+    : field
       ? [2, 8]
-      : dispatch
-        ? [0, 1, 3, 8]
-        : [0, 1, 7, 2, 3, 4, 8];
+      : payroll
+        ? [9, 2, 8]
+        : dispatch
+          ? [9, 0, 1, 3, 8]
+          : [9, 0, 1, 7, 2, 3, 4, 8];
   const page = visible.includes(selected) ? selected : visible[0];
+  // Phones show four menus and put the rest under 더보기.
+  const mainNav =
+    visible.length <= 5 ? visible : data.owner ? [9, 5, 0, 2] : [9, 0, 7, 2];
+  const allCenters = page === 5 || page === 6 || (page === 9 && data.owner);
   function navigate(id, target, month = false) {
     choose(id);
     go(target);
@@ -1545,6 +1559,7 @@ function Admin() {
     search("");
     show("");
     open(null);
+    openMenu(false);
     window.scrollTo(0, 0);
   }
   const title = (i) =>
@@ -1589,6 +1604,20 @@ function Admin() {
   const confirmed = people.filter((a) => a.status === "확정" && !a.absent);
   const waiting = people.filter((a) => a.status === "요청").length;
   const online = Date.now() - c.seen < 30000;
+  // 근태·정산 rows: what still needs a hand first, then the rest.
+  const needsWork = (s, a) =>
+    payroll
+      ? !!a.pay && (!a.paid || a.needsReview)
+      : !a.closed && (a.needsReview || (!a.absent && !a.actual));
+  const workAll = shifts.flatMap((s) =>
+    s.people
+      .filter((a) => a.status === "확정")
+      .map((a) => ({ s, a, need: needsWork(s, a) })),
+  );
+  const workTodo = workAll.filter((r) => r.need).length;
+  const workRows = workAll
+    .filter((r) => !todoOnly || r.need)
+    .sort((x, y) => y.need - x.need);
   const w = c.workers.find((w) => w.id === modal?.worker);
   const s = c.shifts.find((s) => s.id === modal?.shift);
   const a = s?.people.find((a) => a.id === w?.id);
@@ -1634,8 +1663,65 @@ function Admin() {
       />
     </div>
   );
+  const money = (
+    <details
+      className="money-summary"
+      open={moneyOpen ?? payroll}
+      onToggle={(e) => openMoney(e.currentTarget.open)}
+    >
+      <summary>
+        <strong>금액 요약</strong>
+        <span>
+          공제 전 {won(totals.gross)} · 미지급 {won(totals.unpaid)} · 지급 완료{" "}
+          {won(totals.paid)}
+        </span>
+      </summary>
+      <p>
+        근무 시작일 기준 · 공제 후 지급액입니다. 주 연장과 주휴 자격은 별도
+        검토하세요. 확정 인원 예상 합계{" "}
+        {won(confirmed.reduce((n, x) => n + (x.pay?.total || 0), 0))}
+      </p>
+      <div className="stats">
+        {[
+          ["공제 전", totals.gross],
+          ["검토 중", totals.draft],
+          ["미지급", totals.unpaid],
+          ["지급 완료", totals.paid],
+        ].map(([key, value]) => (
+          <div key={key}>
+            {key}
+            <h3>{won(value)}</h3>
+          </div>
+        ))}
+      </div>
+      {data.owner && (
+        <Finance
+          centers={data.centers}
+          c={c}
+          period={period}
+          shifts={shifts}
+          action={action}
+          trial={trial}
+        />
+      )}
+    </details>
+  );
   function renderPage() {
     if (page === 8) return <Manual role={data.role} />;
+    if (page === 9)
+      return (
+        <Today
+          data={data}
+          pages={visible}
+          roleLabel={roleLabel}
+          dateLabel={dateLabel}
+          go={(t) => {
+            navigate(t.center, t.page, !!t.monthly);
+            if (t.date) pick(t.date);
+            if (t.modal) action(t.modal.kind, { shift: t.modal.shift });
+          }}
+        />
+      );
     if (page === 7)
       return (
         <Agreements
@@ -2176,62 +2262,51 @@ function Admin() {
         {page === 2 && (
           <>
             {!field && (
-              <>
-                <div className="actions">
-                  <button
-                    className={monthly ? "ghost" : ""}
-                    onClick={() => monthMode(false)}
-                  >
-                    일별
-                  </button>
-                  <button
-                    className={monthly ? "" : "ghost"}
-                    onClick={() => monthMode(true)}
-                  >
-                    월별
-                  </button>
-                </div>
-                <p>
-                  근무 시작일 기준 · 공제 후 지급액입니다. 주 연장과 주휴 자격은
-                  별도 검토하세요.
-                </p>
-                <div className="stats">
-                  {[
-                    ["공제 전", totals.gross],
-                    ["검토 중", totals.draft],
-                    ["미지급", totals.unpaid],
-                    ["지급 완료", totals.paid],
-                  ].map(([key, value]) => (
-                    <div key={key}>
-                      {key}
-                      <h3>{won(value)}</h3>
-                    </div>
-                  ))}
-                </div>
-              </>
+              <div className="actions">
+                <button
+                  className={monthly ? "ghost" : ""}
+                  onClick={() => monthMode(false)}
+                >
+                  일별
+                </button>
+                <button
+                  className={monthly ? "" : "ghost"}
+                  onClick={() => monthMode(true)}
+                >
+                  월별
+                </button>
+              </div>
             )}
-            {data.owner && (
-              <Finance
-                centers={data.centers}
-                c={c}
-                period={period}
-                shifts={shifts}
-                action={action}
-                trial={trial}
-              />
-            )}
+            {payroll && money}
             <section>
-              {field ? (
+              <header className="work-head">
                 <h2>
-                  출근 {confirmed.filter((a) => a.checkin).length} / 확정{" "}
-                  {confirmed.length}명
+                  {payroll ? "급여" : "근태"} · 처리 필요 {workTodo}건
+                  <small>
+                    {field
+                      ? `출근 ${confirmed.filter((a) => a.checkin).length} / 확정 ${confirmed.length}명`
+                      : `전체 ${workAll.length}건`}
+                  </small>
                 </h2>
-              ) : (
-                <h2>
-                  예상 합계{" "}
-                  {won(confirmed.reduce((n, a) => n + (a.pay?.total || 0), 0))}
-                </h2>
-              )}
+                {workTodo > 0 && workTodo < workAll.length && (
+                  <div className="chips" role="group" aria-label="근태 보기">
+                    <button
+                      className={todoOnly ? "ghost" : ""}
+                      aria-pressed={!todoOnly}
+                      onClick={() => onlyTodo(false)}
+                    >
+                      전체 {workAll.length}
+                    </button>
+                    <button
+                      className={todoOnly ? "" : "ghost"}
+                      aria-pressed={todoOnly}
+                      onClick={() => onlyTodo(true)}
+                    >
+                      처리 필요 {workTodo}
+                    </button>
+                  </div>
+                )}
+              </header>
               <Checks
                 shifts={shifts}
                 person={person}
@@ -2275,149 +2350,147 @@ function Admin() {
                       </div>
                     </div>
                   ))}
-              {!field && <History shifts={shifts} person={person} />}
-              {!field && <Statistics shifts={shifts} person={person} />}
               {!people.some((x) => x.status === "확정") && (
                 <p>확정된 근무자가 없습니다.</p>
               )}
-              {shifts.map((s) =>
-                s.people
-                  .filter((a) => a.status === "확정")
-                  .map((a) =>
-                    line(
-                      (monthly && !field ? s.date + " · " : "") +
-                        person(a.id).name +
-                        " · " +
-                        s.site,
-                      [
-                        !field &&
-                          !payroll &&
-                          (a.contract?.received
-                            ? "수령 확인"
-                            : a.contract
-                              ? "서명 완료"
-                              : lateUnsigned(s, a)
-                                ? "근무 후 미서명 · 서면 계약 확인 필요"
-                                : "계약 미서명"),
-                        a.actual
-                          ? a.actual.start + " ~ " + a.actual.end
-                          : a.checkin
-                            ? "출근 " +
-                              a.checkin +
-                              (a.checkout ? " · 퇴근 " + a.checkout : "")
-                            : null,
-                        attendance(s, a).join(" · "),
-                        a.absent && a.absenceLog?.at(-1)?.reason,
-                        a.needsReview && "재검토 필요",
-                        a.pay && "지급액 " + won(a.pay.net ?? a.pay.total),
-                        weeklyLabel(s, a),
-                        a.paid
-                          ? "지급 완료"
-                          : a.closed && (field ? "마감" : "마감 · 미지급"),
-                        a.pay && a.closed && slipLabel(a.slip),
-                      ]
-                        .filter(Boolean)
-                        .join(" · "),
-                      <>
-                        {!field && !payroll && a.contract && (
-                          <button
-                            className="ghost"
-                            onClick={() =>
-                              action("계약 관리", {
-                                worker: a.id,
-                                shift: s.id,
-                              })
-                            }
-                          >
-                            {a.change ? "재서명 대기" : "계약 관리"}
-                          </button>
-                        )}
-                        {!payroll && !a.checkin && !a.actual && !a.closed && (
-                          <button
-                            className="ghost"
-                            onClick={() =>
-                              action(a.absent ? "결근 취소" : "결근 기록", {
-                                worker: a.id,
-                                shift: s.id,
-                              })
-                            }
-                          >
-                            {a.absent ? "결근 취소" : "결근 기록"}
-                          </button>
-                        )}
-                        {!payroll && !a.absent && !a.checkin && (
-                          <button
-                            onClick={() =>
-                              action("출근 기록", {
-                                worker: a.id,
-                                shift: s.id,
-                              })
-                            }
-                          >
-                            출근
-                          </button>
-                        )}
-                        {!a.absent && (!payroll || a.pay) && (
-                          <button
-                            className="ghost"
-                            onClick={() =>
-                              action("근태 입력", {
-                                worker: a.id,
-                                shift: s.id,
-                                punchRevision: a.qrOut || a.qrIn || 0,
-                              })
-                            }
-                          >
-                            {a.closed || payroll ? "상세 보기" : "근태 입력"}
-                          </button>
-                        )}
-                        {a.pay && (
-                          <button
-                            className="ghost"
-                            onClick={() =>
-                              action("급여 검토", {
-                                worker: a.id,
-                                shift: s.id,
-                              })
-                            }
-                          >
-                            급여 검토
-                          </button>
-                        )}
-                        {a.pay && a.closed && !a.paid && (
-                          <button
-                            onClick={() =>
-                              action("지급 확인", {
-                                worker: a.id,
-                                shift: s.id,
-                              })
-                            }
-                          >
-                            지급 확인
-                          </button>
-                        )}
-                        {a.pay && !a.closed && !a.needsReview && (
-                          <button
-                            onClick={() =>
-                              confirm(
-                                "정산을 마감하면 수정할 수 없습니다. 계속할까요?",
-                              ) &&
-                              run("close", {
-                                worker: a.id,
-                                shift: s.id,
-                                revision: a.changes?.length || 0,
-                              })
-                            }
-                          >
-                            마감
-                          </button>
-                        )}
-                      </>,
-                      s.id + a.id,
-                    ),
-                  ),
+              {workRows.map(({ s, a, need }) =>
+                line(
+                  (monthly && !field ? s.date + " · " : "") +
+                    person(a.id).name +
+                    " · " +
+                    s.site,
+                  [
+                    need && "처리 필요",
+                    !field &&
+                      !payroll &&
+                      (a.contract?.received
+                        ? "수령 확인"
+                        : a.contract
+                          ? "서명 완료"
+                          : lateUnsigned(s, a)
+                            ? "근무 후 미서명 · 서면 계약 확인 필요"
+                            : "계약 미서명"),
+                    a.actual
+                      ? a.actual.start + " ~ " + a.actual.end
+                      : a.checkin
+                        ? "출근 " +
+                          a.checkin +
+                          (a.checkout ? " · 퇴근 " + a.checkout : "")
+                        : null,
+                    attendance(s, a).join(" · "),
+                    a.absent && a.absenceLog?.at(-1)?.reason,
+                    a.needsReview && "재검토 필요",
+                    a.pay && "지급액 " + won(a.pay.net ?? a.pay.total),
+                    weeklyLabel(s, a),
+                    a.paid
+                      ? "지급 완료"
+                      : a.closed && (field ? "마감" : "마감 · 미지급"),
+                    a.pay && a.closed && slipLabel(a.slip),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                  <>
+                    {!field && !payroll && a.contract && (
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          action("계약 관리", {
+                            worker: a.id,
+                            shift: s.id,
+                          })
+                        }
+                      >
+                        {a.change ? "재서명 대기" : "계약 관리"}
+                      </button>
+                    )}
+                    {!payroll && !a.checkin && !a.actual && !a.closed && (
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          action(a.absent ? "결근 취소" : "결근 기록", {
+                            worker: a.id,
+                            shift: s.id,
+                          })
+                        }
+                      >
+                        {a.absent ? "결근 취소" : "결근 기록"}
+                      </button>
+                    )}
+                    {!payroll && !a.absent && !a.checkin && (
+                      <button
+                        onClick={() =>
+                          action("출근 기록", {
+                            worker: a.id,
+                            shift: s.id,
+                          })
+                        }
+                      >
+                        출근
+                      </button>
+                    )}
+                    {!a.absent && (!payroll || a.pay) && (
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          action("근태 입력", {
+                            worker: a.id,
+                            shift: s.id,
+                            punchRevision: a.qrOut || a.qrIn || 0,
+                          })
+                        }
+                      >
+                        {a.closed || payroll ? "상세 보기" : "근태 입력"}
+                      </button>
+                    )}
+                    {a.pay && (
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          action("급여 검토", {
+                            worker: a.id,
+                            shift: s.id,
+                          })
+                        }
+                      >
+                        급여 검토
+                      </button>
+                    )}
+                    {a.pay && a.closed && !a.paid && (
+                      <button
+                        onClick={() =>
+                          action("지급 확인", {
+                            worker: a.id,
+                            shift: s.id,
+                          })
+                        }
+                      >
+                        지급 확인
+                      </button>
+                    )}
+                    {a.pay && !a.closed && !a.needsReview && (
+                      <button
+                        onClick={() =>
+                          confirm(
+                            "정산을 마감하면 수정할 수 없습니다. 계속할까요?",
+                          ) &&
+                          run("close", {
+                            worker: a.id,
+                            shift: s.id,
+                            revision: a.changes?.length || 0,
+                          })
+                        }
+                      >
+                        마감
+                      </button>
+                    )}
+                  </>,
+                  s.id + a.id,
+                ),
               )}
+              {!field && <History shifts={shifts} person={person} />}
+              {!field && <Statistics shifts={shifts} person={person} />}
             </section>
+            {!field && !payroll && money}
           </>
         )}
         {page === 3 && (
@@ -2560,14 +2633,10 @@ function Admin() {
         <Brand />
         <select
           aria-label="센터"
-          value={page === 5 || page === 6 ? "" : c.id}
+          value={allCenters ? "" : c.id}
           onChange={(e) =>
             e.target.value
-              ? navigate(
-                  e.target.value,
-                  page === 5 || page === 6 ? 0 : page,
-                  monthly,
-                )
+              ? navigate(e.target.value, allCenters ? 0 : page, monthly)
               : navigate(c.id, 5)
           }
         >
@@ -2585,7 +2654,10 @@ function Admin() {
             return (
               <button
                 key={p}
-                className={page === i ? "on" : ""}
+                className={
+                  (page === i ? "on" : "") +
+                  (mainNav.includes(i) ? "" : " extra")
+                }
                 aria-current={page === i ? "page" : undefined}
                 onClick={() => navigate(c.id, i, i === 2 && monthly)}
               >
@@ -2594,7 +2666,39 @@ function Admin() {
               </button>
             );
           })}
+          {visible.length > mainNav.length && (
+            <button
+              className={
+                "more-nav" + (menu || !mainNav.includes(page) ? " on" : "")
+              }
+              aria-expanded={menu}
+              onClick={() => openMenu(!menu)}
+            >
+              <Ellipsis />
+              더보기
+            </button>
+          )}
         </nav>
+        {menu && (
+          <div className="nav-sheet" role="menu">
+            {visible
+              .filter((i) => !mainNav.includes(i))
+              .map((i) => {
+                const Icon = icons[i];
+                return (
+                  <button
+                    key={i}
+                    role="menuitem"
+                    className={page === i ? "on" : "ghost"}
+                    onClick={() => navigate(c.id, i, i === 2 && monthly)}
+                  >
+                    <Icon />
+                    {title(i)}
+                  </button>
+                );
+              })}
+          </div>
+        )}
         {!trial && (
           <button
             className="exit"

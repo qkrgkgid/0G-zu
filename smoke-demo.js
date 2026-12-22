@@ -16,10 +16,21 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(11000);
-  const button = (name) =>
-    page.getByRole("button", { name, exact: true }).click();
+  const menus = ["직원", "전자계약", "문자 발송", "센터 설정", "보안 관리"];
+  const button = async (name) => {
+    const target = page.getByRole("button", { name, exact: true });
+    // On phones these menus sit under 더보기.
+    if (menus.includes(name) && !(await target.count())) {
+      await page.locator(".more-nav").click();
+      return page.getByRole("menuitem", { name, exact: true }).click();
+    }
+    return target.click();
+  };
   await page.goto(root);
   await button("체험 시작");
+  await page.locator("h1", { hasText: "오늘 할 일" }).waitFor();
+  await page.getByText(/처리할 일 \d+건/).waitFor();
+  await button("전체 총괄");
   await page.locator("h1", { hasText: "전체 총괄" }).waitFor();
   await page.getByText(/미확인 보안 알림 1건 · 로그인 실패 1건/).waitFor();
   await button("보안 현황 보기");
@@ -122,6 +133,9 @@ try {
     "요청",
   );
   await page.getByRole("link", { name: "관리자" }).click();
+  await page.locator("h1", { hasText: "오늘 할 일" }).waitFor();
+  await page.getByText(/배정 취소 요청 1건/).waitFor();
+  await button("전체 총괄");
   await button("내일");
   await page.getByText("취소 요청 1건", { exact: true }).waitFor();
   await button("한강 물류센터 근무 배정");

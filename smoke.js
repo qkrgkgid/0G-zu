@@ -35,8 +35,16 @@ try {
       if (p === admin && d.message() === "1건 등록 완료") imported.resolve();
     });
   }
-  const click = (p, name) =>
-    p.getByRole("button", { name, exact: true }).first().click();
+  const menus = ["직원", "전자계약", "문자 발송", "센터 설정", "보안 관리"];
+  const click = async (p, name) => {
+    const target = p.getByRole("button", { name, exact: true });
+    // On phones these menus sit under 더보기.
+    if (menus.includes(name) && !(await target.count())) {
+      await p.locator(".more-nav").click();
+      return p.getByRole("menuitem", { name, exact: true }).click();
+    }
+    return target.first().click();
+  };
   const fill = async (p, values) => {
     for (const [name, value] of Object.entries(values))
       await p.locator("[name=" + name + "]").fill(value);
@@ -339,7 +347,8 @@ try {
   await mobile.getByText("수령 확인 완료", { exact: false }).first().waitFor();
   await admin.reload();
   await button("전자계약");
-  await admin.getByText("수령 확인", { exact: true }).waitFor();
+  await admin.getByText("수령 확인", { exact: true }).first().waitFor();
+  await admin.getByRole("tab", { name: /전체 기록/ }).click();
   await admin
     .locator('select[aria-label="계약 상태"]')
     .selectOption("종이 교부 대기");
@@ -429,7 +438,8 @@ try {
   await button("근태 입력");
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("근태 저장 및 계산");
-  await admin.getByText("예상 합계 179,000원").waitFor();
+  await admin.locator(".money-summary > summary").click();
+  await admin.getByText(/예상 합계 179,000원/).waitFor();
   await button("근무 배정");
   await admin.setViewportSize({ width: 375, height: 820 });
   for (const p of [admin, mobile])
@@ -454,6 +464,10 @@ try {
     await page.goto(base);
     await fill(page, { name: role, password, code: totp(user.seed) });
     await click(page, "로그인");
+    if (role !== "field") {
+      await page.locator("h1", { hasText: "오늘 할 일" }).waitFor();
+      await click(page, heading);
+    }
     await page.locator("h1", { hasText: heading }).waitFor();
     assert.equal(await page.getByText("전체 총괄").count(), 0);
     assert.equal(await page.getByText("센터 설정").count(), 0);
