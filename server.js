@@ -2763,8 +2763,21 @@ export function service(
             status === "확정" && !a.absent && (!contract || a.change)
               ? draft(s, a)
               : undefined;
+          let total = null;
+          try {
+            total = pay(s, s).total;
+          } catch {}
           return {
             id: s.id,
+            // At-a-glance card above the full contract.
+            brief: {
+              date: s.date,
+              start: s.start,
+              end: s.end,
+              site: s.site,
+              operator: s.operator || "",
+              total,
+            },
             text:
               proposal?.text ||
               contract?.text ||

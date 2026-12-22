@@ -53,7 +53,7 @@ import "./contract-sheet.css";
 import { day, won, wageLabel, fullLabels, insuranceLabels } from "./domain.js";
 import "./web.css";
 import { PersonnelCard, identityLabel } from "./personnel.jsx";
-import { eligibilityLabel } from "./suitability.js";
+import { eligibilityLabel, isMinor } from "./suitability.js";
 import {
   Agreements,
   Signature,
@@ -1359,8 +1359,8 @@ const phoneLabel = (phone) =>
     : phone;
 const workerFilters = {
   all: ["전체", () => true],
-  identity: ["대면 확인 필요", (w) => identityLabel(w) !== "대면 확인 완료"],
-  eligibility: ["근로 적격 미확인", (w) => !w.eligibility],
+  identity: ["대면 본인확인 전", (w) => identityLabel(w) !== "대면 확인 완료"],
+  eligibility: ["나이·국적 확인 전", (w) => !w.eligibility],
   available: [
     "선택일 출근 가능",
     (w, date) => !!w.days[date] && !["미정", "불가"].includes(w.days[date]),
@@ -1672,20 +1672,20 @@ function Admin() {
       <summary>
         <strong>금액 요약</strong>
         <span>
-          공제 전 {won(totals.gross)} · 미지급 {won(totals.unpaid)} · 지급 완료{" "}
-          {won(totals.paid)}
+          세전 합계 {won(totals.gross)} · 지급 대기 {won(totals.unpaid)} · 지급
+          완료 {won(totals.paid)}
         </span>
       </summary>
       <p>
-        근무 시작일 기준 · 공제 후 지급액입니다. 주 연장과 주휴 자격은 별도
-        검토하세요. 확정 인원 예상 합계{" "}
-        {won(confirmed.reduce((n, x) => n + (x.pay?.total || 0), 0))}
+        근무 시작일 기준입니다. 세전 합계는 세금·보험을 떼기 전, 나머지는 뗀 뒤
+        실제로 줄 금액입니다. 주 연장과 주휴 자격은 별도 검토하세요. 확정 인원
+        예상 합계 {won(confirmed.reduce((n, x) => n + (x.pay?.total || 0), 0))}
       </p>
       <div className="stats">
         {[
-          ["공제 전", totals.gross],
-          ["검토 중", totals.draft],
-          ["미지급", totals.unpaid],
+          ["세전 합계", totals.gross],
+          ["마감 전", totals.draft],
+          ["지급 대기", totals.unpaid],
           ["지급 완료", totals.paid],
         ].map(([key, value]) => (
           <div key={key}>
@@ -2060,20 +2060,43 @@ function Admin() {
               <p className="empty-note">조건에 맞는 직원이 없습니다.</p>
             )}
             {listed.slice(0, pageSize).map((w) => {
+              // Red only for what blocks work; a check simply not done yet
+              // is a quiet note in the second line.
+              const e = w.eligibility,
+                identity = identityLabel(w),
+                stay =
+                  e?.nation === "foreign" &&
+                  (!e.permit || !e.until || e.until < day()),
+                pending = dispatch
+                  ? []
+                  : [
+                      identity === "대면 미확인" && "대면 본인확인",
+                      !e && !isMinor(w) && "나이·국적",
+                    ].filter(Boolean);
               const flags = [
-                !dispatch && identityLabel(w) !== "대면 확인 완료" && (
+                !dispatch && identity === "대면 재확인 필요" && (
                   <em key="id" className="flag warn">
-                    {identityLabel(w)}
+                    대면 재확인 필요 · 계약 링크 발급 불가
                   </em>
                 ),
-                !dispatch && (
-                  <em
-                    key="ok"
-                    className={"flag" + (w.eligibility ? "" : " warn")}
-                  >
-                    {eligibilityLabel(w)}
+                !dispatch && !e && isMinor(w) && (
+                  <em key="ok" className="flag warn">
+                    연소자 · 나이·보호자 동의 확인 전 배정 불가
                   </em>
                 ),
+                !dispatch && stay && (
+                  <em key="stay" className="flag warn">
+                    외국인 · 체류자격·기간 확인 필요
+                  </em>
+                ),
+                !dispatch &&
+                  e &&
+                  !stay &&
+                  eligibilityLabel(w) !== "근로 적격 확인" && (
+                    <em key="ok" className="flag">
+                      {eligibilityLabel(w)}
+                    </em>
+                  ),
                 w.profile?.hold && w.profile.hold.until >= day() && (
                   <em key="hold" className="flag warn">
                     배정 제한 ~{w.profile.hold.until}
@@ -2119,117 +2142,136 @@ function Admin() {
                         .filter(Boolean)
                         .join(" · ")}
                     </small>
+                    {pending.length > 0 && (
+                      <small className="pending-check">
+                        확인 전 · {pending.join(", ")}
+                      </small>
+                    )}
                     {flags.length > 0 && <div className="flags">{flags}</div>}
                   </div>
                   <div className="actions">
-                    {!dispatch && (
+                    {dispatch ? (
+                      <button
+                        onClick={() => action("희망일 입력", { worker: w.id })}
+                      >
+                        희망일
+                      </button>
+                    ) : (
                       <button onClick={() => inspectWorker(w.id, true)}>
                         인사카드
                       </button>
                     )}
-                    <button
-                      className="ghost"
-                      onClick={() => action("희망일 입력", { worker: w.id })}
-                    >
-                      희망일
-                    </button>
-                    <button
-                      className="ghost"
-                      onClick={() =>
-                        confirm(
-                          w.name +
-                            " 님에게 희망일 조사 문자를 보낼까요? 발송폰 대기열에 추가됩니다.",
-                        ) &&
-                        run(
-                          "survey",
-                          { worker: w.id },
-                          "희망일 조사 문자를 대기열에 추가했습니다.",
-                        )
-                      }
-                    >
-                      조사 문자
-                    </button>
-                    {!dispatch && (
-                      <details className="more">
-                        <summary aria-label={w.name + " 추가 작업"}>
-                          더보기
-                        </summary>
-                        <div
-                          role="menu"
-                          onClick={(e) =>
-                            (e.currentTarget.parentElement.open = false)
-                          }
-                        >
-                          <button
-                            role="menuitem"
-                            className="ghost"
-                            onClick={() => inspectWorker(w.id)}
-                          >
-                            근무 정보·자격증
-                          </button>
+                    <details className="more">
+                      <summary aria-label={w.name + " 추가 작업"}>
+                        더보기
+                      </summary>
+                      <div
+                        role="menu"
+                        onClick={(e) =>
+                          (e.currentTarget.parentElement.open = false)
+                        }
+                      >
+                        {!dispatch && (
                           <button
                             role="menuitem"
                             className="ghost"
                             onClick={() =>
-                              action("직원 수정", {
-                                worker: w.id,
-                                revision: w.revision || 0,
-                              })
+                              action("희망일 입력", { worker: w.id })
                             }
                           >
-                            기본정보 수정
+                            희망일 입력
                           </button>
-                          {data.owner && (
+                        )}
+                        <button
+                          role="menuitem"
+                          className="ghost"
+                          onClick={() =>
+                            confirm(
+                              w.name +
+                                " 님에게 희망일 조사 문자를 보낼까요? 발송폰 대기열에 추가됩니다.",
+                            ) &&
+                            run(
+                              "survey",
+                              { worker: w.id },
+                              "희망일 조사 문자를 대기열에 추가했습니다.",
+                            )
+                          }
+                        >
+                          희망일 조사 문자
+                        </button>
+                        {!dispatch && (
+                          <>
+                            <button
+                              role="menuitem"
+                              className="ghost"
+                              onClick={() => inspectWorker(w.id)}
+                            >
+                              근무 정보·자격증
+                            </button>
                             <button
                               role="menuitem"
                               className="ghost"
                               onClick={() =>
-                                action("개인정보 관리", {
+                                action("직원 수정", {
                                   worker: w.id,
                                   revision: w.revision || 0,
                                 })
                               }
                             >
-                              보관·파기
+                              기본정보 수정
                             </button>
-                          )}
-                          {duplicates(w).map((x) => (
-                            <button
-                              key={x.id}
-                              role="menuitem"
-                              className="ghost"
-                              onClick={() =>
-                                action("직원 합치기", {
-                                  worker: w.id,
-                                  other: x.id,
-                                })
-                              }
-                            >
-                              {centerName(x.center)} 기록과 합치기
-                            </button>
-                          ))}
-                          {w.centers?.length > 1 && (
-                            <button
-                              role="menuitem"
-                              className="ghost"
-                              onClick={() =>
-                                confirm(
-                                  w.name +
-                                    "님을 이 센터 명단에서만 제외합니다. 다른 센터 등록과 인사 정보는 그대로 남습니다. 이 센터의 배정 기록이 있으면 제외할 수 없습니다.",
-                                ) &&
-                                run(
-                                  "unlinkWorker",
-                                  { worker: w.id },
-                                  "이 센터 명단에서 제외했습니다.",
-                                )
-                              }
-                            >
-                              이 센터에서 제외
-                            </button>
-                          )}
-                        </div>
-                      </details>
-                    )}
+                            {data.owner && (
+                              <button
+                                role="menuitem"
+                                className="ghost"
+                                onClick={() =>
+                                  action("개인정보 관리", {
+                                    worker: w.id,
+                                    revision: w.revision || 0,
+                                  })
+                                }
+                              >
+                                보관·파기
+                              </button>
+                            )}
+                            {duplicates(w).map((x) => (
+                              <button
+                                key={x.id}
+                                role="menuitem"
+                                className="ghost"
+                                onClick={() =>
+                                  action("직원 합치기", {
+                                    worker: w.id,
+                                    other: x.id,
+                                  })
+                                }
+                              >
+                                {centerName(x.center)} 기록과 합치기
+                              </button>
+                            ))}
+                            {w.centers?.length > 1 && (
+                              <button
+                                role="menuitem"
+                                className="ghost"
+                                onClick={() =>
+                                  confirm(
+                                    w.name +
+                                      "님을 이 센터 명단에서만 제외합니다. 다른 센터 등록과 인사 정보는 그대로 남습니다. 이 센터의 배정 기록이 있으면 제외할 수 없습니다.",
+                                  ) &&
+                                  run(
+                                    "unlinkWorker",
+                                    { worker: w.id },
+                                    "이 센터 명단에서 제외했습니다.",
+                                  )
+                                }
+                              >
+                                이 센터에서 제외
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </details>
                   </div>
                 </div>
               );
@@ -3410,7 +3452,7 @@ function Admin() {
 function NextStep({ a, proposal, correction }) {
   const step =
     a.status === "요청"
-      ? "근로조건을 끝까지 읽고 출근 수락 또는 거절을 눌러 주세요."
+      ? "아래 계약서를 끝까지 읽고, 맨 아래에서 출근 수락 또는 거절을 눌러 주세요."
       : a.status !== "확정" || a.closed
         ? ""
         : correction
@@ -3439,6 +3481,46 @@ function NextStep({ a, proposal, correction }) {
         ))}
       </ol>
       <p>{step}</p>
+    </div>
+  );
+}
+
+// Worker-facing words for an assignment state.
+const workerStatus = {
+  요청: "답변을 기다리는 근무",
+  확정: "출근 확정",
+  취소: "취소된 근무",
+  결근: "결근 처리",
+  거절: "거절한 근무",
+};
+// The four things a worker decides on, before the full contract.
+function Brief({ brief, status }) {
+  if (!brief || !["요청", "확정"].includes(status)) return null;
+  return (
+    <div className="brief">
+      <strong className="brief-date">
+        {dateLabel(brief.date + "T00:00:00+09:00")}
+      </strong>
+      <dl>
+        <dt>시간</dt>
+        <dd>
+          {brief.start} ~ {brief.end}
+        </dd>
+        <dt>장소</dt>
+        <dd>
+          {brief.operator && brief.operator + " · "}
+          {brief.site}
+        </dd>
+        {brief.total != null && (
+          <>
+            <dt>예상 일당</dt>
+            <dd>
+              <b>{won(brief.total)}</b>
+              <small>세금 떼기 전 · 실제 근무시간으로 정산</small>
+            </dd>
+          </>
+        )}
+      </dl>
     </div>
   );
 }
@@ -3532,9 +3614,19 @@ function Portal() {
             {info.center} · {info.name}님
           </h2>
           {info.shifts.map(
-            ({ id, text, sheet, proposal, correction, review, entry: a }) => (
+            ({
+              id,
+              text,
+              sheet,
+              proposal,
+              correction,
+              review,
+              brief,
+              entry: a,
+            }) => (
               <section key={id}>
-                <h3>근무 안내 · {a.status}</h3>
+                <h3>근무 안내 · {workerStatus[a.status] || a.status}</h3>
+                <Brief brief={brief} status={a.status} />
                 <NextStep a={a} proposal={proposal} correction={correction} />
                 {a.status === "취소" && (
                   <p>배정이 취소되었습니다. 계약과 정산은 센터에 문의하세요.</p>

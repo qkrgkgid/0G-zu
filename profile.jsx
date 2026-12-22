@@ -42,7 +42,10 @@ export function summaryLabel(w) {
   const p = w.profile;
   return [
     p?.skill ? levels[p.skill] : null,
-    w.preference && "재근무 " + w.preference,
+    w.preference &&
+      (w.preference === "미확인"
+        ? "재근무 의사 미확인"
+        : "재근무 " + w.preference),
     p?.hold?.until >= day() &&
       "배정 제한 " + p.hold.from + " ~ " + p.hold.until,
     ...(p?.certificates || []).map(

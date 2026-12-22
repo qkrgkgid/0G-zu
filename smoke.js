@@ -39,6 +39,8 @@ try {
   const click = async (p, name) => {
     const target = p.getByRole("button", { name, exact: true });
     // On phones these menus sit under 더보기.
+    if (menus.includes(name))
+      await target.or(p.locator(".more-nav:visible")).first().waitFor();
     if (menus.includes(name) && !(await target.count())) {
       await p.locator(".more-nav").click();
       return p.getByRole("menuitem", { name, exact: true }).click();
@@ -140,7 +142,11 @@ try {
     .getByText(/만료 임박/)
     .first()
     .waitFor();
-  await button("조사 문자");
+  await admin.locator(".worker-line summary").first().click();
+  await admin
+    .getByRole("menuitem", { name: "희망일 조사 문자", exact: true })
+    .first()
+    .click();
   await button("센터 설정");
   await button("연결 코드 생성");
   const code = await admin.getByText(/^\d{10}$/).innerText();

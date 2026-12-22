@@ -1374,3 +1374,41 @@ details.sms-advanced > summary {
   color: #5b6b80;
   margin: 12px 0;
 }
+.pending-check {
+  display: block;
+  color: #8393aa;
+}
+.brief {
+  background: #f1faf7;
+  border: 1px solid #cdeee3;
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin: 12px 0;
+}
+.brief-date {
+  display: block;
+  font-size: 22px;
+  margin-bottom: 8px;
+}
+.brief dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+.brief dt {
+  color: #5b6b80;
+}
+.brief dd {
+  margin: 0;
+  font-weight: 600;
+}
+.brief dd b {
+  font-size: 20px;
+  color: #00695c;
+}
+.brief dd small {
+  display: block;
+  font-weight: 400;
+  color: #5b6b80;
+}
