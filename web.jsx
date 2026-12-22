@@ -1412,6 +1412,14 @@ function Login({ refresh }) {
   );
 }
 
+// Set by any click, key, touch or scroll; read by the admin auto refresh.
+let touched = false;
+for (const type of ["pointerdown", "keydown", "wheel", "touchstart", "scroll"])
+  addEventListener(type, () => (touched = true), {
+    passive: true,
+    capture: true,
+  });
+
 function Admin() {
   const [monthly, monthMode] = state(false);
   const [help, setHelp] = state(false);
@@ -1429,7 +1437,11 @@ function Admin() {
     [pin, show] = state("");
   async function refresh() {
     try {
-      set(await call("admin/state"));
+      // Tell the server the person used the screen since the last refresh,
+      // so reading and clicking around also keeps them signed in.
+      const active = touched;
+      touched = false;
+      set(await call("admin/state" + (active ? "?active=1" : "")));
     } catch {
       open(null);
       show("");

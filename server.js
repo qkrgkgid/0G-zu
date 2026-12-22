@@ -234,6 +234,8 @@ export function service(
     limits.set(key, [...hits, t]);
   }
   const cookie = { httpOnly: true, sameSite: "strict", secure, path: "/" };
+  // Admins and workers alike: signed out only after 8 hours without activity.
+  const idleLimit = 480 * minute;
   const cookieName = secure ? "__Host-session" : "session";
 
   app.get("/login/policy", (req, res) => res.json({ otp: otpRequired(store) }));
@@ -260,17 +262,15 @@ export function service(
     const key = id(),
       now = Date.now();
     for (const [k, x] of sessions)
-      if (x.expires <= now || x.idle <= now || x.name === name)
-        sessions.delete(k);
+      if (x.idle <= now || x.name === name) sessions.delete(k);
     audit(name, "login", user.center);
     sessions.set(hash(key), {
       name,
       salt: user.salt,
       revision: user.revision,
-      expires: now + 480 * minute,
-      idle: now + 15 * minute,
+      idle: now + idleLimit,
     });
-    res.cookie(cookieName, key, { ...cookie, maxAge: 480 * minute }).json({});
+    res.cookie(cookieName, key, { ...cookie, maxAge: idleLimit }).json({});
   });
   app.use("/admin", (req, res, next) => {
     const token = req.headers.cookie
@@ -285,7 +285,6 @@ export function service(
       user.disabled ||
       user.salt !== x.salt ||
       user.revision !== x.revision ||
-      x.expires <= Date.now() ||
       x.idle <= Date.now()
     ) {
       sessions.delete(key);
@@ -296,8 +295,15 @@ export function service(
       x.viewed = true;
     }
     req.user = user;
-    if (req.method === "POST" && req.path !== "/qr")
-      x.idle = Date.now() + 15 * minute;
+    // Saving, or a screen refresh right after the person clicked or typed,
+    // counts as activity. The 15-second auto refresh on an idle screen does not.
+    if (
+      (req.method === "POST" && req.path !== "/qr") ||
+      (req.path === "/state" && req.query.active === "1")
+    ) {
+      x.idle = Date.now() + idleLimit;
+      res.cookie(cookieName, token, { ...cookie, maxAge: idleLimit });
+    }
     if (req.path === "/logout") {
       sessions.delete(key);
       audit(user.name, "logout", user.center);
@@ -2494,7 +2500,7 @@ export function service(
       delete access.viewed;
       access.verified = Date.now();
       access.session = hash(session);
-      access.sessionEnd = Date.now() + 15 * minute;
+      access.sessionEnd = Date.now() + idleLimit;
       save(d);
       return res.json({ session });
     }
@@ -2503,6 +2509,12 @@ export function service(
         access.sessionEnd > Date.now(),
       "다시 인증해 주세요.",
     );
+    // Every use of the link by the worker keeps the session alive
+    // (stored at most once a minute).
+    if (access.sessionEnd < Date.now() + idleLimit - minute) {
+      access.sessionEnd = Date.now() + idleLimit;
+      save(d);
+    }
     check(
       op === "state" ||
         (scope === "survey" ? op === "availability" : b.shift === scope),

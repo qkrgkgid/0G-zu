@@ -169,14 +169,8 @@ export function mountSecurity(
     const accounts = store.accounts();
     for (const x of sessions.values()) {
       const u = accounts.find((u) => u.name === x.name);
-      if (
-        u &&
-        !u.disabled &&
-        x.idle > now &&
-        x.expires > now &&
-        u.revision === (x.revision || 0)
-      )
-        u.until = Math.min(x.idle, x.expires);
+      if (u && !u.disabled && x.idle > now && u.revision === (x.revision || 0))
+        u.until = x.idle;
     }
     const events = activity();
     const { files, unavailable, stale } = backupStatus();

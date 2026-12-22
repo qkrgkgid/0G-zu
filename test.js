@@ -3695,3 +3695,69 @@ test("오늘 할 일 · 역할별로 처리할 일만 급한 순서로 모은다
   assert.deepEqual(keys([9, 2, 8], "payroll"), ["payA"]);
   assert.deepEqual(keys([2, 8], "field"), ["checkinA"]);
 });
+
+test("자동 로그아웃 · 관리자와 근로자 모두 8시간 동안 활동이 없을 때만", async (t) => {
+  const { store, post } = await adminFixture(t);
+  const real = Date.now,
+    start = real(),
+    hour = 3600000;
+  let shift = 0;
+  t.after(() => (Date.now = real));
+  // Admin: log in again on a raw connection to read the cookie.
+  const root = "http://127.0.0.1:";
+  const server = service(store).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  t.after(() => server.close());
+  const base = root + server.address().port;
+  const user = account("idle_owner", "idle-owner-password");
+  store.add(user);
+  const login = await fetch(base + "/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "idle_owner",
+      password: "idle-owner-password",
+      code: totp(user.seed),
+    }),
+  });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  assert.match(login.headers.get("set-cookie"), /Max-Age=28800/);
+  Date.now = () => start + shift;
+  const view = async (active) =>
+    (
+      await fetch(base + "/admin/state" + (active ? "?active=1" : ""), {
+        headers: { cookie },
+      })
+    ).status;
+  shift = 7 * hour;
+  assert.equal(await view(false), 200); // auto refresh only
+  shift = 7.5 * hour;
+  assert.equal(await view(true), 200); // the person clicked
+  shift = 15 * hour; // past the old 8-hour cap, still active 7.5h ago
+  assert.equal(await view(false), 200);
+  shift = 15.6 * hour; // 8h06m after the last activity
+  assert.equal(await view(false), 401);
+
+  // Worker link: each use keeps the session for another 8 hours.
+  shift = 0;
+  const data = store.read(),
+    c = data.centers[0],
+    link = randomBytes(24).toString("hex");
+  c.workers = [{ id: "w1", name: "근로자", phone: "01000000001", days: {} }];
+  c.workers[0].links = {
+    survey: {
+      digest: sha256(link),
+      session: sha256("worker"),
+      sessionEnd: start + 8 * hour,
+      expires: start + 30 * 24 * hour,
+    },
+  };
+  store.save(data);
+  const request = { link, session: "worker" };
+  shift = 7 * hour;
+  await post("/portal/state", request);
+  shift = 14 * hour;
+  await post("/portal/state", request);
+  shift = 22.1 * hour;
+  await post("/portal/state", request, 400);
+});
