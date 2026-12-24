@@ -167,7 +167,22 @@ function sample() {
         ],
       },
     ];
-    return { id: key(), name, rate, workers, shifts, billing, clients };
+    // A reply a worker texted back to the sending phone.
+    const inbox = index
+      ? []
+      : [
+          {
+            id: key(),
+            sms: "1",
+            device: "demo",
+            worker: workers[2].id,
+            phone: workers[2].phone,
+            text: "내일은 오후에만 가능해요. 오전 근무는 어렵습니다.",
+            at: now - 20 * 60000,
+            received: now - 20 * 60000,
+          },
+        ];
+    return { id: key(), name, rate, workers, shifts, billing, clients, inbox };
   });
   return { centers, links };
 }

@@ -10,6 +10,7 @@ const dispatch = [
   "candidates",
   "standby",
   "importWorkers",
+  "readInbox",
 ];
 const field = ["qr", "checkin", "attend", "absence"];
 const payroll = ["close", "adjust", "paid", "payslip"];
@@ -198,9 +199,19 @@ function operationalView(c, role) {
       ? {
           seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null,
           paused: c.paused,
+          inbox: inboxView(c, false),
         }
       : {}),
   };
+}
+
+// Replies workers texted to the sending phone.
+function inboxView(c, owner) {
+  return (c.inbox || []).map((x) => ({
+    ...pick(x, ["id", "worker", "text", "at", "received", "read"]),
+    name: c.workers.find((w) => w.id === x.worker)?.name || "삭제된 직원",
+    phone: owner ? x.phone : mask(x.phone),
+  }));
 }
 
 export function adminView(data, user) {
@@ -266,6 +277,7 @@ export function adminView(data, user) {
         fingerprint: c.gateway?.fingerprint,
         deviceUntil: c.gateway ? c.deviceUntil : null,
         quota: quota(data.jobs.filter((j) => j.center === c.id)),
+        inbox: inboxView(c, owner),
         workers: c.workers.map((w) => ({
           ...pick(w, [
             "id",

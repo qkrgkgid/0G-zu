@@ -1412,3 +1412,18 @@ details.sms-advanced > summary {
   font-weight: 400;
   color: #5b6b80;
 }
+.inbox-line p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inbox-line.new {
+  background: #f1faf7;
+  border-left: 4px solid #0ca78d;
+  padding-left: 12px;
+}
+.sms-inbox > small {
+  display: block;
+  color: #5b6b80;
+  margin: 8px 0;
+}

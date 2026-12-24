@@ -14,6 +14,16 @@ const formats = {
     })
     .strict(),
   claim: z.object(stamp).strict(),
+  // A text that arrived on the phone, forwarded as-is.
+  inbound: z
+    .object({
+      ...stamp,
+      sms: z.string().regex(/^[0-9]{1,20}$/),
+      from: z.string().max(30),
+      text: z.string().max(1000),
+      at: z.number().int(),
+    })
+    .strict(),
   report: z
     .object({
       ...stamp,
@@ -49,6 +59,38 @@ function validate(key, op, token, payload, signature) {
   }
 }
 
+// "+82 10-1234-5678", "010 1234 5678" → "01012345678"; anything else → "".
+export function mobile(from) {
+  const digits = String(from).replace(/[^0-9]/g, "");
+  const local = digits.startsWith("82") ? "0" + digits.slice(2) : digits;
+  return /^010[0-9]{8}$/.test(local) ? local : "";
+}
+export const inboxDays = 90;
+// Keep a reply only when it comes from someone on this center's list.
+export function receiveText(c, b, now = Date.now()) {
+  const phone = mobile(b.from),
+    w = phone && c.workers.find((w) => w.phone === phone);
+  if (!w) return false;
+  c.inbox ??= [];
+  const device = c.gateway.fingerprint;
+  if (c.inbox.some((x) => x.sms === b.sms && x.device === device)) return true;
+  c.inbox.unshift({
+    id: randomBytes(12).toString("hex"),
+    sms: b.sms,
+    device,
+    worker: w.id,
+    phone,
+    text: b.text,
+    // The phone's clock, unless it is clearly off.
+    at: Math.abs(b.at - now) < 7 * 1440 * minute ? b.at : now,
+    received: now,
+  });
+  c.inbox = c.inbox
+    .filter((x) => x.received > now - inboxDays * 1440 * minute)
+    .slice(0, 2000);
+  return true;
+}
+
 export function disconnect(c) {
   for (const prop of [
     "device",
@@ -67,7 +109,7 @@ export function authenticate(d, op, headers, body, now = Date.now()) {
   if (
     !Object.hasOwn(formats, op) ||
     typeof payload !== "string" ||
-    payload.length > 1024 ||
+    payload.length > (op === "inbound" ? 4096 : 1024) ||
     typeof signature !== "string" ||
     signature.length > 120
   )

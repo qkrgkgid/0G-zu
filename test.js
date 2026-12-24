@@ -1086,7 +1086,9 @@ async function adminFixture(t) {
   const manage = (op, args = {}, status) =>
     post("/admin/" + op, { center, ...args }, status);
 
-  return { store, manage, post, center };
+  // Act as the paired sending phone for /phone/* calls.
+  const useToken = (value) => (token = value);
+  return { store, manage, post, center, useToken };
 }
 
 test("배정 취소 검토, 증감원, 서명 보존과 예비 인력 우선 추천", async (t) => {
@@ -3760,4 +3762,66 @@ test("자동 로그아웃 · 관리자와 근로자 모두 8시간 동안 활동
   await post("/portal/state", request);
   shift = 22.1 * hour;
   await post("/portal/state", request, 400);
+});
+
+test("받은 문자 · 등록된 직원의 답장만 보관하고 확인·파기", async (t) => {
+  const { store, manage, post, useToken } = await adminFixture(t);
+  await manage("worker", {
+    name: "김답장",
+    phone: "01055550001",
+    memo: "",
+    gender: "",
+    age: "",
+    license: "",
+  });
+  const sign = testPhone();
+  const { token } = await post(
+    "/phone/pair",
+    sign("pair", await manage("pair")),
+  );
+  const inbound = (data, status) => {
+    useToken(token);
+    return post("/phone/inbound", sign("inbound", data, token), status).finally(
+      () => useToken(""),
+    );
+  };
+  const text = {
+    sms: "41",
+    from: "+82 10-5555-0001",
+    text: "네 내일 갈게요",
+    at: Date.now(),
+  };
+  assert.equal((await inbound(text)).kept, true);
+  assert.equal((await inbound(text)).kept, true); // same text again: one copy
+  // A stranger, a non-mobile sender and a bad payload.
+  assert.equal(
+    (await inbound({ ...text, sms: "42", from: "01099998888" })).kept,
+    false,
+  );
+  assert.equal(
+    (await inbound({ ...text, sms: "43", from: "1588-0000" })).kept,
+    false,
+  );
+  await inbound({ ...text, sms: "x" }, 400);
+  await inbound({ ...text, sms: "44", text: "가".repeat(1001) }, 400);
+  let c = store.read().centers[0];
+  assert.equal(c.inbox.length, 1);
+  assert.equal(c.inbox[0].phone, "01055550001");
+  assert.equal(c.inbox[0].text, "네 내일 갈게요");
+  assert.ok(!JSON.stringify(c).includes("01099998888"));
+  // Marked read once, by whom.
+  await manage("readInbox", { ids: [c.inbox[0].id] });
+  await manage("readInbox", { ids: [c.inbox[0].id] }, 400);
+  c = store.read().centers[0];
+  assert.equal(c.inbox[0].read.by, "admin");
+  // Older than 90 days: gone at the next request.
+  const data = store.read();
+  data.centers[0].inbox[0].received = Date.now() - 91 * 86400000;
+  store.save(data);
+  await inbound({ ...text, sms: "45", text: "두번째" });
+  c = store.read().centers[0];
+  assert.deepEqual(
+    c.inbox.map((x) => x.text),
+    ["두번째"],
+  );
 });

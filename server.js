@@ -38,7 +38,15 @@ import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
 import { available, reserved, vacancies, willing } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
-import { authenticate, disconnect, issue, report, retryable } from "./phone.js";
+import {
+  authenticate,
+  disconnect,
+  issue,
+  report,
+  retryable,
+  receiveText,
+  inboxDays,
+} from "./phone.js";
 import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
 import { adminView, roleOf, permitted, fieldShift } from "./access.js";
 import express from "express";
@@ -376,6 +384,11 @@ export function service(
       if (!["queued", "sending", "failed"].includes(j.status) || j.until <= now)
         j.body = "";
     }
+    for (const c of d.centers)
+      if (c.inbox)
+        c.inbox = c.inbox.filter(
+          (x) => x.received > now - inboxDays * 1440 * minute,
+        );
     return d;
   }
   function enqueue(
@@ -469,6 +482,11 @@ export function service(
       result.scheduled = jobs.filter(
         (x) => x.status === "queued" && x.sendAt > Date.now(),
       ).length;
+    } else if (op === "inbound") {
+      // Texts from numbers not on this center's list are dropped unread.
+      const kept = receiveText(c, b);
+      audit("phone", kept ? "inbound" : "inbound-ignored", c.id);
+      result = { kept };
     } else {
       if (report(c, get(jobs, b.id), b)) {
         audit("phone", "report-" + b.result, c.id, b.id);
@@ -1558,6 +1576,9 @@ export function service(
           }
         }
         for (const j of d.jobs) if (j.worker === other.id) j.worker = keep.id;
+        for (const x of d.centers)
+          for (const m of x.inbox || [])
+            if (m.worker === other.id) m.worker = keep.id;
         for (const k of ["identity", "eligibility", "payAccount", "profile"])
           if (!keep[k] && other[k]) keep[k] = other[k];
         keep.days = { ...other.days, ...keep.days };
@@ -1846,6 +1867,18 @@ export function service(
             auto: true,
           });
         response.id = shiftId;
+        break;
+      }
+      case "readInbox": {
+        const ids = z.array(z.string().max(64)).min(1).max(200).parse(b.ids);
+        const by = { at: Date.now(), by: req.user.name };
+        let n = 0;
+        for (const x of c.inbox || [])
+          if (ids.includes(x.id) && !x.read) {
+            x.read = by;
+            n++;
+          }
+        check(n > 0, "이미 확인했거나 없는 문자입니다.");
         break;
       }
       case "standby": {

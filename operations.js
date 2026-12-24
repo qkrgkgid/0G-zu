@@ -74,6 +74,7 @@ export function purge(d, c, w, now = Date.now()) {
     if (s.standby) s.standby = s.standby.filter((id) => id !== w.id);
   }
   d.jobs = d.jobs.filter((j) => !linked(j));
+  if (c.inbox) c.inbox = c.inbox.filter((x) => x.worker !== w.id);
   c.workers = c.workers.filter((x) => x.id !== w.id);
 }
 

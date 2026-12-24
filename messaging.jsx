@@ -23,6 +23,59 @@ const tabs = [
   ["all", "전체", () => true],
 ];
 
+// Replies workers texted to the sending phone, unread first.
+function Inbox({ items, unread, run, limit }) {
+  const list = [...unread, ...items.filter((x) => x.read)].slice(0, limit);
+  return (
+    <div className="sms-inbox">
+      <small>
+        근로자가 발송폰으로 보낸 답장입니다. 등록된 직원 번호에서 온 문자만
+        보관하고 90일 뒤 지웁니다. 출근 수락·거절은 문자 링크에서 해야 기록되니,
+        필요하면 근무 배정에서 직접 처리하세요.
+      </small>
+      {unread.length > 1 && (
+        <div className="actions">
+          <button
+            className="ghost"
+            onClick={() =>
+              run("readInbox", { ids: unread.slice(0, 200).map((x) => x.id) })
+            }
+          >
+            모두 확인함 ({unread.length})
+          </button>
+        </div>
+      )}
+      {!list.length && (
+        <p className="empty-note">
+          받은 문자가 없습니다. 발송폰 앱 0.7 이상에서 받은 문자를 넘겨줍니다.
+        </p>
+      )}
+      {list.map((x) => (
+        <div className={"line inbox-line" + (x.read ? "" : " new")} key={x.id}>
+          <div>
+            <strong>
+              {x.name} ({x.phone}) · {when(x.at)}
+            </strong>
+            <p>{x.text}</p>
+            {x.read && (
+              <small>
+                {x.read.by} 확인 · {when(x.read.at)}
+              </small>
+            )}
+          </div>
+          {!x.read && (
+            <div className="actions">
+              <button onClick={() => run("readInbox", { ids: [x.id] })}>
+                확인함
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // The SMS screen answers three questions: is sending working, is anything
 // waiting on me, and what went to whom. Messages themselves are created by
 // the other screens (requests, contracts, surveys, payslips).
@@ -37,7 +90,9 @@ export function MessageCenter({
   dispatch,
   trial,
 }) {
-  const [tab, setTab] = useState("todo"),
+  const inbox = c.inbox || [],
+    unread = inbox.filter((x) => !x.read);
+  const [tab, setTab] = useState(unread.length ? "inbox" : "todo"),
     [limit, setLimit] = useState(30);
   const now = Date.now(),
     owner = data.owner,
@@ -51,7 +106,9 @@ export function MessageCenter({
       ["failed", "unknown"].includes(j.status) &&
       j.created > now - 3 * 86400000,
   );
-  const shown = jobs.filter(tabs.find(([k]) => k === tab)[2]);
+  const shown = jobs.filter(
+    tabs.find(([k]) => k === tab)?.[2] || (() => false),
+  );
   const who = (j) => (j.name || "직원") + " (" + j.phone + ")";
   const since = c.seen
     ? Math.max(0, Math.round((now - c.seen) / 60000)) + "분 전"
@@ -204,7 +261,24 @@ export function MessageCenter({
           {attention.map(row)}
         </div>
       )}
+      {unread.length > 0 && tab !== "inbox" && (
+        <div className="sms-attention">
+          <h3>읽지 않은 답장 {unread.length}건</h3>
+          <small>근로자가 발송폰으로 보낸 문자입니다.</small>
+          <div className="actions">
+            <button onClick={() => setTab("inbox")}>답장 보기</button>
+          </div>
+        </div>
+      )}
       <div className="tabs" role="tablist">
+        <button
+          role="tab"
+          aria-selected={tab === "inbox"}
+          className={tab === "inbox" ? "" : "ghost"}
+          onClick={() => setTab("inbox")}
+        >
+          받은 문자 {unread.length ? "· 새 " + unread.length : inbox.length}
+        </button>
         {tabs.map(([k, title, test]) => (
           <button
             key={k}
@@ -220,13 +294,21 @@ export function MessageCenter({
           </button>
         ))}
       </div>
-      {!shown.length && (
+      {tab === "inbox" && (
+        <Inbox items={inbox} unread={unread} run={run} limit={limit} />
+      )}
+      {tab === "inbox" && inbox.length > limit && (
+        <button className="ghost" onClick={() => setLimit(limit + 30)}>
+          더 보기 ({inbox.length - limit}건 남음)
+        </button>
+      )}
+      {tab !== "inbox" && !shown.length && (
         <p className="empty-note">
           {tab === "todo" ? "보낼 문자가 없습니다." : "문자가 없습니다."}
         </p>
       )}
-      {shown.slice(0, limit).map(row)}
-      {shown.length > limit && (
+      {tab !== "inbox" && shown.slice(0, limit).map(row)}
+      {tab !== "inbox" && shown.length > limit && (
         <button className="ghost" onClick={() => setLimit(limit + 30)}>
           더 보기 ({shown.length - limit}건 남음)
         </button>

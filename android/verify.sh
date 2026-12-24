@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 tools=${TOOLS:-$ANDROID_HOME/build-tools/35.0.0}
-file=${1:-daycenter-v0.6.apk}
+file=${1:-daycenter-v0.7.apk}
 certs=$("$tools/apksigner" verify --verbose --print-certs "$file")
 printf '%s\n' "$certs"
 if [[ $# -ge 2 ]]; then
@@ -15,12 +15,12 @@ if [[ $# -ge 2 ]]; then
 fi
 "$tools/zipalign" -c 4 "$file"
 info=$("$tools/aapt" dump badging "$file")
-grep -Fq "package: name='kr.daycenter.sms' versionCode='6' versionName='0.6'" <<<"$info"
+grep -Fq "package: name='kr.daycenter.sms' versionCode='7' versionName='0.7'" <<<"$info"
 grep -Fq "sdkVersion:'28'" <<<"$info"
 grep -Fq "targetSdkVersion:'35'" <<<"$info"
 grep -Fq "launchable-activity: name='kr.daycenter.sms.Gateway'" <<<"$info"
 permissions=$(grep '^uses-permission' <<<"$info" | LC_ALL=C sort)
-expected=$(printf "%s\n" "uses-permission: name='android.permission.INTERNET'" "uses-permission: name='android.permission.SEND_SMS'")
+expected=$(printf "%s\n" "uses-permission: name='android.permission.INTERNET'" "uses-permission: name='android.permission.READ_SMS'" "uses-permission: name='android.permission.SEND_SMS'")
 test "$permissions" = "$expected"
 tree=$("$tools/aapt" dump xmltree "$file" AndroidManifest.xml)
 for flag in allowBackup usesCleartextTraffic; do

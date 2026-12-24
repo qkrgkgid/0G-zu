@@ -29,10 +29,10 @@ if [[ "$mode" == release ]]; then
   "$tools/apksigner" sign --ks "$DAY_KEYSTORE" --ks-key-alias "$DAY_ALIAS" --out "$dir/signed.apk" "$dir/aligned.apk"
   TOOLS="$tools" bash verify.sh "$dir/signed.apk" "$DAY_CERT_SHA256"
   mkdir -m 700 -- "$DAY_OUTPUT"
-  install -m 600 "$dir/signed.apk" "$DAY_OUTPUT/daycenter-v0.6.apk"
-  (cd "$DAY_OUTPUT" && sha256sum daycenter-v0.6.apk > SHA256SUMS)
+  install -m 600 "$dir/signed.apk" "$DAY_OUTPUT/daycenter-v0.7.apk"
+  (cd "$DAY_OUTPUT" && sha256sum daycenter-v0.7.apk > SHA256SUMS)
 else
   keytool -genkeypair -keystore "$dir/test.jks" -storepass android -alias debug -keyalg RSA -dname CN=Test -validity 365
-  "$tools/apksigner" sign --ks "$dir/test.jks" --ks-pass pass:android --out daycenter-v0.6.apk "$dir/aligned.apk"
+  "$tools/apksigner" sign --ks "$dir/test.jks" --ks-pass pass:android --out daycenter-v0.7.apk "$dir/aligned.apk"
   TOOLS="$tools" bash verify.sh
 fi

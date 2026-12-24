@@ -198,6 +198,16 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
       const queued = mine.filter(
         (j) => j.status === "queued" && !(j.sendAt > now),
       ).length;
+      const replies = (c.inbox || []).filter((x) => !x.read).length;
+      if (replies)
+        add(c, {
+          key: "reply" + c.id,
+          tone: "warn",
+          title: `읽지 않은 답장 ${replies}건`,
+          detail: "근로자가 발송폰으로 보낸 문자입니다.",
+          button: "답장 보기",
+          page: 3,
+        });
       if (failed)
         add(c, {
           key: "sms" + c.id,

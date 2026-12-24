@@ -13,6 +13,8 @@ import android.util.Base64;
 import android.os.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
 import android.widget.*;
 import android.telephony.SmsManager;
 import android.view.WindowManager;
@@ -23,6 +25,8 @@ import java.util.*;
 import java.util.concurrent.*;
 
 // Session credentials stay in memory. No contact list or sent-message history is stored here.
+// Texts that arrive from 010 numbers are forwarded to the server, which keeps only
+// replies from registered workers. Nothing is deleted from the phone's inbox.
 public class Gateway extends Activity {
     EditText host, code;
     Button toggle;
@@ -30,8 +34,11 @@ public class Gateway extends Activity {
     Handler ui = new Handler(Looper.getMainLooper());
     volatile boolean active;
     Thread worker;
-    int sent;
+    int sent, forwarded;
+    long lastInbox = -1, failedInbox = -1;
+    int inboxFailures;
     String origin, token;
+    boolean askedRead;
     static final String ALIAS = "kr.daycenter.sms.v1";
     String fingerprint;
     KeyStore keys;
@@ -99,7 +106,12 @@ public class Gateway extends Activity {
     void startOrStop() {
         if (active) { active=false; toggle.setEnabled(false); return; }
         if (checkSelfPermission("android.permission.SEND_SMS") != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.SEND_SMS"}, 1);
+            requestPermissions(new String[]{"android.permission.SEND_SMS","android.permission.READ_SMS"}, 1);
+            return;
+        }
+        if (checkSelfPermission("android.permission.READ_SMS") != PackageManager.PERMISSION_GRANTED && !askedRead) {
+            askedRead = true;
+            requestPermissions(new String[]{"android.permission.READ_SMS"}, 2);
             return;
         }
         String pin = code.getText().toString();
@@ -133,8 +145,10 @@ public class Gateway extends Activity {
                         }
                         sent++;
                     }
+                    forwardInbox();
                     show("연결됨 · 키 "+fingerprint+"\n앱 발송 처리 "+sent+"건 · 대기 "
-                        +job.optInt("pending")+"건 · 예약 "+job.optInt("scheduled")+"건");
+                        +job.optInt("pending")+"건 · 예약 "+job.optInt("scheduled")+"건"
+                        +(reading() ? "\n받은 문자 전달 "+forwarded+"건" : "\n받은 문자 전달 꺼짐 · 문자 읽기 권한 필요"));
                     Thread.sleep(4000);
                 }
                 show("발송 중지됨");
@@ -153,6 +167,47 @@ public class Gateway extends Activity {
     }
 
     void show(String s) { ui.post(() -> status.setText(s)); }
+
+    boolean reading() {
+        return checkSelfPermission("android.permission.READ_SMS") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // Forward texts that arrived after the app first connected, oldest first,
+    // at most 20 per round. The server ignores duplicates and unknown numbers.
+    void forwardInbox() throws Exception {
+        if (!reading()) return;
+        Uri inbox = Uri.parse("content://sms/inbox");
+        if (lastInbox < 0) {
+            try (Cursor q = getContentResolver().query(inbox, new String[]{"_id"}, null, null, "_id DESC")) {
+                lastInbox = q != null && q.moveToFirst() ? q.getLong(0) : 0;
+            }
+            return;
+        }
+        try (Cursor q = getContentResolver().query(inbox,
+                new String[]{"_id","address","body","date"}, "_id > ?",
+                new String[]{String.valueOf(lastInbox)}, "_id ASC")) {
+            for (int n = 0; q != null && n < 20 && active && q.moveToNext(); n++) {
+                long id = q.getLong(0);
+                String from = q.getString(1) == null ? "" : q.getString(1).replaceAll("[^0-9]", "");
+                if (from.startsWith("82")) from = "0" + from.substring(2);
+                String body = q.getString(2) == null ? "" : q.getString(2);
+                if (body.length() > 1000) body = body.substring(0, 1000);
+                if (from.matches("010[0-9]{8}")) {
+                    try {
+                        post("inbound", new JSONObject().put("sms", String.valueOf(id))
+                            .put("from", from).put("text", body).put("at", q.getLong(3)));
+                        forwarded++;
+                    } catch (IOException error) {
+                        // Try the same text again next round; give up on it after 3 tries.
+                        inboxFailures = failedInbox == id ? inboxFailures + 1 : 1;
+                        failedInbox = id;
+                        if (inboxFailures < 3) return;
+                    }
+                }
+                lastInbox = id;
+            }
+        }
+    }
     protected void onPause() { super.onPause(); if(active) toggle.setEnabled(false); active=false; }
 
     JSONObject post(String path, JSONObject body) throws Exception {
