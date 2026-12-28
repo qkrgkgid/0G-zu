@@ -32,8 +32,14 @@ export function available(w, s) {
   );
 }
 
+// No answer yet for that day. The request itself asks whether the person can
+// come, so only a "no" or other hours keep somebody from being asked.
+export const unanswered = (w, s) => ["", "미정"].includes(w.days[s.date] || "");
+export const askable = (w, s) =>
+  available(w, s) || (unanswered(w, s) && eligible(w, s));
+
 // Why a worker is not a candidate for this shift, in the order a manager
-// would check it. Empty when available() holds.
+// would check it. Empty when askable() holds.
 export function unavailableReason(w, s) {
   const why = restriction(w, s);
   if (why) return why;
@@ -49,7 +55,7 @@ export function unavailableReason(w, s) {
   if (level < (s.criteria?.minimum || 0))
     return "숙련도 부족 (" + s.site + " " + levels[level] + ")";
   const choice = w.days[s.date];
-  if (!choice || choice === "미정") return "희망 일정 미제출";
+  if (unanswered(w, s)) return "";
   if (choice === "불가") return "근무 불가로 응답";
   if (!available(w, s)) return "희망 시간대가 다름 (" + choice + ")";
   return "";

@@ -49,7 +49,7 @@ import {
 } from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
-import { available, reserved, vacancies, willing } from "./staffing.js";
+import { askable, reserved, vacancies, willing } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
 import {
   authenticate,
@@ -2601,7 +2601,7 @@ export function service(
               d.centers.flatMap((x) => x.shifts),
             );
           check(!why, w.name + " · " + why);
-          check(available(w, s), "희망 일정과 배정 요건을 다시 확인하세요.");
+          check(askable(w, s), "희망 일정과 배정 요건을 다시 확인하세요.");
           check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
           busy.add(w.phone);
           const until = Math.min(shiftEnd(s), Date.now() + 120 * minute);
@@ -3323,7 +3323,7 @@ export function service(
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
         if (op === "accept") {
           check(
-            available(w, s),
+            askable(w, s),
             "희망 시간이나 배정 요건이 변경되었습니다. 센터에 문의하세요.",
           );
           const week = minorWeek(

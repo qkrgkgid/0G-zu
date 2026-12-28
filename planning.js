@@ -1,5 +1,5 @@
 import { bounds } from "./onsite.js";
-import { reserved, vacancies, available } from "./staffing.js";
+import { reserved, vacancies, askable, unanswered } from "./staffing.js";
 
 const DAY = 86400000;
 const dateAt = (start, offset) =>
@@ -59,6 +59,7 @@ export function plan(centers, start, now) {
       open,
       ended: to <= now,
       candidates: 0,
+      unanswered: 0,
       shared: 0,
       short: 0,
     };
@@ -67,9 +68,14 @@ export function plan(centers, start, now) {
         s.people.filter((a) => a.status !== "만료").map((a) => a.id),
       );
       for (const w of center.workers) {
-        if (!available(w, s) || assigned.has(w.id)) continue;
+        if (!askable(w, s) || assigned.has(w.id)) continue;
         if (busy.get(w.phone)?.some((x) => from < x.to && x.from < to))
           continue;
+        // May be asked, but nobody knows yet whether they can come.
+        if (unanswered(w, s)) {
+          row.unanswered++;
+          continue;
+        }
         group(potential, w.phone, { row, from, to });
         row.candidates++;
       }

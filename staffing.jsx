@@ -369,8 +369,8 @@ export function Candidates({ c, s, call, run, dispatch }) {
       ))}
       <h3>대체 인력 후보 {list.length}명</h3>
       <small>
-        {requirements(s)} · 희망 시간과 중복 근무 확인 · 예비 순번, 이 직무
-        숙련도, 이 직무 근무 횟수, 재근무 희망 순
+        {requirements(s)} · 희망 시간과 중복 근무 확인 · 예비 순번, 희망일 제출,
+        이 직무 숙련도, 이 직무 근무 횟수, 재근무 희망 순
       </small>
       {max > 0 && list.length > 0 && (
         <p>
@@ -400,7 +400,7 @@ export function Candidates({ c, s, call, run, dispatch }) {
           </button>
         </div>
       )}
-      {list.map(({ id, level, count, minutes, willing }) => {
+      {list.map(({ id, unanswered, level, count, minutes, willing }) => {
         const w = people.get(id);
         if (!w) return null;
         const on = selected.includes(id);
@@ -420,6 +420,7 @@ export function Candidates({ c, s, call, run, dispatch }) {
               {w.name} · {w.phone.slice(-4)}
               <small>
                 {[
+                  unanswered && "희망일 미제출",
                   (count > 0 || level > 0) &&
                     jobText({ job: s.site, count, minutes, level }),
                   willing && "재근무 희망",

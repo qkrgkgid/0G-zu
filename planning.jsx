@@ -183,7 +183,10 @@ export function Planner({ data, date, pick, review, details }) {
               {r.open > 0 && (
                 <div className="pool">
                   <Users size={15} />
-                  후보 {r.candidates}명 {r.short > 0 && <b>{r.short}명 부족</b>}
+                  후보 {r.candidates}명{" "}
+                  {r.unanswered > 0 &&
+                    "· 희망일 미제출 " + r.unanswered + "명 "}
+                  {r.short > 0 && <b>{r.short}명 부족</b>}
                 </div>
               )}
               {r.shared > 0 && (
@@ -209,7 +212,8 @@ export function Planner({ data, date, pick, review, details }) {
         ))}
         <small className="legend">
           희망 시간과 다른 센터의 확정·응답 대기 근무를 확인합니다. 후보 부족은
-          근무조별 빈자리와 후보 수의 차이입니다. 여러 조에 후보로 표시된
+          근무조별 빈자리와 희망일을 낸 후보 수의 차이입니다. 희망일을 내지 않은
+          직원에게도 출근 요청을 보낼 수 있습니다. 여러 조에 후보로 표시된
           연락처는 한 곳에 요청하면 겹치는 조에서 제외됩니다.
         </small>
       </section>

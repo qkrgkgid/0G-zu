@@ -1,5 +1,10 @@
 import { experience, jobKey, levelFor } from "./skills.js";
-import { reserved, available, unavailableReason } from "./staffing.js";
+import {
+  reserved,
+  askable,
+  unanswered,
+  unavailableReason,
+} from "./staffing.js";
 
 // Include the decision inputs, not the employee profile or the full contract.
 export function rosterVersion(s) {
@@ -60,13 +65,11 @@ export function ranked(c, s, busy, extra = () => "") {
   return c.workers
     .filter(
       (w) =>
-        !current.has(w.id) &&
-        available(w, s) &&
-        !busy.has(w.phone) &&
-        !extra(w),
+        !current.has(w.id) && askable(w, s) && !busy.has(w.phone) && !extra(w),
     )
     .map((w) => ({
       id: w.id,
+      unanswered: unanswered(w, s),
       level: levelFor(w, s.site),
       count: done.get(w.id)?.get(key)?.count || 0,
       minutes: done.get(w.id)?.get(key)?.minutes || 0,
@@ -76,6 +79,7 @@ export function ranked(c, s, busy, extra = () => "") {
     .sort(
       (a, b) =>
         (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
+        Number(a.unanswered) - Number(b.unanswered) ||
         standing(b) - standing(a) ||
         b.count - a.count ||
         Number(b.willing) - Number(a.willing),
