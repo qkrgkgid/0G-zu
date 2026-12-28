@@ -2897,7 +2897,8 @@ function Admin() {
           {modal.kind === "인사카드" &&
             (data.owner || data.role === "manager") && (
               <PersonnelCard
-                manageBank={data.owner && !trial}
+                manageBank={!trial}
+                owner={data.owner}
                 reveal={async (worker, password) =>
                   (
                     await call("admin/revealResident", {
@@ -3262,7 +3263,8 @@ function Admin() {
             <Bulk
               center={c}
               people={modal.kind === "직원 엑셀"}
-              owner={data.owner && !trial}
+              owner={data.owner}
+              secrets={(data.owner || data.role === "manager") && !trial}
               card={data.owner || data.role === "manager"}
               call={call}
               run={run}
@@ -3300,9 +3302,10 @@ function Admin() {
               <small>
                 메모에는 주민등록번호나 계좌번호를 적지 마세요.
                 {w &&
-                  data.owner &&
+                  (data.owner || data.role === "manager") &&
                   " 두 정보는 인사카드의 기본정보에서 바꿉니다."}
-                {!data.owner && " 두 정보는 총괄 관리자가 따로 등록합니다."}
+                {dispatch &&
+                  " 두 정보는 총괄 관리자나 센터장이 따로 등록합니다."}
               </small>
               <Field name="name" title="이름" value={w?.name} />
               {(!w || data.owner) && (
@@ -3321,7 +3324,7 @@ function Admin() {
                   인사카드에서 대면 재확인을 기록하세요.
                 </label>
               )}
-              {!w && data.owner && !trial && (
+              {!w && (data.owner || data.role === "manager") && !trial && (
                 <fieldset className="private-fields">
                   <legend>급여·신고 정보 (나중에 입력해도 됩니다)</legend>
                   <Field

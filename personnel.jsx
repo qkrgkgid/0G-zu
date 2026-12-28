@@ -24,7 +24,7 @@ export function identityLabel(w) {
 const stamp = (at) =>
   new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
 
-function BankPanel({ w, run, Form, Field }) {
+function BankPanel({ w, run, owner, Form, Field }) {
   const [mode, change] = useState("");
   const account = w.payAccount,
     remove = mode === "remove";
@@ -44,10 +44,15 @@ function BankPanel({ w, run, Form, Field }) {
       )}
       {!mode ? (
         <div className="actions">
-          <button type="button" onClick={() => change("save")}>
-            {account ? "계좌 변경" : "급여 계좌 등록"}
-          </button>
-          {account && (
+          {(owner || !account || account.disabled) && (
+            <button type="button" onClick={() => change("save")}>
+              {account ? "계좌 변경" : "급여 계좌 등록"}
+            </button>
+          )}
+          {!owner && account && !account.disabled && (
+            <small>변경과 삭제는 총괄 관리자가 합니다.</small>
+          )}
+          {owner && account && (
             <button
               type="button"
               className="ghost"
@@ -127,7 +132,7 @@ function BankPanel({ w, run, Form, Field }) {
                 : "직원 본인에게 예금주와 계좌번호를 확인했습니다."}
             </label>
             <Field
-              title="총괄 관리자 비밀번호"
+              title="내 로그인 비밀번호"
               name="password"
               type="password"
               autoComplete="current-password"
@@ -144,7 +149,7 @@ function BankPanel({ w, run, Form, Field }) {
 
 // Needed only for tax and social insurance reports. Shown masked; the whole
 // number appears after the owner's password and every look is recorded.
-function ResidentPanel({ w, run, reveal, Form, Field }) {
+function ResidentPanel({ w, run, reveal, owner, Form, Field }) {
   const [mode, change] = useState("");
   const [number, show] = useState("");
   const labels = {
@@ -162,14 +167,19 @@ function ResidentPanel({ w, run, reveal, Form, Field }) {
       <p>{number || w.resident || "미등록 · 세금·보험 신고에 필요합니다."}</p>
       {!mode ? (
         <div className="actions">
-          <button
-            type="button"
-            className={w.resident ? "ghost" : ""}
-            onClick={() => start("save")}
-          >
-            {w.resident ? "번호 변경" : "주민등록번호 등록"}
-          </button>
-          {w.resident && (
+          {(owner || !w.resident) && (
+            <button
+              type="button"
+              className={w.resident ? "ghost" : ""}
+              onClick={() => start("save")}
+            >
+              {w.resident ? "번호 변경" : "주민등록번호 등록"}
+            </button>
+          )}
+          {!owner && w.resident && (
+            <small>변경, 삭제, 전체 보기는 총괄 관리자가 합니다.</small>
+          )}
+          {owner && w.resident && (
             <>
               <button
                 type="button"
@@ -233,7 +243,7 @@ function ResidentPanel({ w, run, reveal, Form, Field }) {
             )}
             {mode === "view" && <small>열람 기록이 남습니다.</small>}
             <Field
-              title="총괄 관리자 비밀번호"
+              title="내 로그인 비밀번호"
               name="password"
               type="password"
               autoComplete="current-password"
@@ -369,6 +379,7 @@ function EligibilityPanel({ w, run, Form, Field }) {
 
 export function PersonnelCard({
   manageBank,
+  owner,
   reveal,
   Form,
   Field,
@@ -501,8 +512,15 @@ export function PersonnelCard({
           </div>
           {manageBank && (
             <>
-              <BankPanel w={w} run={run} Form={Form} Field={Field} />
+              <BankPanel
+                owner={owner}
+                w={w}
+                run={run}
+                Form={Form}
+                Field={Field}
+              />
               <ResidentPanel
+                owner={owner}
                 w={w}
                 run={run}
                 reveal={reveal}
@@ -660,6 +678,7 @@ export function PersonnelCard({
           {manageBank && (
             <BankPanel
               key={w.revision || 0}
+              owner={owner}
               w={w}
               run={run}
               Form={Form}

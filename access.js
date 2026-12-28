@@ -30,6 +30,9 @@ const manager = [
   "inspect",
   "verifyIdentity",
   "eligibility",
+  // Managers may fill these in; replacing or reading them stays with the owner.
+  "saveBank",
+  "saveResident",
   "criteria",
   "rate",
   "shift",
@@ -66,9 +69,7 @@ const permissions = {
     "contractZip",
     "saveTemplate",
     "saveForm",
-    "saveBank",
     "removeBank",
-    "saveResident",
     "removeResident",
     "revealResident",
     "removeForm",
@@ -302,11 +303,11 @@ export function adminView(data, user) {
             ...(owner ? ["retainUntil"] : []),
             "gender",
           ]),
-          ...(owner && w.resident ? { resident: w.resident.shown } : {}),
-          ...(owner && w.payAccount
+          ...(w.resident ? { resident: w.resident.shown } : {}),
+          ...(w.payAccount
             ? {
                 payAccount: pick(w.payAccount, [
-                  "id",
+                  ...(owner ? ["id"] : []),
                   "bank",
                   "last",
                   "disabled",

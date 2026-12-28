@@ -2,15 +2,16 @@ import { day } from "./domain.js";
 import { levels, wishes } from "./suitability.js";
 
 // Columns of the staff workbook, in order. Name and phone are the key; every
-// other cell may stay blank. `owner` columns need the owner, `card` columns
+// other cell may stay blank. `secret` columns need the
+// right to register accounts, `card` columns
 // need the right to edit personnel cards.
 export const columns = {
   name: { label: "이름", required: true },
   phone: { label: "연락처", required: true },
-  resident: { label: "주민등록번호", owner: true, width: 20 },
-  bank: { label: "은행", owner: true, width: 14 },
-  account: { label: "계좌번호", owner: true },
-  holder: { label: "예금주", owner: true, width: 14 },
+  resident: { label: "주민등록번호", secret: true, width: 20 },
+  bank: { label: "은행", secret: true, width: 14 },
+  account: { label: "계좌번호", secret: true },
+  holder: { label: "예금주", secret: true, width: 14 },
   license: { label: "자격증", width: 34 },
   memo: { label: "메모", width: 28 },
   age: { label: "나이", width: 8 },
@@ -22,10 +23,10 @@ export const columns = {
   skill: { label: "숙련도", card: true, width: 10, list: levels },
   preference: { label: "근무 희망", card: true, width: 10, list: wishes },
 };
-export const workerColumns = (owner, card) =>
+export const workerColumns = (secrets, card) =>
   Object.fromEntries(
     Object.entries(columns).filter(
-      ([, x]) => (owner || !x.owner) && (card || !x.card),
+      ([, x]) => (secrets || !x.secret) && (card || !x.card),
     ),
   );
 
@@ -33,7 +34,7 @@ export const guide = [
   ["이름 · 연락처", "필수. 나머지 칸은 비워 둘 수 있습니다."],
   [
     "이미 등록된 직원",
-    "이름과 연락처가 같으면 적은 칸만 바뀝니다. 빈 칸은 기존 내용을 그대로 둡니다.",
+    "이름과 연락처가 같으면 적은 칸만 바뀝니다. 빈 칸은 기존 내용을 그대로 둡니다. 등록된 주민등록번호와 계좌는 총괄 관리자만 바꿀 수 있습니다.",
   ],
   [
     "주민등록번호",

@@ -54,12 +54,12 @@ function workbook(columns, options) {
   });
 }
 
-export function Bulk({ center, people, call, run, owner, card }) {
+export function Bulk({ center, people, call, run, owner, secrets, card }) {
   const [preview, set] = useState(null),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
   const rate = preview?.rate || center.rate;
-  const fields = people ? workerColumns(owner, card) : shifts,
+  const fields = people ? workerColumns(secrets, card) : shifts,
     op = people ? "importWorkers" : "importShifts";
   async function load(file, fill) {
     lock(true);
@@ -119,8 +119,8 @@ export function Bulk({ center, people, call, run, owner, card }) {
           이름과 연락처만 필수입니다. 이미 등록된 직원은 적은 칸만 바뀌고 빈
           칸은 그대로 둡니다.
           {card && " 칸별 작성법은 양식의 '작성 안내' 시트에 있습니다."}
-          {!owner &&
-            " 주민등록번호와 급여 계좌는 총괄 관리자만 등록할 수 있습니다."}
+          {!card &&
+            " 주민등록번호와 급여 계좌는 총괄 관리자와 센터장만 등록할 수 있습니다."}
         </p>
       ) : (
         <>
@@ -218,8 +218,8 @@ export function Bulk({ center, people, call, run, owner, card }) {
               </label>
               {preview.secret && (
                 <label>
-                  이미 등록된 직원의 주민등록번호나 계좌가 바뀝니다 · 총괄
-                  관리자 비밀번호
+                  이미 등록된 직원의 주민등록번호나 계좌가 바뀝니다 · 내 로그인
+                  비밀번호
                   <input
                     type="password"
                     name="password"

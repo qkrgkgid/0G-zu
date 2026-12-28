@@ -659,7 +659,13 @@ export function service(
       res.status(403).json({ error: "재인증에 실패했습니다." });
       return false;
     }
+    const mayReplace = (held) =>
+      check(
+        !held || permitted(req.user, "removeBank", c.id),
+        "이미 등록된 급여 계좌나 주민등록번호는 총괄 관리자만 바꿀 수 있습니다.",
+      );
     function setBank(w, value) {
+      mayReplace(w.payAccount && !w.payAccount.disabled);
       check(
         !needsIdentityCheck(w),
         "성명·연락처 변경 후 인사카드에서 대면 재확인을 먼저 기록하세요.",
@@ -682,6 +688,7 @@ export function service(
     }
     let numbers;
     function setResident(w, info) {
+      mayReplace(w.resident);
       numbers ??= new Map(
         d.workers
           .filter((x) => x.resident)
@@ -1712,7 +1719,7 @@ export function service(
         const secret = !!(extra.resident || extra.bank);
         check(
           !secret || permitted(req.user, "saveBank", c.id),
-          "주민등록번호와 급여 계좌는 총괄 관리자만 등록할 수 있습니다.",
+          "주민등록번호와 급여 계좌는 총괄 관리자와 센터장만 등록할 수 있습니다.",
         );
         if (known) {
           response.skipped = secret;

@@ -617,6 +617,7 @@ try {
   await click(card, "급여 지급");
   assert.equal(await card.getByLabel("근무월").inputValue(), day().slice(0, 7));
   await card.getByText(/230,000원 · 지급 완료/).waitFor();
+  await card.getByRole("button", { name: "계좌 변경" }).waitFor();
   assert.ok(await card.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await click(card, "닫기");
   await button("직원 엑셀");

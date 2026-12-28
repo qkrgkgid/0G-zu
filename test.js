@@ -3183,9 +3183,12 @@ test("급여 계좌는 총괄 재인증 후 저장하고 이체 시 변경과 �
   assert.equal(shown.cipher, undefined);
   for (const role of ["manager", "dispatch", "field", "payroll"]) {
     const user = { role, center };
-    for (const op of ["saveBank", "removeBank"])
-      assert.equal(permitted(user, op, center), false);
-    assert.ok(!JSON.stringify(adminView(state, user)).includes("payAccount"));
+    const manager = role === "manager";
+    assert.equal(permitted(user, "saveBank", center), manager);
+    assert.equal(permitted(user, "removeBank", center), false);
+    const seen = JSON.stringify(adminView(state, user));
+    assert.equal(seen.includes("payAccount"), manager);
+    assert.ok(!seen.includes(shown.id) && !seen.includes("cipher"));
   }
   assert.ok(!JSON.stringify([state, owner, store.logs()]).includes(account));
   const shifts = [
@@ -4053,11 +4056,13 @@ test("직원 엑셀로 전체 정보를 등록하고 기존 직원은 재인증 
     assert.ok(!text.includes(secret));
   for (const role of ["manager", "dispatch", "field", "payroll"]) {
     const user = { role, center };
-    for (const op of ["saveResident", "removeResident", "revealResident"])
+    const manager = role === "manager";
+    assert.equal(permitted(user, "saveResident", center), manager);
+    for (const op of ["removeResident", "revealResident"])
       assert.equal(permitted(user, op, center), false);
-    assert.ok(
-      !JSON.stringify(adminView(store.read(), user)).includes("900101"),
-    );
+    const seen = JSON.stringify(adminView(store.read(), user));
+    assert.equal(seen.includes("900101-6******"), manager);
+    assert.ok(!seen.includes("234567") && !seen.includes("cipher"));
   }
 
   // Re-uploading the same row changes nothing; blanks keep what is stored.
@@ -4156,4 +4161,79 @@ test("직원 엑셀로 전체 정보를 등록하고 기존 직원은 재인증 
   assert.equal(kept.id, "copy");
   assert.equal(store.openResident(kept), "9001012234567");
   assert.equal(store.openBank(other, kept).account, account);
+});
+
+test("센터장은 비어 있는 주민등록번호와 계좌만 등록하고 변경·열람은 총괄이 한다", async (t) => {
+  const { store, manage, center, post } = await adminFixture(t);
+  const password = "manager-password";
+  const boss = account("boss", password, center, "manager");
+  const helper = account("helper", password, center, "dispatch");
+  store.add(boss);
+  store.add(helper);
+  const base = { memo: "", age: "", gender: "", license: "" };
+  await manage("worker", { ...base, name: "가나다", phone: "01000000001" });
+  const w = () => store.read().centers[0].workers[0];
+  await post("/login", { name: "boss", password, code: totp(boss.seed) });
+  const args = () => ({
+    worker: w().id,
+    revision: w().revision || 0,
+    confirmed: true,
+    password,
+  });
+  const bank = {
+    bank: "가상은행",
+    holder: "가나다",
+    account: "0012345678",
+    repeat: "0012345678",
+  };
+  const number = "9001011234567";
+  await manage(
+    "saveBank",
+    { ...args(), ...bank, password: "test-password-only" },
+    403,
+  );
+  await manage("saveBank", { ...args(), ...bank });
+  await manage("saveResident", { ...args(), resident: number });
+  const saved = JSON.stringify(w());
+  await manage("saveBank", { ...args(), ...bank }, 400);
+  await manage("saveResident", { ...args(), resident: "9001012234567" }, 400);
+  for (const op of ["revealResident", "removeResident", "removeBank"])
+    await manage(op, args(), 403);
+  const row = {
+    name: "가나다",
+    phone: "01000000001",
+    bank: "가상은행",
+    account: "999999",
+  };
+  const refused = await manage("importWorkers", { rows: [row] });
+  assert.match(refused.errors[0].message, /총괄 관리자만 바꿀/);
+  assert.equal(JSON.stringify(w()), saved);
+  const rows = [
+    {
+      name: "라마바",
+      phone: "01000000002",
+      resident: "9001012234567",
+      bank: "가상은행",
+      account: "123456",
+    },
+  ];
+  const preview = await manage("importWorkers", { rows });
+  assert.deepEqual(preview.errors, []);
+  await manage("importWorkers", {
+    rows,
+    commit: preview.digest,
+    approved: true,
+  });
+  assert.equal(store.read().centers[0].workers[1].payAccount.last, "3456");
+
+  await post("/login", { name: "helper", password, code: totp(helper.seed) });
+  const denied = await manage("importWorkers", {
+    rows: [{ ...rows[0], phone: "01000000003" }],
+  });
+  assert.match(denied.errors[0].message, /이 계정으로/);
+  await manage(
+    "worker",
+    { ...base, name: "사아자", phone: "01000000004", resident: number },
+    400,
+  );
 });
