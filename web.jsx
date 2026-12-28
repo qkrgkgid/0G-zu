@@ -3654,7 +3654,7 @@ function Admin() {
 function NextStep({ a, proposal, correction }) {
   const step =
     a.status === "요청"
-      ? "아래 계약서를 끝까지 읽고, 맨 아래에서 출근 수락 또는 거절을 눌러 주세요."
+      ? "근무 조건을 확인하고, 맨 아래에서 출근 여부를 눌러 주세요."
       : a.status !== "확정" || a.closed
         ? ""
         : correction
@@ -3727,11 +3727,61 @@ function Brief({ brief, status }) {
   );
 }
 
+// One tap answers the request. Declining ends it, so that one asks first.
+function Answer({ submit }) {
+  const [busy, lock] = state(false);
+  const send = async (op) => {
+    lock(true);
+    try {
+      await submit(op);
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      lock(false);
+    }
+  };
+  return (
+    <div className="portal-answer">
+      <small>먼저 수락한 순서로 확정됩니다. 정원이 차면 마감됩니다.</small>
+      <div className="actions">
+        <button disabled={busy} onClick={() => send("accept")}>
+          출근할게요
+        </button>
+        <button
+          disabled={busy}
+          className="ghost"
+          onClick={() =>
+            confirm("이 근무는 어렵다고 답할까요?") && send("decline")
+          }
+        >
+          이번엔 어려워요
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Portal() {
   const [session, auth] = state(""),
     [info, update] = state(),
+    [ask, glance] = state(),
+    [closed, close] = state(""),
     [sent, mark] = state(false);
   const link = location.hash.slice(1);
+  // Before the phone check: what the text asked, and whether it is still open.
+  const peek = () =>
+    call("portal/peek", { link })
+      .then((r) => {
+        glance(r);
+        close("");
+      })
+      .catch((e) => close(e.message));
+  effect(() => {
+    if (session) return;
+    peek();
+    window.addEventListener("focus", peek);
+    return () => window.removeEventListener("focus", peek);
+  }, [session]);
   effect(() => {
     if (!session) return;
     const reload = () =>
@@ -3786,8 +3836,61 @@ function Portal() {
   return (
     <main className="narrow">
       <Brand />
-      {!info ? (
+      {!info && closed ? (
+        <section role="status">
+          <h2>안내</h2>
+          <p>{closed}</p>
+          <button className="ghost" onClick={peek}>
+            다시 확인
+          </button>
+        </section>
+      ) : !info && !ask ? (
+        <p role="status">불러오는 중…</p>
+      ) : !info && ask.status === "거절" ? (
+        <section role="status">
+          <h2>답변을 보냈습니다</h2>
+          <p>
+            이번 근무는 어렵다고 센터에 전했습니다. 마음이 바뀌면 센터에
+            연락하세요.
+          </p>
+        </section>
+      ) : !info && ask.status === "요청" ? (
         <section>
+          <h2>
+            {ask.center} · {ask.name}님
+          </h2>
+          <h3>이날 출근할 수 있나요?</h3>
+          <Brief brief={ask.brief} status={ask.status} />
+          <Answer
+            submit={async (op) => {
+              try {
+                glance(await call("portal/" + op, { link, shift: ask.shift }));
+              } catch (e) {
+                await peek();
+                throw e;
+              }
+            }}
+          />
+          <details>
+            <summary>전체 근무 조건 보기</summary>
+            <pre>{ask.text}</pre>
+          </details>
+          <small>
+            계약서 서명은 출근이 확정된 뒤 휴대폰 인증을 하고 합니다.
+          </small>
+        </section>
+      ) : !info ? (
+        <section>
+          {ask.status === "확정" && (
+            <>
+              <h2>
+                {ask.center} · {ask.name}님
+              </h2>
+              <h3>출근이 확정되었습니다</h3>
+              <Brief brief={ask.brief} status={ask.status} />
+              <p>계약서 서명과 출퇴근 기록은 휴대폰 인증 후 할 수 있습니다.</p>
+            </>
+          )}
           <h2>휴대폰 인증</h2>
           <p>
             {trial
@@ -3898,31 +4001,7 @@ function Portal() {
                     <pre>{text}</pre>
                   ))}
                 {a.status === "요청" && (
-                  <div className="actions portal-answer">
-                    <small>
-                      먼저 수락한 순서로 확정됩니다. 정원이 차면 마감됩니다.
-                    </small>
-                    <button
-                      onClick={() =>
-                        act("accept", { shift: id }).catch((e) =>
-                          alert(e.message),
-                        )
-                      }
-                    >
-                      출근 수락
-                    </button>
-                    <button
-                      className="ghost"
-                      onClick={() =>
-                        confirm("이 근무 요청을 거절할까요?") &&
-                        act("decline", { shift: id }).catch((e) =>
-                          alert(e.message),
-                        )
-                      }
-                    >
-                      거절
-                    </button>
-                  </div>
+                  <Answer submit={(op) => act(op, { shift: id })} />
                 )}
                 {correction ? (
                   <div className="correction-note">

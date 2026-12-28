@@ -3038,6 +3038,21 @@ export function service(
       ),
     };
   }
+  // At-a-glance card above the full contract.
+  function briefOf(s) {
+    let total = null;
+    try {
+      total = pay(s, s).total;
+    } catch {}
+    return {
+      date: s.date,
+      start: s.start,
+      end: s.end,
+      site: s.site,
+      operator: s.operator || "",
+      total,
+    };
+  }
   const rendering = new Set();
   app.post("/portal/:op", (req, res) => portal(req, res));
   async function portal(req, res, rendered) {
@@ -3079,6 +3094,29 @@ export function service(
         "종료된 근무 요청입니다.",
       );
     }
+    // Whether somebody can come is asked and answered with the personal link
+    // alone. It shows no more than the text itself plus the shift's general
+    // terms; the contract, records and pay stay behind the phone check.
+    const glance = () => {
+      if (scope === "survey") return { center: c.name, survey: true };
+      const s = get(c.shifts, scope),
+        a = get(s.people, w.id),
+        status = a.absent ? "결근" : a.status;
+      return {
+        center: c.name,
+        name: w.name[0] + "○".repeat(Math.max(1, w.name.length - 1)),
+        shift: s.id,
+        status,
+        brief: status === "취소" ? undefined : briefOf(s),
+        text: status === "요청" ? terms(s) : undefined,
+      };
+    };
+    if (op === "peek") {
+      limit("peek" + digest, 30);
+      return res.json(glance());
+    }
+    const direct = !b.session && ["accept", "decline"].includes(op);
+    if (direct) limit("answer" + digest, 10);
     if (op === "otp") {
       check(
         c.gateway &&
@@ -3134,13 +3172,14 @@ export function service(
       return res.json({ session });
     }
     check(
-      access.session === hash(String(b.session)) &&
-        access.sessionEnd > Date.now(),
+      direct ||
+        (access.session === hash(String(b.session)) &&
+          access.sessionEnd > Date.now()),
       "다시 인증해 주세요.",
     );
     // Every use of the link by the worker keeps the session alive
     // (stored at most once a minute).
-    if (access.sessionEnd < Date.now() + idleLimit - minute) {
+    if (!direct && access.sessionEnd < Date.now() + idleLimit - minute) {
       access.sessionEnd = Date.now() + idleLimit;
       save(d);
     }
@@ -3370,7 +3409,11 @@ export function service(
             s,
             d.centers.flatMap((x) => x.shifts),
           );
-          check(!week, week + " · 센터에 문의하세요.");
+          check(
+            !week,
+            (direct ? "배정 요건을 확인해야 합니다" : week) +
+              " · 센터에 문의하세요.",
+          );
         }
         for (const j of d.jobs) {
           if (
@@ -3386,6 +3429,7 @@ export function service(
           }
         }
         a.status = op === "accept" ? "확정" : "거절";
+        a.answered = { at: Date.now(), verified: !direct };
         if (op === "accept")
           enqueue(
             d,
@@ -3417,6 +3461,7 @@ export function service(
       audit(w.id, op, c.id, scope);
       save(d);
     }
+    if (direct) return res.json(glance());
     res.json({
       name: w.name,
       center: c.name,
@@ -3436,21 +3481,9 @@ export function service(
             status === "확정" && !a.absent && (!contract || a.change)
               ? draft(s, a)
               : undefined;
-          let total = null;
-          try {
-            total = pay(s, s).total;
-          } catch {}
           return {
             id: s.id,
-            // At-a-glance card above the full contract.
-            brief: {
-              date: s.date,
-              start: s.start,
-              end: s.end,
-              site: s.site,
-              operator: s.operator || "",
-              total,
-            },
+            brief: briefOf(s),
             text:
               proposal?.text ||
               contract?.text ||

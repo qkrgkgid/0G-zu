@@ -311,11 +311,13 @@ try {
   await button("출근 요청");
   const invitation = await phone("claim");
   await mobile.goto(base + "/#" + invitation.body.split("#")[1]);
+  await click(mobile, "출근할게요");
+  await mobile.getByText("출근이 확정되었습니다").waitFor();
+  assert.match((await phone("claim")).body, /출근 확정/);
   await click(mobile, "인증번호 받기");
   await mobile.locator("[name=code]").waitFor();
   await fill(mobile, { code: (await phone("claim")).body.match(/\d{6}/)[0] });
   await click(mobile, "인증하기");
-  await click(mobile, "출근 수락");
   const sheet = mobile.locator(".contract-sheet");
   for (const value of [
     "금요일 지급",

@@ -4997,3 +4997,73 @@ test("빈자리보다 많이 요청하고 먼저 수락한 순서로 확정한 �
     f: "만료",
   });
 });
+
+test("출근 여부는 인증 없이 답하고 계약과 기록은 인증 뒤에만 연다", async (t) => {
+  const { store, manage, post } = await adminFixture(t);
+  await manage("shift", { ...sampleShift, date: day(1), count: 1 });
+  let d = store.read();
+  const s = d.centers[0].shifts[0];
+  const ids = ["a", "b", "c"];
+  d.centers[0].workers = ids.map((id, i) => ({
+    id,
+    name: "가상인" + id,
+    phone: "0100000000" + i,
+    days: {},
+  }));
+  store.save(d);
+  await manage("invite", { shift: s.id, workers: ids });
+  const links = Object.fromEntries(
+    store.read().centers[0].workers.map((w) => [
+      w.id,
+      store
+        .read()
+        .jobs.find((j) => j.phone === w.phone)
+        .body.split("/#")
+        .at(-1),
+    ]),
+  );
+  const act = (id, op, status, more) =>
+    post("/portal/" + op, { link: links[id], shift: s.id, ...more }, status);
+  const entry = (id) =>
+    store.read().centers[0].shifts[0].people.find((a) => a.id === id);
+
+  // The glance hides the full name and changes nothing.
+  const view = await act("a", "peek");
+  assert.equal(view.status, "요청");
+  assert.equal(view.name, "가○○○");
+  assert.equal(view.brief.date, s.date);
+  assert.ok(!JSON.stringify(view).includes("가상인a"));
+  assert.equal(entry("a").status, "요청");
+  // Only the answer skips the phone check.
+  for (const op of [
+    "state",
+    "sign",
+    "withdraw",
+    "punch",
+    "requestTime",
+    "receive",
+    "document",
+  ])
+    await act("a", op, 400);
+  await act("a", "accept", 400, { session: "wrong" });
+  await act("a", "accept", 400, { shift: "other" });
+  assert.equal(entry("a").status, "요청");
+
+  assert.equal((await act("b", "decline")).status, "거절");
+  await act("b", "accept", 400);
+  const done = await act("a", "accept");
+  assert.equal(done.status, "확정");
+  assert.equal(done.text, undefined);
+  assert.equal(entry("a").answered.verified, false);
+  assert.equal((await act("a", "peek")).status, "확정");
+  await act("a", "accept", 400);
+  await act("a", "decline", 400);
+  await act("a", "state", 400);
+  assert.match((await act("c", "peek", 400)).error, /정원이 모두 차서/);
+  assert.match((await act("c", "accept", 400)).error, /정원이 모두 차서/);
+
+  // The answer opens no session; the contract still needs the code.
+  const access = store.read().centers[0].workers[0].links[s.id];
+  assert.equal(access.session, undefined);
+  assert.equal(access.verified, undefined);
+});

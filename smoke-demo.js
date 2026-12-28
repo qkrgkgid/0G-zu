@@ -112,14 +112,15 @@ try {
     .filter({ hasText: "내일 출근 요청" })
     .getByRole("link")
     .click();
+  await page.getByText("이날 출근할 수 있나요?").waitFor();
+  await page.locator(".brief").getByText("예상 일당").waitFor();
+  await button("출근할게요");
+  await page.getByText("출근이 확정되었습니다").waitFor();
   await button("인증번호 받기");
   const pin = await page.locator(".trial-pin b").innerText();
   await page.locator("input[name=code]").fill(pin);
   await button("인증하기");
   await page.getByText("한강 물류센터 · 김일터님").waitFor();
-  await page.getByText(/출근 수락 또는 거절/).waitFor();
-  await page.locator(".brief").getByText("예상 일당").waitFor();
-  await button("출근 수락");
   await page.getByText("근무 안내 · 출근 확정").waitFor();
   await page.getByText(/맨 아래에서 전자서명/).waitFor();
   await page.getByText("개인정보 처리 안내").waitFor();
