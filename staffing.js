@@ -32,14 +32,20 @@ export function available(w, s) {
   );
 }
 
-// No answer yet for that day. The request itself asks whether the person can
-// come, so only a "no" or other hours keep somebody from being asked.
-export const unanswered = (w, s) => ["", "미정"].includes(w.days[s.date] || "");
-export const askable = (w, s) =>
-  available(w, s) || (unanswered(w, s) && eligible(w, s));
+// What the person said about that day. The request itself asks whether they
+// can come and plans change, so no answer rules anybody out: it only decides
+// who is recommended. tier 0 said yes, 1 has not answered, 2 said otherwise.
+export function answerOf(w, s) {
+  const choice = w.days[s.date] || "미정";
+  if (choice === "미정") return { tier: 1, answer: "희망일 미제출" };
+  if (choice === "불가") return { tier: 2, answer: "불가로 답함" };
+  if (!available(w, s))
+    return { tier: 2, answer: choice + "만 가능하다고 답함" };
+  return { tier: 0, answer: "" };
+}
 
-// Why a worker is not a candidate for this shift, in the order a manager
-// would check it. Empty when askable() holds.
+// Why a worker cannot be asked for this shift at all, in the order a manager
+// would check it. Empty when eligible() holds.
 export function unavailableReason(w, s) {
   const why = restriction(w, s);
   if (why) return why;
@@ -54,10 +60,6 @@ export function unavailableReason(w, s) {
   const level = levelFor(w, s.site);
   if (level < (s.criteria?.minimum || 0))
     return "숙련도 부족 (" + s.site + " " + levels[level] + ")";
-  const choice = w.days[s.date];
-  if (unanswered(w, s)) return "";
-  if (choice === "불가") return "근무 불가로 응답";
-  if (!available(w, s)) return "희망 시간대가 다름 (" + choice + ")";
   return "";
 }
 

@@ -332,6 +332,50 @@ export function Candidates({ c, s, call, run, dispatch }) {
       lock(false);
     }
   }
+  const first = list.filter((x) => x.tier < 2),
+    later = list.filter((x) => x.tier === 2);
+  const row = ({ id, answer, level, count, minutes, willing }) => {
+    const w = people.get(id);
+    if (!w) return null;
+    const on = selected.includes(id);
+    return (
+      <div className="line" key={id}>
+        <label>
+          <input
+            type="checkbox"
+            checked={on}
+            disabled={!on && selected.length >= max}
+            onChange={() =>
+              pick(on ? selected.filter((k) => k !== id) : [...selected, id])
+            }
+          />{" "}
+          {w.name} · {w.phone.slice(-4)}
+          <small>
+            {[
+              answer,
+              (count > 0 || level > 0) &&
+                jobText({ job: s.site, count, minutes, level }),
+              willing && "재근무 희망",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+        </label>
+        {!standby.includes(id) && (
+          <button
+            className="ghost"
+            disabled={busy}
+            onClick={() => reserve(id, true)}
+          >
+            예비 등록
+          </button>
+        )}
+        <button disabled={busy || !max} onClick={() => invite([id])}>
+          출근 요청
+        </button>
+      </div>
+    );
+  };
   return (
     <>
       <p>
@@ -367,15 +411,15 @@ export function Candidates({ c, s, call, run, dispatch }) {
           </button>
         </div>
       ))}
-      <h3>대체 인력 후보 {list.length}명</h3>
+      <h3>대체 인력 후보 {first.length}명</h3>
       <small>
-        {requirements(s)} · 희망 시간과 중복 근무 확인 · 예비 순번, 희망일 제출,
-        이 직무 숙련도, 이 직무 근무 횟수, 재근무 희망 순
+        {requirements(s)} · 중복 근무 확인 · 예비 순번, 희망일 제출, 이 직무
+        숙련도, 이 직무 근무 횟수, 재근무 희망 순
       </small>
-      {max > 0 && list.length > 0 && (
+      {max > 0 && first.length > 0 && (
         <p>
           우선 추천 ·{" "}
-          {list
+          {first
             .slice(0, max)
             .map((x) => people.get(x.id)?.name)
             .join(", ")}
@@ -387,7 +431,7 @@ export function Candidates({ c, s, call, run, dispatch }) {
           <button
             className="ghost"
             onClick={() =>
-              pick(selected.length ? [] : list.slice(0, max).map((x) => x.id))
+              pick(selected.length ? [] : first.slice(0, max).map((x) => x.id))
             }
           >
             {selected.length ? "선택 해제" : "정원만큼 선택"}
@@ -400,56 +444,25 @@ export function Candidates({ c, s, call, run, dispatch }) {
           </button>
         </div>
       )}
-      {list.map(({ id, unanswered, level, count, minutes, willing }) => {
-        const w = people.get(id);
-        if (!w) return null;
-        const on = selected.includes(id);
-        return (
-          <div className="line" key={id}>
-            <label>
-              <input
-                type="checkbox"
-                checked={on}
-                disabled={!on && selected.length >= max}
-                onChange={() =>
-                  pick(
-                    on ? selected.filter((k) => k !== id) : [...selected, id],
-                  )
-                }
-              />{" "}
-              {w.name} · {w.phone.slice(-4)}
-              <small>
-                {[
-                  unanswered && "희망일 미제출",
-                  (count > 0 || level > 0) &&
-                    jobText({ job: s.site, count, minutes, level }),
-                  willing && "재근무 희망",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
-            </label>
-            {!standby.includes(id) && (
-              <button
-                className="ghost"
-                disabled={busy}
-                onClick={() => reserve(id, true)}
-              >
-                예비 등록
-              </button>
-            )}
-            <button disabled={busy || !max} onClick={() => invite([id])}>
-              출근 요청
-            </button>
-          </div>
-        );
-      })}
+      {first.map(row)}
+      {later.length > 0 && (
+        <details>
+          <summary>
+            불가·다른 시간으로 답한 직원 {later.length}명 · 다시 물어보기
+          </summary>
+          <small>
+            일정이 바뀌었을 수 있어 요청은 보낼 수 있습니다. [정원만큼 선택]에는
+            들어가지 않으니 필요한 사람만 직접 고르세요.
+          </small>
+          {later.map(row)}
+        </details>
+      )}
       {out.length > 0 && (
         <details className="excluded">
           <summary>후보에서 빠진 직원 {out.length}명 · 사유 보기</summary>
           <small>
-            직원 화면에서 희망일, 근무 정보, 인사카드의 근로 적격을 고치면
-            후보에 다시 나타납니다.
+            직원 화면에서 근무 정보, 인사카드의 근로 적격을 고치면 후보에 다시
+            나타납니다.
           </small>
           {[...Map.groupBy(out, (x) => x.reason)]
             .sort((a, b) => b[1].length - a[1].length)

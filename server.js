@@ -19,7 +19,7 @@ import { contractZip } from "./archive.js";
 import { mountSecurity, otpRequired } from "./management.js";
 import { kinds, renderNote, invitation, redact } from "./messaging.js";
 import { saveEligibility, saveProfile, setCriteria } from "./profiles.js";
-import { restriction, minorWeek } from "./suitability.js";
+import { eligible, restriction, minorWeek } from "./suitability.js";
 import {
   rulesOf,
   recognized,
@@ -49,7 +49,7 @@ import {
 } from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
-import { askable, reserved, vacancies, willing } from "./staffing.js";
+import { reserved, vacancies, willing } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
 import {
   authenticate,
@@ -2386,7 +2386,7 @@ export function service(
           );
           check(
             ranked(c, s, blockedPhones(s)).some((x) => x.id === w.id),
-            "희망 일정과 중복 근무를 확인하세요.",
+            "배정 요건과 중복 근무를 확인하세요.",
           );
           s.standby.push(w.id);
         } else s.standby = s.standby.filter((id) => id !== w.id);
@@ -2601,7 +2601,7 @@ export function service(
               d.centers.flatMap((x) => x.shifts),
             );
           check(!why, w.name + " · " + why);
-          check(askable(w, s), "희망 일정과 배정 요건을 다시 확인하세요.");
+          check(eligible(w, s), w.name + " · 배정 요건을 다시 확인하세요.");
           check(!busy.has(w.phone), "다른 근무와 시간이 겹칩니다.");
           busy.add(w.phone);
           const until = Math.min(shiftEnd(s), Date.now() + 120 * minute);
@@ -3323,8 +3323,8 @@ export function service(
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
         if (op === "accept") {
           check(
-            askable(w, s),
-            "희망 시간이나 배정 요건이 변경되었습니다. 센터에 문의하세요.",
+            eligible(w, s),
+            "배정 요건이 변경되었습니다. 센터에 문의하세요.",
           );
           const week = minorWeek(
             w,

@@ -226,8 +226,6 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   const worker = c.workers[0].id,
     shift = c.shifts[0].id;
   await admin("survey", { center: other, worker }, 400);
-  await admin("availability", { worker, days: { [s.date]: "불가" } });
-  await admin("invite", { worker, shift }, 400);
   await admin("survey", { worker });
   const [j, k] = await Promise.all([
     api("phone/claim", {}),
@@ -4817,8 +4815,8 @@ test("고정 근무로 2주 근무조를 한 번에 만들고 뺀 날과 취소�
   assert.equal(state().shifts.length, 5);
 });
 
-test("희망일을 내지 않은 직원에게도 출근을 요청하고 수락받는다", async (t) => {
-  const { askable } = await import("./staffing.js");
+test("희망일 미제출이나 불가로 답한 직원에게도 출근을 요청하고 수락받는다", async (t) => {
+  const { eligible } = await import("./suitability.js");
   const { store, manage, post } = await adminFixture(t);
   await manage("shift", { ...sampleShift, date: day(1), count: 5 });
   const d = store.read(),
@@ -4842,29 +4840,34 @@ test("희망일을 내지 않은 직원에게도 출근을 요청하고 수락�
   store.save(d);
   const view = await manage("candidates", { shift: s.id });
   assert.deepEqual(
-    view.candidates.map((x) => [x.id, x.unanswered]),
+    view.candidates.map((x) => [x.id, x.tier]),
     [
-      ["yes", false],
-      ["none", true],
-      ["unset", true],
+      ["yes", 0],
+      ["none", 1],
+      ["unset", 1],
+      ["no", 2],
+      ["night", 2],
     ],
   );
-  assert.deepEqual(view.excluded.map((x) => x.id).sort(), ["night", "no"]);
+  assert.deepEqual(
+    view.candidates.slice(3).map((x) => x.answer),
+    ["불가로 답함", "야간만 가능하다고 답함"],
+  );
+  assert.deepEqual(view.excluded, []);
   const row = plan(store.read().centers, day(1), Date.now())[0].rows[0];
   assert.deepEqual([row.candidates, row.unanswered, row.short], [1, 2, 4]);
   await manage("standby", { shift: s.id, worker: "unset", add: true });
-  await manage("invite", { shift: s.id, workers: ["none", "no"] }, 400);
-  await manage("invite", { shift: s.id, workers: ["none", "unset"] });
+  await manage("invite", { shift: s.id, workers: ["no", "unset"] });
   assert.equal(
     store.read().jobs.filter((j) => j.kind === "출근 요청").length,
     2,
   );
 
   // The other limits still hold for somebody who has not answered.
-  const w = c.workers[1];
-  assert.equal(askable({ ...w, preference: "비희망" }, s), false);
+  const w = c.workers[3];
+  assert.equal(eligible({ ...w, preference: "비희망" }, s), false);
   assert.equal(
-    askable({ ...w, eligibility: { age: "child", nation: "local" } }, s),
+    eligible({ ...w, eligibility: { age: "child", nation: "local" } }, s),
     false,
   );
 
@@ -4875,15 +4878,14 @@ test("희망일을 내지 않은 직원에게도 출근을 요청하고 수락�
     .at(-1);
   const session = "personal";
   const next = store.read();
-  Object.assign(next.centers[0].workers[1].links[s.id], {
+  Object.assign(next.centers[0].workers[3].links[s.id], {
     session: sha256(session),
     sessionEnd: Date.now() + 600000,
   });
   store.save(next);
   await post("/portal/accept", { link, session, shift: s.id });
   assert.equal(
-    store.read().centers[0].shifts[0].people.find((a) => a.id === "none")
-      .status,
+    store.read().centers[0].shifts[0].people.find((a) => a.id === "no").status,
     "확정",
   );
 });

@@ -1,5 +1,6 @@
+import { eligible } from "./suitability.js";
 import { bounds } from "./onsite.js";
-import { reserved, vacancies, askable, unanswered } from "./staffing.js";
+import { reserved, vacancies, answerOf } from "./staffing.js";
 
 const DAY = 86400000;
 const dateAt = (start, offset) =>
@@ -68,11 +69,12 @@ export function plan(centers, start, now) {
         s.people.filter((a) => a.status !== "만료").map((a) => a.id),
       );
       for (const w of center.workers) {
-        if (!askable(w, s) || assigned.has(w.id)) continue;
+        const { tier } = answerOf(w, s);
+        if (tier === 2 || !eligible(w, s) || assigned.has(w.id)) continue;
         if (busy.get(w.phone)?.some((x) => from < x.to && x.from < to))
           continue;
         // May be asked, but nobody knows yet whether they can come.
-        if (unanswered(w, s)) {
+        if (tier === 1) {
           row.unanswered++;
           continue;
         }
