@@ -20,11 +20,14 @@ import { Finance, Transfer, Statutory, reviewData } from "./finance.jsx";
 import { Revision } from "./roster.jsx";
 import { Overview } from "./overview.jsx";
 import { trial, Trial } from "./trial.jsx";
-import { staffing } from "./onsite.js";
-import { Board, Checks, Scanner, Display } from "./onsite.jsx";
+import { staffing, bounds } from "./onsite.js";
+import { Checks, Scanner, Display } from "./onsite.jsx";
+import { RepeatShift } from "./repeat.jsx";
+import { lastTerms, bulkRows } from "./repeat.js";
+import { BulkWork, bulkKinds } from "./bulkwork.jsx";
 import { kst, Trend, History } from "./operations.jsx";
 import { Bulk, Schedule, Candidates, Statistics } from "./staffing.jsx";
-import { attendance, customHours, willing } from "./staffing.js";
+import { attendance, customHours, willing, vacancies } from "./staffing.js";
 import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -41,6 +44,7 @@ import {
   Plus,
   Smartphone,
   ChevronRight,
+  ChevronLeft,
   ClipboardCheck,
   Settings2,
   Download,
@@ -578,11 +582,62 @@ function RatePicker({ center, preset }) {
   );
 }
 
-function ShiftEditor({ c, date, run, pick, manage, formId }) {
+// Who is on the shift, readable without opening a dialog.
+function People({ s, person }) {
+  const rank = { 확정: 0, 요청: 1 };
+  const list = s.people
+    .filter((a) => a.status in rank)
+    .sort((a, b) => rank[a.status] - rank[b.status]);
+  const refused = s.people.filter((a) => a.status === "거절").length;
+  if (!list.length && !refused && !s.standby?.length)
+    return <small>아직 요청한 사람이 없습니다.</small>;
+  return (
+    <div className="shift-people">
+      {list.map((a) => (
+        <span
+          key={a.id}
+          className={
+            a.absent ? "absent" : a.status === "확정" ? "sure" : "asked"
+          }
+        >
+          {person(a.id)?.name}
+          <small>
+            {a.absent
+              ? "결근"
+              : a.withdrawal
+                ? "취소 요청"
+                : a.status === "확정"
+                  ? a.checkin
+                    ? "출근 " + a.checkin
+                    : "확정"
+                  : "답변 대기"}
+          </small>
+        </span>
+      ))}
+      {(refused > 0 || s.standby?.length > 0) && (
+        <small>
+          {[
+            refused > 0 && "거절 " + refused + "명",
+            s.standby?.length > 0 && "예비 " + s.standby.length + "명",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </small>
+      )}
+    </div>
+  );
+}
+
+function ShiftEditor({ c, date, run, registered, manage, formId }) {
   const [layout, setLayout] = state(null);
   const dirty = !!layout?.edited;
   const forms = c.contractForms || [];
-  const defaults = c.contractDefaults || {};
+  // No saved center defaults yet: start from the last registered shift.
+  const saved = Object.values(c.contractDefaults?.fields || {}).some(Boolean);
+  const [previous] = state(() => (saved ? null : lastTerms(c.shifts)));
+  const defaults = previous
+    ? { ...c.contractDefaults, fields: previous }
+    : c.contractDefaults || {};
   const startForm =
     formId ||
     (forms.some((f) => f.id === defaults.defaultForm)
@@ -792,14 +847,8 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
         if (busy) return;
         lock(true);
         try {
-          if (
-            await run(
-              "shift",
-              s,
-              "근무조를 등록했습니다. 후보자 및 응답 보기에서 출근 요청을 보낼 수 있습니다.",
-            )
-          )
-            pick(s.date);
+          const r = await run("shift", s);
+          if (r) registered(r.id, s.date);
         } finally {
           lock(false);
         }
@@ -950,7 +999,9 @@ function ShiftEditor({ c, date, run, pick, manage, formId }) {
             {loaded
               ? "‘" + loaded.name + "’ 양식 적용"
               : Object.values(defaults.fields || {}).some(Boolean)
-                ? "센터 기본 정보 적용"
+                ? previous
+                  ? "지난 근무조 내용 적용"
+                  : "센터 기본 정보 적용"
                 : "직접 입력"}{" "}
             · 펼쳐서 확인·수정
           </summary>
@@ -1497,7 +1548,7 @@ function Admin() {
           "다른 센터에 같은 이름·번호로 등록된 직원이 있어 새로 만들지 않고 이 센터에도 연결했습니다. 인사카드, 근로 적격, 급여 계좌 정보를 함께 씁니다.",
         );
       else if (message) alert(message);
-      return op === "saveForm" ? r : true;
+      return ["saveForm", "shift", "copyShift"].includes(op) ? r : true;
     } catch (e) {
       alert(e.message);
     }
@@ -1636,6 +1687,30 @@ function Admin() {
       .filter((a) => a.status === "확정")
       .map((a) => ({ s, a, need: needsWork(s, a) })),
   );
+  // Steps with two or more people waiting can be done in one go.
+  const bulk =
+    page === 2
+      ? ["checkin", "attend", "close", "paid"]
+          .filter((k) =>
+            payroll
+              ? k === "close" || k === "paid"
+              : !field || k === "checkin" || k === "attend",
+          )
+          .map((k) => [
+            k,
+            bulkRows(workAll, k, data.now, (s) => bounds(s)[1]).map(
+              ({ s, a }) => ({
+                s,
+                a,
+                hold:
+                  k === "close" && weeklyLabel(s, a) === "주휴 검토"
+                    ? "주휴 검토 필요"
+                    : "",
+              }),
+            ),
+          ])
+          .filter(([, items]) => items.length > 1)
+      : [];
   const workTodo = workAll.filter((r) => r.need).length;
   const workRows = workAll
     .filter((r) => !todoOnly || r.need)
@@ -1643,9 +1718,16 @@ function Admin() {
   const w = c.workers.find((w) => w.id === modal?.worker);
   const s = c.shifts.find((s) => s.id === modal?.shift);
   const a = s?.people.find((a) => a.id === w?.id);
+  const live = (s) => bounds(s)[1] > data.now;
   const person = (key) => c.workers.find((w) => w.id === key);
   const close = () => open(null);
   const action = (kind, props = {}) => open({ kind, ...props });
+  // A new shift needs people next, so go straight to the candidates.
+  const registered = (id, on) => {
+    pick(on);
+    go(0);
+    action("출근 요청", { shift: id, fresh: true });
+  };
   async function inspectWorker(worker, card = false) {
     try {
       await call("admin/inspect", { center: c.id, worker, card });
@@ -1669,13 +1751,45 @@ function Admin() {
       직원 등록
     </button>
   );
+  // Step a day, or a month in the monthly view.
+  const move = (n) => {
+    const t = new Date(
+      (period.length === 7 ? period + "-01" : date) + "T00:00:00Z",
+    );
+    if (period.length === 7) t.setUTCMonth(t.getUTCMonth() + n);
+    else t.setUTCDate(t.getUTCDate() + n);
+    pick(t.toISOString().slice(0, 10));
+  };
+  const unit = period.length === 7 ? "달" : "날";
   const dates = (
-    <div className="actions">
-      <button className="ghost" onClick={() => pick(day())}>
+    <div className="actions date-nav">
+      <button
+        className="ghost"
+        aria-label={"이전 " + unit}
+        onClick={() => move(-1)}
+      >
+        <ChevronLeft />
+      </button>
+      <button
+        className={date === day() ? "" : "ghost"}
+        aria-pressed={date === day()}
+        onClick={() => pick(day())}
+      >
         오늘
       </button>
-      <button className="ghost" onClick={() => pick(day(1))}>
+      <button
+        className={date === day(1) ? "" : "ghost"}
+        aria-pressed={date === day(1)}
+        onClick={() => pick(day(1))}
+      >
         내일
+      </button>
+      <button
+        className="ghost"
+        aria-label={"다음 " + unit}
+        onClick={() => move(1)}
+      >
+        <ChevronRight />
       </button>
       <input
         aria-label="근무일"
@@ -1802,6 +1916,11 @@ function Admin() {
               >
                 운영사 TO 엑셀
               </button>
+              {c.shifts.length > 0 && (
+                <button className="ghost" onClick={() => action("근무 복사")}>
+                  지난 근무 복사
+                </button>
+              )}
               <button onClick={() => action("근무조 등록")}>
                 <Plus />
                 근무조 등록
@@ -1858,7 +1977,7 @@ function Admin() {
                 </div>
               ))}
             </div>
-            <div className="columns">
+            <div className="roster-list">
               <div>
                 <header>
                   <h3>
@@ -1879,7 +1998,12 @@ function Admin() {
                         className="ghost"
                         onClick={() => action("근무조 등록")}
                       >
-                        첫 근무조 등록
+                        {c.shifts.length ? "새 근무조 등록" : "첫 근무조 등록"}
+                      </button>
+                    )}
+                    {!dispatch && c.shifts.length > 0 && (
+                      <button onClick={() => action("근무 복사")}>
+                        지난 근무 복사
                       </button>
                     )}
                   </section>
@@ -1910,116 +2034,58 @@ function Admin() {
                         dispatch={dispatch}
                       />
                       <progress max={s.count || 1} value={n} />
-                      <small>
-                        예비 {s.standby?.length || 0}명
-                        {s.count === 0 ? " · 전체 취소" : ""}
-                      </small>
-                      {!dispatch && (
+                      <People s={s} person={person} />
+                      {s.count === 0 && <small>전체 취소</small>}
+                      <div className="actions">
                         <button
-                          className="ghost"
-                          onClick={() => action("배정 변경", { shift: s.id })}
+                          className={vacancies(s) > 0 && live(s) ? "" : "ghost"}
+                          onClick={() => action("출근 요청", { shift: s.id })}
                         >
-                          배정 변경
-                          {s.people.some((a) => a.withdrawal) &&
-                            " · 취소 요청 " +
-                              s.people.filter((a) => a.withdrawal).length +
-                              "건"}
+                          {vacancies(s) > 0 && live(s)
+                            ? "후보자에게 요청 · " + vacancies(s) + "명 더"
+                            : "후보자 및 응답 보기"}
+                          <ChevronRight />
                         </button>
-                      )}
-                      <button
-                        className="ghost"
-                        onClick={() => action("출근 요청", { shift: s.id })}
-                      >
-                        후보자 및 응답 보기 <ChevronRight />
-                      </button>
-                      {!dispatch && s.count > 0 && (
-                        <button
-                          className="ghost"
-                          onClick={() =>
-                            action("출근 알림 예약", {
-                              shift: s.id,
-                              previous: s.notifyAt ?? null,
-                            })
-                          }
-                        >
-                          {s.notifyAt
-                            ? "알림 예약 · " + kst(s.notifyAt).replace("T", " ")
-                            : "출근 알림 예약"}
-                        </button>
-                      )}
+                        {!dispatch && (
+                          <button
+                            className="ghost"
+                            onClick={() => action("배정 변경", { shift: s.id })}
+                          >
+                            배정 변경
+                            {s.people.some((a) => a.withdrawal) &&
+                              " · 취소 요청 " +
+                                s.people.filter((a) => a.withdrawal).length +
+                                "건"}
+                          </button>
+                        )}
+                        {!dispatch && s.count > 0 && (
+                          <button
+                            className="ghost"
+                            onClick={() =>
+                              action("출근 알림 예약", {
+                                shift: s.id,
+                                previous: s.notifyAt ?? null,
+                              })
+                            }
+                          >
+                            {s.notifyAt
+                              ? "알림 예약 · " +
+                                kst(s.notifyAt).replace("T", " ")
+                              : "출근 알림 예약"}
+                          </button>
+                        )}
+                        {!dispatch && (
+                          <button
+                            className="ghost"
+                            onClick={() => action("근무 복사", { from: s.id })}
+                          >
+                            다른 날에 복사
+                          </button>
+                        )}
+                      </div>
                     </section>
                   );
                 })}
-              </div>
-              <div>
-                <header>
-                  <h3>처리할 일</h3>
-                </header>
-                <section>
-                  {[
-                    [
-                      Users,
-                      "출근 가능",
-                      c.workers.filter((w) => willing(w.days[date])).length,
-                      1,
-                    ],
-                    [
-                      ClipboardCheck,
-                      "미서명",
-                      confirmed.filter((a) => !a.contract || a.change).length,
-                      7,
-                    ],
-                    [
-                      Clock3,
-                      "근태 미입력",
-                      confirmed.filter((a) => !a.actual).length,
-                      2,
-                    ],
-                    [MessageSquareText, "문자 대기", pending.length, 3],
-                  ]
-                    .filter(([, , , p]) => visible.includes(p))
-                    .map(([Icon, t, n, p]) => (
-                      <button key={t} className="row" onClick={() => go(p)}>
-                        <Icon />
-                        {t}
-                        <strong>{n}</strong>
-                        <ChevronRight />
-                      </button>
-                    ))}
-                </section>
-                {!dispatch && (
-                  <Board
-                    centers={data.centers}
-                    date={date}
-                    now={data.now}
-                    select={(id) => {
-                      choose(id);
-                      search("");
-                      show("");
-                    }}
-                  />
-                )}
-                {!dispatch && (
-                  <Trend
-                    c={c}
-                    date={date}
-                    open={(d) => {
-                      pick(d);
-                      monthMode(true);
-                      go(2);
-                    }}
-                  />
-                )}
-                <section>
-                  <h3>
-                    <Smartphone /> 발송폰 {online ? "연결됨" : "오프라인"}
-                  </h3>
-                  <small>
-                    {online
-                      ? "대기 문자를 처리하고 있습니다."
-                      : "센터 설정에서 발송폰을 연결하세요."}
-                  </small>
-                </section>
               </div>
             </div>
           </>
@@ -2371,6 +2437,19 @@ function Admin() {
                   </div>
                 )}
               </header>
+              {bulk.length > 0 && (
+                <div className="bulk-actions">
+                  {bulk.map(([step, items]) => (
+                    <button
+                      key={step}
+                      className="ghost"
+                      onClick={() => action(bulkKinds[step], { step, items })}
+                    >
+                      {bulkKinds[step]} · {items.length}명
+                    </button>
+                  ))}
+                </div>
+              )}
               <Checks
                 shifts={shifts}
                 person={person}
@@ -2555,6 +2634,9 @@ function Admin() {
               {!field && <Statistics shifts={shifts} person={person} />}
             </section>
             {!field && !payroll && money}
+            {!field && !payroll && monthly && (
+              <Trend c={c} date={date} open={pick} />
+            )}
           </>
         )}
         {page === 3 && (
@@ -2762,6 +2844,19 @@ function Admin() {
                   </button>
                 );
               })}
+            {!trial && (
+              <button
+                role="menuitem"
+                className="ghost"
+                onClick={() => {
+                  openMenu(false);
+                  action("비밀번호 변경");
+                }}
+              >
+                <KeyRound />
+                비밀번호 변경
+              </button>
+            )}
           </div>
         )}
         {!trial && (
@@ -3240,7 +3335,39 @@ function Admin() {
               c={c}
               date={date}
               run={run}
-              pick={pick}
+              registered={registered}
+            />
+          )}
+          {modal.kind === "근무 복사" && (
+            <RepeatShift
+              key={c.id}
+              c={c}
+              first={modal.from}
+              run={run}
+              done={(r, dates) => {
+                if (r.unattached)
+                  alert(
+                    "표준 특약은 자동 적용이 꺼져 있어 붙지 않았습니다. 필요하면 총괄이 전자계약에서 적용하세요.",
+                  );
+                if (dates.length > 1) {
+                  alert(
+                    dates.length +
+                      "일치 근무조를 등록했습니다. 날짜마다 출근 요청을 보내세요.",
+                  );
+                  pick(dates[0]);
+                  go(0);
+                } else registered(r.ids[0], dates[0]);
+              }}
+            />
+          )}
+          {Object.values(bulkKinds).includes(modal.kind) && (
+            <BulkWork
+              kind={modal.step}
+              items={modal.items}
+              person={person}
+              center={c.id}
+              call={call}
+              refresh={refresh}
             />
           )}
           {modal.kind === "배정 변경" && (
@@ -3254,6 +3381,12 @@ function Admin() {
           )}
           {modal.kind === "출근 요청" && (
             <>
+              {modal.fresh && (
+                <p role="status" className="bulk-done">
+                  근무조를 등록했습니다. 이어서 출근 요청을 보내세요. 나중에
+                  하려면 창을 닫으면 됩니다.
+                </p>
+              )}
               <h3>
                 {c.name} · {s.site}
               </h3>

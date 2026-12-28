@@ -150,12 +150,17 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
     }
     // Payroll: review, close, pay.
     if (can(2) && role !== "field") {
-      const people = c.shifts.flatMap((s) => s.people.filter(working));
-      const review = people.filter((a) => a.needsReview).length,
-        close = people.filter(
-          (a) => a.pay && !a.closed && !a.needsReview,
-        ).length,
-        pay = people.filter((a) => a.pay && a.closed && !a.paid).length;
+      // Count, and open the month of the oldest one: early in a month the
+      // work left over is usually last month's.
+      const find = (test) => {
+        const dates = c.shifts.flatMap((s) =>
+          s.people.filter((a) => working(a) && test(a)).map(() => s.date),
+        );
+        return [dates.length, dates.sort()[0]];
+      };
+      const [review, reviewFrom] = find((a) => a.needsReview),
+        [close, closeFrom] = find((a) => a.pay && !a.closed && !a.needsReview),
+        [pay, payFrom] = find((a) => a.pay && a.closed && !a.paid);
       if (review)
         add(c, {
           key: "review" + c.id,
@@ -164,6 +169,7 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
           detail: "근태가 바뀌어 지급액을 다시 확인해야 합니다.",
           button: "검토하기",
           page: 2,
+          date: reviewFrom,
           monthly: true,
         });
       if (close)
@@ -174,6 +180,7 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
           detail: "근태가 입력됐습니다. 지급액을 확인하고 마감하세요.",
           button: "마감하기",
           page: 2,
+          date: closeFrom,
           monthly: true,
         });
       if (pay)
@@ -184,6 +191,7 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
           detail: "마감됐지만 지급 확인이 안 된 급여입니다.",
           button: "지급 확인",
           page: 2,
+          date: payFrom,
           monthly: true,
         });
     }

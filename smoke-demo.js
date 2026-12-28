@@ -142,7 +142,7 @@ try {
   await button("내일");
   await page.getByText("취소 요청 1건", { exact: true }).waitFor();
   await button("한강 물류센터 근무 배정");
-  await button("후보자 및 응답 보기");
+  await page.getByRole("button", { name: /후보자에게 요청/ }).click();
   await dialog.getByRole("button", { name: "예비 등록" }).first().click();
   await dialog.getByText("예비 명단 1명").waitFor();
   await button("닫기");
@@ -156,9 +156,58 @@ try {
     (await state(page)).centers[0].shifts[1].people[0].status,
     "취소",
   );
-  await button("후보자 및 응답 보기");
+  await page.getByRole("button", { name: /후보자에게 요청/ }).click();
   await dialog.getByText(/우선 추천/).waitFor();
   await button("닫기");
+  // Names and answers are readable on the card itself.
+  await page.locator(".shift-people").first().waitFor();
+  // The same shift again on two other days.
+  await button("다른 날에 복사");
+  await dialog.getByRole("button", { name: day(1) + " 이미 등록됨" }).waitFor();
+  await dialog.getByRole("button", { name: day(3), exact: true }).click();
+  await dialog.getByRole("button", { name: day(4), exact: true }).click();
+  await dialog.getByLabel(/권한자로서/).check();
+  await dialog.getByRole("button", { name: "2일 근무조 등록" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(
+    (await state(page)).centers[0].shifts.filter((s) =>
+      [day(3), day(4)].includes(s.date),
+    ).length,
+    2,
+  );
+  // Several arrivals at once.
+  await button("근태·정산");
+  await button("오늘");
+  const absent = (await state(page)).centers[0].shifts
+    .filter((s) => s.date === day())
+    .flatMap((s) => s.people)
+    .filter((a) => a.status === "확정" && !a.absent && !a.checkin && !a.actual);
+  const together = page.getByRole("button", { name: /출근 한꺼번에 기록/ });
+  if (await together.count()) {
+    await together.click();
+    await dialog.getByRole("button", { name: "전체 선택" }).click();
+    await dialog.getByLabel(/실제 출근을 확인/).check();
+    await dialog
+      .getByRole("button", { name: absent.length + "명 처리" })
+      .click();
+    await dialog.getByText(absent.length + "명 처리했습니다.").waitFor();
+    await button("닫기");
+  }
+  // Payments start unchecked: only transfers actually made are recorded.
+  await button("월별");
+  const due = (await state(page)).centers[0].shifts
+    .filter((s) => s.date.startsWith(day().slice(0, 7)))
+    .flatMap((s) => s.people)
+    .filter((a) => a.closed && a.pay && !a.paid).length;
+  if (due > 1) {
+    await page.getByRole("button", { name: /한꺼번에 지급 확인/ }).click();
+    assert.equal(await dialog.locator("li input:checked").count(), 0);
+    await dialog.getByRole("button", { name: "전체 선택" }).click();
+    await dialog.getByLabel(/실제로 이체했습니다/).check();
+    await dialog.getByRole("button", { name: due + "명 처리" }).click();
+    await dialog.getByText(due + "명 처리했습니다.").waitFor();
+    await button("닫기");
+  }
   await button("직원");
   await page.getByText(/등록 인원 8명/).waitFor();
   await button("나이·국적 확인 전 8");

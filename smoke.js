@@ -263,6 +263,9 @@ try {
     .last()
     .check();
   await click(admin.getByRole("dialog"), "근무조 등록하기");
+  // Registration leads straight to the candidates.
+  await admin.getByText(/이어서 출근 요청을 보내세요/).waitFor();
+  await button("닫기");
   await button("전자계약");
   await admin.getByText("계약서 보기 · 변경 이력").click();
   await admin.getByText("표준 특약 제1판 적용").click();
@@ -278,7 +281,7 @@ try {
   await profileBox.locator("select[name=minimum]").selectOption("2");
   await fill(profileBox, { certificate: "지게차운전기능사" });
   await button("배정 요건 저장");
-  await button("후보자 및 응답 보기");
+  await admin.getByRole("button", { name: /후보자에게 요청/ }).click();
   await profileBox
     .getByText(/숙련 · 재근무 희망/)
     .first()
@@ -577,7 +580,7 @@ try {
   await button("닫기");
   await admin.getByText(/근로자별 급여 이력/).click();
   await admin.getByText(/지급 230,000원 \/ 230,000원/).waitFor();
-  await button("근무 배정");
+  await button("월별");
   await admin.setViewportSize({ width: 375, height: 820 });
   await admin.locator(".bars button").last().waitFor();
   assert.equal(

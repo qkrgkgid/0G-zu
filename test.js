@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pay, day, terms, sampleShift } from "./domain.js";
+import { bulkRows } from "./repeat.js";
 import { service } from "./server.js";
 import Excel from "exceljs";
 const s = {
@@ -3877,4 +3878,96 @@ test("문자함 · 직접 보내기와 보낸 내용 보관(개인 링크 가림
   const jobs = store.read().jobs;
   assert.equal(jobs[0].preview, "[테스트] 새 문자");
   assert.ok(jobs.slice(1).every((j) => !j.preview));
+});
+
+test("근무 복사 · 조건만 옮기고 중복·지난 날짜·미승인을 막는다", async (t) => {
+  const { store, manage } = await adminFixture(t);
+  await manage("shift", {
+    ...sampleShift,
+    transport: 3000,
+    count: 2,
+    date: day(1),
+  });
+  const src = store.read().centers[0].shifts[0];
+  const args = {
+    shift: src.id,
+    version: rosterVersion(src),
+    templateVersion: 0,
+    dates: [day(3), day(2)],
+    count: 5,
+    holiday: false,
+    approved: true,
+  };
+  await manage("copyShift", { ...args, approved: false }, 400);
+  await manage("copyShift", { ...args, version: "old" }, 400);
+  await manage("copyShift", { ...args, dates: [day(2), day(2)] }, 400);
+  await manage("copyShift", { ...args, dates: [day(-1)] }, 400);
+  await manage("copyShift", { ...args, dates: [day(15)] }, 400);
+  // One taken day refuses the whole request: nothing is half-registered.
+  await manage("copyShift", { ...args, dates: [day(2), day(1)] }, 400);
+  assert.equal(store.read().centers[0].shifts.length, 1);
+  assert.equal((await manage("copyShift", args)).ids.length, 2);
+  const shifts = store.read().centers[0].shifts;
+  assert.deepEqual(
+    shifts.map((s) => s.date),
+    [day(3), day(2), day(1)],
+  );
+  for (const s of shifts.slice(0, 2)) {
+    assert.deepEqual(s.clauses, src.clauses);
+    assert.equal(s.hourly, src.hourly);
+    assert.equal(s.transport, 3000);
+    assert.equal(s.count, 5);
+    assert.deepEqual(s.people, []);
+    assert.equal(s.approval.by, "admin");
+  }
+  assert.equal(store.read().jobs.length, 0);
+  await manage("copyShift", args, 400);
+});
+
+test("한꺼번에 처리 · 단계별로 처리할 수 있는 사람만 고른다", () => {
+  const s = { id: "s", date: "2026-12-22", start: "09:00", end: "18:00" };
+  const end = () => Date.parse("2026-12-22T18:00:00+09:00");
+  const row = (id, a = {}) => ({ s, a: { id, status: "확정", ...a } });
+  const rows = [
+    row("none"),
+    row("in", { checkin: "09:00" }),
+    row("absent", { absent: true }),
+    row("asked", { status: "요청" }),
+    row("pay", { actual: {}, checkin: "09:00", pay: { total: 1 } }),
+    row("review", { actual: {}, pay: { total: 1 }, needsReview: true }),
+    row("closed", { actual: {}, pay: { total: 1 }, closed: 1 }),
+    row("paid", { actual: {}, pay: { total: 1 }, closed: 1, paid: {} }),
+  ];
+  const ids = (kind, time) =>
+    bulkRows(rows, kind, Date.parse("2026-12-22T" + time + ":00+09:00"), end)
+      .map((r) => r.a.id)
+      .join();
+  assert.equal(ids("checkin", "08:00"), "");
+  assert.equal(ids("checkin", "10:00"), "none");
+  assert.equal(ids("attend", "10:00"), "");
+  assert.equal(ids("attend", "19:00"), "none,in");
+  assert.equal(ids("close", "19:00"), "pay");
+  assert.equal(ids("paid", "19:00"), "closed");
+});
+
+test("오늘 할 일 · 지난달에 남은 마감은 그 달을 연다", () => {
+  const people = [{ id: "w", status: "확정", actual: {}, pay: { total: 1 } }];
+  const at = { start: "09:00", end: "18:00", site: "입고", count: 1, people };
+  const [task] = todayTasks(
+    [
+      {
+        id: "A",
+        name: "한강",
+        shifts: [
+          { id: "2", date: "2026-12-30", ...at },
+          { id: "1", date: "2026-11-30", ...at },
+        ],
+      },
+    ],
+    [],
+    Date.parse("2027-01-04T10:00:00+09:00"),
+    { pages: [2], role: "payroll" },
+  );
+  assert.equal(task.date, "2026-11-30");
+  assert.match(task.title, /2건/);
 });

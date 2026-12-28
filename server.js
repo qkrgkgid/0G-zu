@@ -1,4 +1,5 @@
 import { requireContract, wageMismatch } from "./inspection.js";
+import { repeated, canRepeat, sameSlot } from "./repeat.js";
 import { paperImage, scanImage } from "./paper-image.js";
 import { slots, boxSize } from "./stationery.js";
 import { sheetData } from "./contract-sheet.js";
@@ -1872,6 +1873,65 @@ export function service(
             auto: true,
           });
         response.id = shiftId;
+        break;
+      }
+      // The same shift on other days: terms are copied, checked and approved
+      // again; nobody is assigned and nothing is sent.
+      case "copyShift": {
+        const src = schedule();
+        check(b.approved === true, "계약 내용을 확인하고 승인하세요.");
+        check(
+          b.version === rosterVersion(src),
+          "원래 근무조가 변경되었습니다. 창을 다시 열어 주세요.",
+        );
+        check(
+          canRepeat(src),
+          "계약 조건이 없는 이전 근무조는 복사할 수 없습니다.",
+        );
+        const dates = z.array(z.iso.date()).min(1).max(14).parse(b.dates);
+        check(new Set(dates).size === dates.length, "날짜가 중복됩니다.");
+        const { count, holiday } = z
+          .object({
+            count: z.number().int().min(1).max(500),
+            holiday: z.boolean(),
+          })
+          .parse(b);
+        const t = c.contractTemplate?.auto ? c.contractTemplate : null;
+        response.ids = [];
+        for (const date of [...dates].sort()) {
+          const copy = repeated(src, { date, count, holiday }, t);
+          check(
+            date <= day(14) && shiftEnd(copy) > Date.now(),
+            "앞으로 2주 안의 날짜를 고르세요.",
+          );
+          check(
+            !c.shifts.some((x) => sameSlot(x, copy)),
+            date + "에 같은 근무조가 이미 있습니다.",
+          );
+          check(
+            (b.templateVersion || 0) === (copy.contractTemplate?.version || 0),
+            "표준 특약이 바뀌었습니다. 창을 다시 열어 확인하세요.",
+          );
+          requireContract(copy);
+          const key = id();
+          c.shifts.unshift({
+            ...structuredClone(copy),
+            ...newShift.parse(copy),
+            approval: { by: req.user.name, at: Date.now() },
+            id: key,
+            people: [],
+          });
+          record(c.shifts[0], req.user.name, "근무조 복사", {
+            from: src.date,
+            ...(copy.contractTemplate
+              ? { version: copy.contractTemplate.version }
+              : {}),
+          });
+          response.ids.push(key);
+        }
+        // Clauses the owner applied by hand are not carried over silently.
+        response.unattached =
+          !!src.contractTemplate && !c.shifts[0].contractTemplate;
         break;
       }
       case "message": {

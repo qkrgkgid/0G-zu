@@ -208,43 +208,6 @@ export function Scanner({ a, shift, act }) {
   );
 }
 
-export function Board({ centers, date, now, select }) {
-  return (
-    <section>
-      <h3>센터별 충원 현황</h3>
-      <small>확정 / 필요 · 미응답 예약 제외 · 15초마다 갱신</small>
-      {centers.map((c) => {
-        const x = staffing(
-          c.shifts.filter((s) => s.date === date),
-          now,
-        );
-        return (
-          <div key={c.id} className="coverage">
-            <button className="ghost" onClick={() => select(c.id)}>
-              {c.name} · {x.confirmed} / {x.required}명
-            </button>
-            <progress max={x.required || 1} value={x.confirmed} />
-            <div role="status">
-              {x.sites.map((s) => (
-                <p key={s.id}>
-                  {s.site} {s.start} ·{" "}
-                  {[
-                    s.open && "결원 " + s.open + "명",
-                    s.missing && "출근 미기록 " + s.missing + "명",
-                    s.lateOut && "퇴근 미기록 " + s.lateOut + "명",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
 export function Checks({ shifts, person, now, field }) {
   const issues = [];
   for (const s of shifts)
