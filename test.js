@@ -3825,3 +3825,56 @@ test("받은 문자 · 등록된 직원의 답장만 보관하고 확인·파기
     ["두번째"],
   );
 });
+
+test("문자함 · 직접 보내기와 보낸 내용 보관(개인 링크 가림)", async (t) => {
+  const { store, manage } = await adminFixture(t);
+  await manage("worker", {
+    name: "김문자",
+    phone: "01055550002",
+    memo: "",
+    gender: "",
+    age: "",
+    license: "",
+  });
+  const w = store.read().centers[0].workers[0];
+  assert.equal(
+    (
+      await manage("message", {
+        workers: [w.id],
+        text: " 내일 8시까지 와 주세요 ",
+      })
+    ).count,
+    1,
+  );
+  let job = store.read().jobs[0];
+  assert.equal(job.kind, "문자");
+  assert.equal(job.phone, "01055550002");
+  assert.equal(job.body, "[테스트] 내일 8시까지 와 주세요");
+  assert.equal(job.preview, job.body);
+  // No links, no empty text, only registered staff, no duplicates.
+  await manage(
+    "message",
+    { workers: [w.id], text: "https://a.kr 보세요" },
+    400,
+  );
+  await manage("message", { workers: [w.id], text: "www.a.kr" }, 400);
+  await manage("message", { workers: [w.id], text: "   " }, 400);
+  await manage("message", { workers: [w.id], text: "가".repeat(301) }, 400);
+  await manage("message", { workers: ["nobody"], text: "안녕하세요" }, 400);
+  await manage("message", { workers: [w.id, w.id], text: "안녕하세요" }, 400);
+  // A survey carries a personal link: the stored preview hides it.
+  await manage("survey", { worker: w.id });
+  job = store.read().jobs[0];
+  assert.equal(job.kind, "희망일");
+  assert.match(job.body, /https?:\/\//);
+  assert.doesNotMatch(job.preview, /https?:\/\//);
+  assert.match(job.preview, /\[개인 링크\]$/);
+  // Previews are dropped after 90 days.
+  const data = store.read();
+  data.jobs.forEach((j) => (j.created = Date.now() - 91 * 86400000));
+  store.save(data);
+  await manage("message", { workers: [w.id], text: "새 문자" });
+  const jobs = store.read().jobs;
+  assert.equal(jobs[0].preview, "[테스트] 새 문자");
+  assert.ok(jobs.slice(1).every((j) => !j.preview));
+});

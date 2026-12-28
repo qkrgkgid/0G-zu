@@ -81,3 +81,10 @@ export function batches(jobs, now) {
       .length,
   }));
 }
+
+// Staff see what went out, but never the worker's personal link.
+export function redact(body) {
+  return String(body || "")
+    .replace(/https?:\/\/\S+/g, "[개인 링크]")
+    .trim();
+}

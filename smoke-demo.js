@@ -16,7 +16,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(11000);
-  const menus = ["직원", "전자계약", "문자 발송", "센터 설정", "보안 관리"];
+  const menus = ["직원", "전자계약", "문자함", "센터 설정", "보안 관리"];
   const button = async (name) => {
     const target = page.getByRole("button", { name, exact: true });
     // On phones these menus sit under 더보기.
@@ -173,24 +173,29 @@ try {
   await button("닫기");
   await page.getByText("표시 7명").waitFor();
   await button("조건 초기화");
-  await button("문자 발송");
+  await button("문자함");
   await page.locator("details.sms-advanced > summary").click();
   await button("문자 문구 바꾸기");
   await dialog
     .getByLabel("추가 안내 문구")
     .fill("{센터}에서 일정을 확인합니다.");
   await button("문구 저장");
-  await button("희망일 조사 문자 보내기");
+  await button("희망일 조사");
   await dialog.getByLabel("이름 또는 연락처 끝 4자리로 찾기").fill("최가온");
   await dialog.getByRole("button", { name: /찾은 사람 선택/ }).click();
+  await dialog.getByRole("button", { name: "직접 정하기" }).click();
   await dialog.locator('input[type="datetime-local"]').fill(day(1) + "T12:00");
-  await dialog.getByLabel(/받는 사람과/).check();
-  await button("예약하기");
+  await dialog.getByRole("button", { name: "예약하기 (1명)" }).click();
   await button("남은 문자 취소");
-  await page.getByRole("tab", { name: /전체/ }).click();
+  // The survey shows in that person's conversation; reply from there.
+  await page.getByLabel("이름 또는 번호 끝 4자리로 찾기").fill("최가온");
+  await page.locator(".sms-person", { hasText: "최가온" }).click();
+  await page.locator(".bubble.out", { hasText: "희망일 조사" }).waitFor();
+  await page.getByText("보내지 않기로 함").waitFor();
+  await page.getByLabel("보낼 문자").fill("일정 다시 안내드릴게요.");
+  await button("보내기");
   await page
-    .getByText(/ · 희망일/)
-    .first()
+    .locator(".bubble.out.sent", { hasText: "일정 다시 안내드릴게요." })
     .waitFor();
   assert.equal(
     await page.evaluate(

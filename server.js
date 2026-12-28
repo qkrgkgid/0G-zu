@@ -14,7 +14,7 @@ import {
 } from "./domain.js";
 import { contractZip } from "./archive.js";
 import { mountSecurity, otpRequired } from "./management.js";
-import { kinds, renderNote, invitation } from "./messaging.js";
+import { kinds, renderNote, invitation, redact } from "./messaging.js";
 import { saveEligibility, saveProfile, setCriteria } from "./profiles.js";
 import { restriction, minorWeek } from "./suitability.js";
 
@@ -384,6 +384,9 @@ export function service(
       if (!["queued", "sending", "failed"].includes(j.status) || j.until <= now)
         j.body = "";
     }
+    for (const j of d.jobs)
+      if (j.preview && j.created < now - inboxDays * 1440 * minute)
+        delete j.preview;
     for (const c of d.centers)
       if (c.inbox)
         c.inbox = c.inbox.filter(
@@ -414,6 +417,8 @@ export function service(
       kind,
       templateVersion: template?.version,
       body,
+      // What staff see in the conversation: personal links and codes hidden.
+      preview: kind === "인증" ? "" : redact(body),
       until,
       status: "queued",
       created: Date.now(),
@@ -1867,6 +1872,26 @@ export function service(
             auto: true,
           });
         response.id = shiftId;
+        break;
+      }
+      case "message": {
+        const ids = z.array(str).min(1).max(100).parse(b.workers);
+        check(ids.length === new Set(ids).size, "명단이 중복됩니다.");
+        const text = z.string().trim().min(1).max(300).parse(b.text);
+        check(
+          !/[\u0000-\u0009\u000b-\u001f\u202a-\u202e\u2066-\u2069]|https?:\/\/|www\./i.test(
+            text,
+          ),
+          "문자에는 링크를 넣을 수 없습니다.",
+        );
+        const people = ids.map((x) => get(c.workers, x));
+        check(
+          people.every((w) => w.phone),
+          "연락처가 없는 직원이 있습니다.",
+        );
+        for (const w of people)
+          enqueue(d, c, w, "문자", "[" + c.name + "] " + text);
+        response.count = people.length;
         break;
       }
       case "readInbox": {

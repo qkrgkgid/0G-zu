@@ -2,7 +2,7 @@ import { build } from "esbuild";
 await build({
   entryPoints: ["web.jsx", "sheet-worker.js"],
   bundle: true,
-  minify: true,
+  minify: !process.env.DEBUG,
   outdir: "public",
 });
 import { copyFile } from "node:fs/promises";

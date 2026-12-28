@@ -11,6 +11,7 @@ const dispatch = [
   "standby",
   "importWorkers",
   "readInbox",
+  "message",
 ];
 const field = ["qr", "checkin", "attend", "absence"];
 const payroll = ["close", "adjust", "paid", "payslip"];
@@ -316,7 +317,8 @@ export function adminView(data, user) {
       (j) =>
         visible(j.center) &&
         (full ||
-          (role === "dispatch" && ["희망일", "출근 요청"].includes(j.kind))),
+          (role === "dispatch" &&
+            ["희망일", "출근 요청", "문자"].includes(j.kind))),
     )
     .map((j) => ({
       ...pick(j, [
@@ -337,9 +339,13 @@ export function adminView(data, user) {
         ),
       attempts: j.attempts?.length || 0,
       // Who it went to, so staff need not match masked numbers by hand.
-      name: data.centers
-        .find((c) => c.id === j.center)
-        ?.workers.find((w) => w.phone === j.phone)?.name,
+      ...(() => {
+        const w = data.centers
+          .find((c) => c.id === j.center)
+          ?.workers.find((w) => w.phone === j.phone);
+        return { name: w?.name, worker: w?.id };
+      })(),
+      preview: j.preview || "",
       phone: mask(j.phone),
       body: "",
     }));

@@ -1,7 +1,12 @@
 import { inspectContract } from "./inspection.js";
 import { Inspection, PayInspection } from "./inspection.jsx";
 import { Security, Registration, ChangePassword } from "./management.jsx";
-import { MessageCenter, Templates, SurveyBatch } from "./messaging.jsx";
+import {
+  MessageCenter,
+  Templates,
+  SurveyBatch,
+  Compose,
+} from "./messaging.jsx";
 import {
   Criteria,
   CriteriaSummary,
@@ -65,7 +70,7 @@ const pages = [
   "근무 배정",
   "직원",
   "근태·정산",
-  "문자 발송",
+  "문자함",
   "센터 설정",
   "전체 총괄",
   "보안 관리",
@@ -297,6 +302,11 @@ const Brand = () => (
   </h2>
 );
 function Box({ title, children, close }) {
+  effect(() => {
+    const key = (e) => e.key === "Escape" && close();
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [close]);
   return (
     <div className="veil">
       <section role="dialog">
@@ -2558,6 +2568,7 @@ function Admin() {
             refresh={refresh}
             dispatch={dispatch}
             trial={trial}
+            inspect={inspectWorker}
           />
         )}
         {page === 4 && data.owner && data.centers.length > 1 && (
@@ -2808,6 +2819,7 @@ function Admin() {
           {modal.kind === "문자 문구 바꾸기" && (
             <Templates c={c} run={run} Form={Form} />
           )}
+          {modal.kind === "새 문자" && <Compose c={c} run={run} Form={Form} />}
           {modal.kind === "희망일 조사 문자 보내기" && (
             <SurveyBatch c={c} jobs={jobs} run={run} Form={Form} />
           )}

@@ -35,7 +35,7 @@ try {
       if (p === admin && d.message() === "1건 등록 완료") imported.resolve();
     });
   }
-  const menus = ["직원", "전자계약", "문자 발송", "센터 설정", "보안 관리"];
+  const menus = ["직원", "전자계약", "문자함", "센터 설정", "보안 관리"];
   const click = async (p, name) => {
     const target = p.getByRole("button", { name, exact: true });
     // On phones these menus sit under 더보기.
@@ -163,7 +163,7 @@ try {
   const job = await phone("claim");
   await phone("report", { id: job.id, attempt: job.attempt, result: "sent" });
   await admin.reload();
-  await button("문자 발송");
+  await button("문자함");
   await admin.locator("details.sms-advanced > summary").click();
   await admin.getByText(/1분에 1\/15건/).waitFor();
   await button("발송 긴급 중지");
