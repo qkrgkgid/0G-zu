@@ -2771,9 +2771,12 @@ export function service(
           a.pay &&
             !a.closed &&
             !a.needsReview &&
-            !a.timeRequest &&
             b.revision === (a.changes?.length || 0),
           "정산 상태를 다시 확인하세요.",
+        );
+        check(
+          !a.timeRequest,
+          "근로자의 근태 정정 요청을 먼저 처리하세요. 정산 상태가 바뀝니다.",
         );
         check(
           !wageMismatch(schedule(), a),

@@ -2600,7 +2600,7 @@ function Admin() {
                         지급 확인
                       </button>
                     )}
-                    {a.pay && !a.closed && !a.needsReview && (
+                    {a.pay && !a.closed && !a.needsReview && !a.timeRequest && (
                       <button
                         onClick={() =>
                           confirm(
