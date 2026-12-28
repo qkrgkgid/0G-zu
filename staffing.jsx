@@ -2,6 +2,7 @@ import { levels, requirements, eligible } from "./suitability.js";
 import React, { useState, useEffect } from "react";
 import { day, won, wageLabel, fullLabels } from "./domain.js";
 import { workerColumns, guide } from "./registry.js";
+import { span } from "./attendance.js";
 import { stats, vacancies, willing } from "./staffing.js";
 
 const shiftLabels = {
@@ -30,7 +31,7 @@ const hidden = {
   account: (v) => v && "****" + v.slice(-4),
   resident: (v) => v && v.replace(/[\s-]/g, "").slice(0, 6) + "-*******",
 };
-function workbook(columns, options) {
+export function workbook(columns, options) {
   return new Promise((resolve, reject) => {
     const worker = new Worker("/sheet-worker.js");
     function stop() {
@@ -466,8 +467,8 @@ export function Candidates({ c, s, call, run, dispatch }) {
   );
 }
 
-export function Statistics({ shifts, person }) {
-  const { all, workers } = stats(shifts);
+export function Statistics({ shifts, person, grace }) {
+  const { all, workers } = stats(shifts, grace);
   function rate(row) {
     const n = row.present + row.absent;
     return n ? ((100 * row.present) / n).toFixed(1) + "%" : "미집계";
@@ -485,11 +486,14 @@ export function Statistics({ shifts, person }) {
       {workers.map((row) => (
         <details key={row.id}>
           <summary>
-            {person(row.id).name} · {rate(row)} · 실근무 {row.minutes}분
+            {person(row.id).name} · {rate(row)} · 실근무 {span(row.minutes)}
+            {row.late > 0 && ` · 지각 ${row.late}회 ${span(row.lateMinutes)}`}
+            {row.early > 0 &&
+              ` · 조퇴 ${row.early}회 ${span(row.earlyMinutes)}`}
           </summary>
           {row.history.map((x, i) => (
             <p key={i}>
-              {x.date} · {x.site} · {x.labels.join(" / ")}
+              {x.date} · {x.site} · {x.text}
             </p>
           ))}
         </details>

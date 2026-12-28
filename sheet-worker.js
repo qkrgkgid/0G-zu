@@ -2,9 +2,24 @@ import Excel from "exceljs/dist/exceljs.min.js";
 
 // `columns`: key → {label, required, width, list}. Uploads are matched by
 // header name, so column order is free and optional columns may be missing.
-self.onmessage = async ({ data: { file, columns, guide, fill } }) => {
+self.onmessage = async ({ data: { file, columns, guide, fill, table } }) => {
   try {
     const book = new Excel.Workbook();
+    if (table) {
+      const sheet = book.addWorksheet(table.name, {
+        views: [{ state: "frozen", xSplit: 1, ySplit: 1 }],
+        pageSetup: {
+          orientation: "landscape",
+          fitToPage: true,
+          fitToHeight: 0,
+        },
+      });
+      for (const row of table.rows) sheet.addRow(row);
+      table.widths.forEach((w, i) => (sheet.getColumn(i + 1).width = w));
+      sheet.getRow(1).font = { bold: true };
+      self.postMessage({ bytes: await book.xlsx.writeBuffer() });
+      return;
+    }
     const keys = Object.keys(columns);
     if (!file) {
       const template = book.addWorksheet("등록", {

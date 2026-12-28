@@ -13,7 +13,7 @@ const dispatch = [
   "readInbox",
   "message",
 ];
-const field = ["qr", "checkin", "attend", "absence"];
+const field = ["qr", "checkin", "attend", "absence", "nudge", "rejectTime"];
 const payroll = ["close", "adjust", "paid", "payslip"];
 const manager = [
   ...dispatch,
@@ -34,6 +34,7 @@ const manager = [
   "saveBank",
   "saveResident",
   "criteria",
+  "attendanceRules",
   "rate",
   "shift",
   "copyShift",
@@ -142,7 +143,16 @@ function operationalView(c, role) {
       if (!roster)
         Object.assign(
           person,
-          pick(a, ["actual", "closed", "checkin", "checkout", "qrIn", "qrOut"]),
+          pick(a, [
+            "actual",
+            "closed",
+            "checkin",
+            "checkout",
+            "qrIn",
+            "qrOut",
+            "nudgedAt",
+            "timeRequest",
+          ]),
         );
       if (role === "payroll")
         Object.assign(
@@ -199,6 +209,7 @@ function operationalView(c, role) {
   return {
     id: c.id,
     name: c.name,
+    ...pick(c, ["attendanceRules"]),
     workers,
     shifts,
     ...(roster
@@ -240,6 +251,7 @@ export function adminView(data, user) {
           "templates",
           "contractForms",
           "contractDefaults",
+          "attendanceRules",
         ]),
         // Managers see the standard clauses only when the owner let them
         // apply automatically to new shifts.

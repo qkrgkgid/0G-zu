@@ -1,0 +1,180 @@
+.att-board {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0;
+}
+.att-board article {
+  border: 1px solid #dbe3ec;
+  border-radius: 14px;
+  padding: 16px;
+}
+.att-board article > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+}
+.att-board header small,
+.att-issue small {
+  display: block;
+  color: #5b6b80;
+}
+.att-counts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.att-counts div {
+  display: block;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: #f3f6f9;
+  text-align: center;
+}
+.att-counts dt {
+  color: #5b6b80;
+  font-size: 13px;
+}
+.att-counts dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.att-counts .bad {
+  background: #ffe9e7;
+}
+.att-counts .bad dd {
+  color: #a3271c;
+}
+.att-counts .warn {
+  background: #fff3dc;
+}
+.att-counts .warn dd {
+  color: #7a4a00;
+}
+.att-issue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-left: 4px solid #0b8270;
+  border-radius: 8px;
+  background: #f3f6f9;
+}
+.att-issue.bad {
+  border-color: #c0392b;
+  background: #fff4f3;
+}
+.att-issue.warn {
+  border-color: #c98a1b;
+  background: #fffaf0;
+}
+.att-call {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #dbe3ec;
+  border-radius: 10px;
+  background: white;
+  color: #122741;
+  font-weight: 700;
+  text-decoration: none;
+}
+.att-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.att-names span {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #e3f4ee;
+}
+.att-names .late {
+  background: #fff3dc;
+}
+.att-plan {
+  font-weight: 700;
+}
+.att-note,
+.att-request {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: #fff8e8;
+}
+.att-note p,
+.att-request p {
+  margin: 0 0 8px;
+}
+.att-extra {
+  padding: 10px;
+  border-radius: 10px;
+  background: #fff3dc;
+}
+.timesheet table {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.timesheet th,
+.timesheet td {
+  min-width: 34px;
+  padding: 7px 6px;
+  border: 1px solid #e3e9f0;
+  text-align: center;
+  font-size: 13px;
+}
+.timesheet tr > th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: white;
+  text-align: left;
+}
+.timesheet [data-weekend] {
+  color: #a3271c;
+}
+.timesheet .ok {
+  background: #eef8f4;
+}
+.timesheet .warn {
+  background: #fff3dc;
+}
+.timesheet .bad {
+  background: #ffe9e7;
+  color: #a3271c;
+  font-weight: 700;
+}
+.timesheet .sum {
+  font-weight: 700;
+}
+.my-times dl {
+  margin: 8px 0;
+}
+.my-times dl div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+.my-times dd {
+  margin: 0;
+  font-weight: 700;
+}
+.bulk-work .bulk-gap {
+  color: #7a4a00;
+}
+@media (max-width: 700px) {
+  .att-counts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

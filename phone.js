@@ -1,4 +1,5 @@
 import { reminderEligible } from "./operations.js";
+import { nudgeEligible } from "./attendance.js";
 import { createPublicKey, createHash, verify, randomBytes } from "node:crypto";
 import { z } from "zod";
 
@@ -231,6 +232,7 @@ export function retryable(c, j, now = Date.now()) {
   )
     return false;
   if (j.kind === "출근 알림") return reminderEligible(c, j);
+  if (j.kind === "출근 확인") return nudgeEligible(c, j);
   const w = c.workers.find((x) => x.phone === j.phone);
   if (j.batch && w?.preference === "비희망") return false;
   const digest = hash(j.body.split("/#").at(-1));

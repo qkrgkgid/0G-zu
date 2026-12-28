@@ -208,7 +208,8 @@ export function Scanner({ a, shift, act }) {
   );
 }
 
-export function Checks({ shifts, person, now, field }) {
+// `brief`: the live board already lists missing arrivals and departures.
+export function Checks({ shifts, person, now, field, brief }) {
   const issues = [];
   for (const s of shifts)
     for (const a of s.people) {
@@ -216,9 +217,10 @@ export function Checks({ shifts, person, now, field }) {
       const x = staffing([{ ...s, people: [a] }], now);
       const error = !field && payError(s, a);
       const msg = [
-        x.missing && "출근 미기록",
-        x.lateOut && "퇴근 미기록",
-        a.checkout && !a.actual && "휴게·근태 확인 필요",
+        !brief && x.missing && "출근 미기록",
+        !brief && x.lateOut && "퇴근 미기록",
+        a.timeRequest && "근로자 정정 요청",
+        !brief && a.checkout && !a.actual && "휴게·근태 확인 필요",
         a.needsReview && "정산 재검토",
         error,
       ]
@@ -231,12 +233,13 @@ export function Checks({ shifts, person, now, field }) {
           </p>,
         );
     }
+  if (brief && !issues.length) return null;
   return (
     <details className="checks" open={!!issues.length}>
       <summary>
         근태{!field && "·정산"} 확인 {issues.length}건
       </summary>
-      <small>예정 시각 10분 후부터 미기록을 표시합니다.</small>
+      {!brief && <small>예정 시각 10분 후부터 미기록을 표시합니다.</small>}
       <div role="status">{issues}</div>
     </details>
   );

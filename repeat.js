@@ -72,7 +72,7 @@ export const nextDays = (n = 14) => Array.from({ length: n }, (_, i) => day(i));
 // Rows of the attendance page that can be handled together, by step.
 export function bulkRows(rows, kind, now, ended) {
   return rows.filter(({ s, a }) => {
-    if (a.absent || a.status !== "확정") return false;
+    if (a.absent || a.status !== "확정" || a.timeRequest) return false;
     if (kind === "checkin")
       return !a.checkin && !a.actual && !a.closed && started(s, now);
     if (kind === "attend") return !a.actual && !a.closed && ended(s) <= now;

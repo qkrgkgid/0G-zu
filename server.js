@@ -18,6 +18,15 @@ import { mountSecurity, otpRequired } from "./management.js";
 import { kinds, renderNote, invitation, redact } from "./messaging.js";
 import { saveEligibility, saveProfile, setCriteria } from "./profiles.js";
 import { restriction, minorWeek } from "./suitability.js";
+import {
+  rulesOf,
+  recognized,
+  beyond,
+  needsReason,
+  withOut,
+  nudgeEligible,
+  toNudge,
+} from "./attendance.js";
 import { columns, extras, residentInfo, workerColumns } from "./registry.js";
 
 import {
@@ -371,6 +380,12 @@ export function service(
       )
         j.status = "cancelled";
       if (
+        j.kind === "출근 확인" &&
+        j.status === "queued" &&
+        !nudgeEligible(get(d.centers, j.center), j)
+      )
+        j.status = "cancelled";
+      if (
         j.status === "queued" &&
         j.attempts &&
         !retryable(
@@ -455,12 +470,42 @@ export function service(
     );
     Object.assign(d.jobs[0], meta);
   }
+  // Ask someone who has not checked in. Replies arrive in the message box.
+  function nudge(d, c, s, a, until) {
+    const w = get(c.workers, a.id);
+    enqueue(
+      d,
+      c,
+      w,
+      "출근 확인",
+      "[" +
+        c.name +
+        "] " +
+        w.name +
+        "님, " +
+        +s.date.slice(5, 7) +
+        "월 " +
+        +s.date.slice(8) +
+        "일 " +
+        s.start +
+        " " +
+        s.site +
+        " 근무의 출근 기록이 없습니다. 출근하셨으면 출근 QR을 찍거나 담당자에게 알려 주세요. 못 오시면 이 문자에 답장해 주세요.",
+      until,
+    );
+    Object.assign(d.jobs[0], { shift: s.id, worker: w.id });
+    a.nudgedAt = Date.now();
+  }
   app.post("/phone/:op", (req, res) => {
     const op = req.params.op;
     if (op === "pair") limit("pair" + req.ip, 8);
     else limit("phone" + req.ip, 240);
     const d = clean();
     const { c, b, token } = authenticate(d, op, req.headers, req.body);
+    // The phone asks every few seconds, so no-shows are looked for here.
+    if (op === "claim" && !c.paused)
+      for (const { s, a } of toNudge(c, Date.now()))
+        nudge(d, c, s, a, Date.now() + 30 * minute);
     const jobs = d.jobs.filter((j) => j.center === c.id);
     let result = {};
     if (op === "pair") {
@@ -658,6 +703,33 @@ export function service(
       audit(req.user.name, "reauth-failed", c.id);
       res.status(403).json({ error: "재인증에 실패했습니다." });
       return false;
+    }
+    function answerTime(a, result, reply) {
+      const s = schedule(),
+        w = person();
+      a.timeRequests ??= [];
+      a.timeRequests.push({
+        ...a.timeRequest,
+        result,
+        reply,
+        actor: req.user.name,
+        answered: Date.now(),
+      });
+      delete a.timeRequest;
+      enqueue(
+        d,
+        c,
+        w,
+        "근태 정정",
+        "[" +
+          c.name +
+          "] " +
+          s.date +
+          " 근태 정정 요청을 " +
+          (result === "반영"
+            ? "확인했습니다. 인정 시각 " + a.actual.start + "~" + a.actual.end
+            : "반영하지 않았습니다. 사유: " + reply),
+      );
     }
     const mayReplace = (held) =>
       check(
@@ -2527,23 +2599,40 @@ export function service(
           !a.closed && !a.absent && a.status === "확정",
           "확정 상태와 마감 여부를 확인하세요.",
         );
-        const actual = hours.parse(b);
+        const actual = withOut(hours.extend({ out: note.optional() }).parse(b));
         const previous = a.pay;
         check(
           (a.qrOut || a.qrIn || 0) === (b.punchRevision ?? 0),
           "출퇴근 기록이 바뀌었습니다. 다시 확인하세요.",
         );
-        const changed =
-          (a.qrIn && a.checkin !== actual.start) ||
-          (a.qrOut && a.checkout !== actual.end);
+        check(
+          !a.timeRequest || b.request === a.timeRequest.id,
+          "근로자의 근태 정정 요청이 있습니다. 근태 입력에서 확인하세요.",
+        );
+        // Hours outside the plan are paid only when someone vouches for them.
+        const more = beyond(s, actual),
+          extra = more.early + more.over;
+        check(
+          !extra || b.extra === true,
+          "예정 시간보다 " +
+            extra +
+            "분 많습니다. 실제로 일한 시간이면 추가 인정을 확인하세요.",
+        );
+        const { grace } = rulesOf(c),
+          plan = recognized(s, a, grace);
         const reason =
-          previous || changed || (a.qrIn && !a.qrOut)
+          previous || needsReason(s, a, actual, grace)
             ? str.parse(b.reason)
-            : "최초 근태 입력";
+            : extra
+              ? "추가 근무 " + extra + "분 인정"
+              : plan.early + plan.over > 0
+                ? "예정 시각 기준 인정"
+                : "최초 근태 입력";
         if (a.review) a.needsReview = true;
         a.pay = settle(s, actual, a.review);
         a.actual = actual;
-        a.checkin = actual.start;
+        // What was recorded on site stays; `actual` holds what is paid.
+        a.checkin ??= actual.start;
         a.history ??= [];
         a.history.push({ actual, at: Date.now(), actor: req.user.name });
         a.changes ??= [];
@@ -2554,7 +2643,55 @@ export function service(
           before: previous,
           after: a.pay,
           actual,
+          ...(extra ? { extra } : {}),
         });
+        if (a.timeRequest) answerTime(a, "반영", "");
+        break;
+      }
+      case "rejectTime": {
+        const a = entry();
+        check(
+          a.timeRequest && a.timeRequest.id === b.request && !a.closed,
+          "정정 요청 상태를 다시 확인하세요.",
+        );
+        answerTime(a, "반려", str.parse(b.reply));
+        break;
+      }
+      case "nudge": {
+        const s = schedule(),
+          a = entry(),
+          now = Date.now();
+        check(
+          nudgeEligible(c, {
+            shift: s.id,
+            worker: a.id,
+            phone: person().phone,
+          }) &&
+            Date.parse(s.date + "T" + s.start + ":00+09:00") <= now &&
+            now < shiftEnd(s),
+          "근무 시간 중 출근 기록이 없는 사람에게만 보낼 수 있습니다.",
+        );
+        check(
+          !(a.nudgedAt > now - 10 * minute),
+          "10분 안에 이미 보냈습니다. 잠시 후 다시 보내세요.",
+        );
+        nudge(d, c, s, a, Math.min(shiftEnd(s), now + 60 * minute));
+        break;
+      }
+      case "attendanceRules": {
+        const old = rulesOf(c);
+        check(
+          old.version === b.version,
+          "설정이 바뀌었습니다. 다시 확인하세요.",
+        );
+        c.attendanceRules = {
+          grace: z.number().int().min(0).max(30).parse(b.grace),
+          nudge: z.boolean().parse(b.nudge),
+          after: z.number().int().min(5).max(50).parse(b.after),
+          version: old.version + 1,
+          by: req.user.name,
+          at: Date.now(),
+        };
         break;
       }
       case "client":
@@ -2645,6 +2782,7 @@ export function service(
           a.pay &&
             !a.closed &&
             !a.needsReview &&
+            !a.timeRequest &&
             b.revision === (a.changes?.length || 0),
           "정산 상태를 다시 확인하세요.",
         );
@@ -2896,6 +3034,31 @@ export function service(
       const s = get(c.shifts, scope);
       punch(s, get(s.people, w.id), mode, now);
       audit(w.id, "punch-" + mode, c.id, scope);
+      save(d);
+    }
+    if (op === "requestTime") {
+      const s = get(c.shifts, scope),
+        a = get(s.people, w.id);
+      check(
+        access.verified &&
+          a.status === "확정" &&
+          !a.absent &&
+          !a.closed &&
+          !a.timeRequest &&
+          Date.parse(s.date + "T" + s.start + ":00+09:00") <= clock(),
+        "근무가 시작된 뒤 마감 전까지 한 건씩 요청할 수 있습니다.",
+      );
+      limit("time" + w.id, 5);
+      const { start, end } = hours.pick({ start: true, end: true }).parse(b);
+      check(start !== end, "출근과 퇴근 시각을 확인하세요.");
+      a.timeRequest = {
+        id: id(),
+        at: Date.now(),
+        start,
+        end,
+        reason: str.parse(b.reason),
+      };
+      audit(w.id, op, c.id, scope);
       save(d);
     }
     if (op === "payslip") {
@@ -3160,9 +3323,27 @@ export function service(
             entry: {
               status: a.absent ? "결근" : status,
               checkin: a.checkin,
-              checkout: a.actual?.end || a.checkout,
+              checkout: a.checkout,
               recheck: needsIdentityCheck(w),
               recorded: !!a.actual,
+              actual: a.actual && {
+                start: a.actual.start,
+                end: a.actual.end,
+                breaks: a.actual.breaks,
+              },
+              canRequestTime:
+                a.status === "확정" &&
+                !a.absent &&
+                !a.closed &&
+                !a.timeRequest &&
+                Date.parse(s.date + "T" + s.start + ":00+09:00") <= clock(),
+              timeRequest: a.timeRequest,
+              timeAnswer: a.timeRequests?.length
+                ? {
+                    result: a.timeRequests.at(-1).result,
+                    reply: a.timeRequests.at(-1).reply,
+                  }
+                : undefined,
               withdrawal: !!a.withdrawal,
               canWithdraw:
                 a.status === "확정" &&

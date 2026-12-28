@@ -1310,6 +1310,8 @@ test("야간 지각과 조퇴 동시 판정 및 결근·미입력 구분", () =>
     absent: 1,
     late: 1,
     early: 1,
+    lateMinutes: 20,
+    earlyMinutes: 30,
     minutes: 320,
   });
 });
@@ -4236,4 +4238,290 @@ test("센터장은 비어 있는 주민등록번호와 계좌만 등록하고 �
     { ...base, name: "사아자", phone: "01000000004", resident: number },
     400,
   );
+});
+
+test("인정 시각은 예정이 기본이고 지각·조퇴만 줄이며 추가 근무는 확인해야 더한다", async () => {
+  const {
+    recognized,
+    beyond,
+    needsReason,
+    withOut,
+    plainBreaks,
+    statusText,
+    board,
+    timesheet,
+    toNudge,
+  } = await import("./attendance.js");
+  const plan = (checkin, checkout, grace) => {
+    const r = recognized(s, { checkin, checkout }, grace);
+    return [r.start, r.end, r.breaks, r.early, r.late, r.over, r.leave].join();
+  };
+  const s = { ...sampleShift, date: "2026-12-01", id: "x", people: [] };
+  assert.equal(plan("08:47", "18:09"), "09:00,18:00,12:00-13:00,13,0,9,0");
+  assert.equal(plan("09:07", "18:00"), "09:07,18:00,12:00-13:00,0,7,0,0");
+  assert.equal(plan("09:07", "18:00", 10), "09:00,18:00,12:00-13:00,0,7,0,0");
+  assert.equal(plan("09:11", "18:00", 10), "09:11,18:00,12:00-13:00,0,11,0,0");
+  // Leaving before lunch must not leave a break outside the shift.
+  assert.equal(plan("09:00", "11:30"), "09:00,11:30,,0,0,0,390");
+  assert.equal(plan(undefined, undefined), "09:00,18:00,12:00-13:00,0,0,0,0");
+  const night = { ...s, start: "22:00", end: "06:00", breaks: "02:00-03:00" };
+  const r = recognized(night, { checkin: "21:50", checkout: "06:20" });
+  assert.deepEqual(
+    [r.start, r.end, r.breaks, r.early, r.over],
+    ["22:00", "06:00", "02:00-03:00", 10, 20],
+  );
+  assert.equal(recognized(night, { checkin: "00:10" }).late, 130);
+  assert.deepEqual(beyond(night, { start: "21:50", end: "06:20" }), {
+    early: 10,
+    over: 20,
+  });
+  assert.deepEqual(beyond(s, { start: "10:00", end: "17:00" }), {
+    early: 0,
+    over: 0,
+  });
+
+  const scanned = { qrIn: 1, qrOut: 2, checkin: "08:47", checkout: "18:09" };
+  for (const [start, end, reason] of [
+    ["09:00", "18:00", false],
+    ["08:47", "18:09", false],
+    ["08:47", "18:00", false],
+    ["08:55", "18:00", true],
+    ["09:00", "18:05", true],
+  ])
+    assert.equal(needsReason(s, scanned, { start, end }), reason);
+  assert.equal(
+    needsReason(
+      s,
+      { ...scanned, qrOut: undefined },
+      { start: "09:00", end: "18:00" },
+    ),
+    true,
+  );
+
+  const out = withOut({
+    start: "09:00",
+    end: "18:00",
+    breaks: "12:00-13:00",
+    out: "15:00-15:30",
+  });
+  assert.equal(settle(s, out).work, 450);
+  assert.equal(plainBreaks(out), "12:00-13:00");
+  assert.throws(
+    () => withOut({ ...out, breaks: "12:00-13:00", out: "12:30-13:30" }),
+    /중복/,
+  );
+  assert.equal(
+    statusText(s, { actual: { ...out, start: "09:25", end: "17:00" } }),
+    "지각 25분 · 조퇴 1시간 · 외출 30분",
+  );
+  assert.equal(statusText(s, { checkin: "09:05" }, 5), "출근");
+
+  const at = (t) => Date.parse(s.date + "T" + t + ":00+09:00");
+  const person = (id, more = {}) => ({ id, status: "확정", ...more });
+  s.people = [
+    person("a", { checkin: "09:05" }),
+    person("b"),
+    person("c", { absent: true }),
+    { id: "d", status: "요청" },
+  ];
+  let b = board(s, at("09:20"));
+  assert.deepEqual(
+    [b.phase, b.total, b.late, b.missing[0].minutes, b.absent.length],
+    ["on", 2, 1, 20, 1],
+  );
+  assert.equal(board(s, at("08:00")).missing.length, 0);
+  b = board(s, at("18:10"));
+  assert.deepEqual([b.phase, b.noOut.length], ["after", 1]);
+
+  const c = { shifts: [s] };
+  const due = (t) =>
+    toNudge(c, at(t))
+      .map((x) => x.a.id)
+      .join();
+  assert.deepEqual(
+    [due("09:09"), due("09:10"), due("09:59"), due("10:00")],
+    ["", "b", "b", ""],
+  );
+  s.people[1].nudgedAt = 1;
+  assert.equal(due("09:10"), "");
+  delete s.people[1].nudgedAt;
+  delete s.people[0].checkin;
+  assert.equal(due("09:10"), "");
+  s.people[0].checkin = "09:00";
+  c.attendanceRules = { nudge: false };
+  assert.equal(due("09:10"), "");
+
+  s.people[0].actual = { ...out, start: "09:25" };
+  const sheet = timesheet(
+    [s, { ...s, id: "y", date: "2026-11-30" }],
+    "2026-12",
+  );
+  assert.equal(sheet.days, 31);
+  const [first, second, third] = sheet.rows;
+  assert.deepEqual(
+    [
+      first.days,
+      first.work,
+      first.late,
+      first.lateMinutes,
+      first.cells[0].marks.join(),
+    ],
+    [1, 425, 1, 25, "지,외"],
+  );
+  assert.deepEqual([second.open, third.absent], [1, 1]);
+});
+
+test("근태 저장은 추가 인정을 확인받고 근로자 정정 요청이 남으면 마감을 막는다", async (t) => {
+  const { store, manage, center } = await adminFixture(t);
+  const seed = store.read();
+  const work = {
+    ...sampleShift,
+    id: "work",
+    date: day(-1),
+    count: 3,
+    people: [
+      {
+        id: "w",
+        status: "확정",
+        checkin: "08:47",
+        checkout: "18:09",
+        qrIn: 1,
+        qrOut: 2,
+      },
+      { id: "v", status: "확정" },
+    ],
+  };
+  seed.centers[0].shifts = [
+    work,
+    {
+      ...work,
+      id: "live",
+      date: day(),
+      start: "00:00",
+      end: "23:59",
+      people: [
+        { id: "v", status: "확정" },
+        { id: "w", status: "확정", checkin: "00:00" },
+      ],
+    },
+  ];
+  seed.centers[0].workers = ["w", "v"].map((id, i) => ({
+    id,
+    name: "가상" + id,
+    phone: "0100000000" + i,
+    days: {},
+  }));
+  store.save(seed);
+  const entry = (shift = 0, i = 0) =>
+    store.read().centers[0].shifts[shift].people[i];
+  const send = (body, status, op = "attend") =>
+    manage(
+      op,
+      {
+        shift: "work",
+        worker: "w",
+        punchRevision: 2,
+        breaks: work.breaks,
+        ...body,
+      },
+      status,
+    );
+  const raw = { start: "08:47", end: "18:09" };
+  assert.match((await send(raw, 400)).error, /22분/);
+  await send({ start: "09:00", end: "18:00" });
+  assert.equal(entry().pay.work, 480);
+  assert.deepEqual([entry().checkin, entry().checkout], ["08:47", "18:09"]);
+  assert.equal(entry().changes[0].reason, "예정 시각 기준 인정");
+  await send({ ...raw, extra: true }, 400);
+  await send({ ...raw, extra: true, reason: "상차 준비" });
+  assert.deepEqual([entry().pay.work, entry().changes[1].extra], [502, 22]);
+
+  const d = store.read();
+  d.centers[0].shifts[0].people[0].timeRequest = {
+    id: "ask",
+    at: 1,
+    start: "09:00",
+    end: "18:30",
+    reason: "정리",
+  };
+  store.save(d);
+  assert.match((await send({ revision: 2 }, 400, "close")).error, /상태/);
+  await send({ start: "09:00", end: "18:00", reason: "확인" }, 400);
+  await send({ request: "other", reply: "아님" }, 400, "rejectTime");
+  await send({ request: "ask", reply: "기록 확인" }, undefined, "rejectTime");
+  assert.equal(entry().timeRequest, undefined);
+  assert.equal(entry().timeRequests[0].result, "반려");
+  assert.match(store.read().jobs[0].body, /기록 확인/);
+  await send({ revision: 2 }, undefined, "close");
+
+  await manage("nudge", { shift: "work", worker: "v" }, 400);
+  await manage("nudge", { shift: "live", worker: "w" }, 400);
+  await manage("nudge", { shift: "live", worker: "v" });
+  await manage("nudge", { shift: "live", worker: "v" }, 400);
+  assert.equal(store.read().jobs[0].kind, "출근 확인");
+  await manage("checkin", { shift: "live", worker: "v", start: "00:01" });
+  await manage("attendanceRules", {
+    grace: 5,
+    after: 15,
+    nudge: true,
+    version: 0,
+  });
+  await manage(
+    "attendanceRules",
+    { grace: 5, after: 15, nudge: true, version: 0 },
+    400,
+  );
+  await manage(
+    "attendanceRules",
+    { grace: 99, after: 15, nudge: true, version: 1 },
+    400,
+  );
+  // Checked in before the phone picked it up: the text is no longer sent.
+  assert.equal(
+    store.read().jobs.find((j) => j.kind === "출근 확인").status,
+    "cancelled",
+  );
+  assert.equal(store.read().centers[0].id, center);
+});
+
+test("발송폰이 문자를 가져갈 때 미출근자에게 확인 문자를 한 번만 등록한다", async (t) => {
+  const { store, manage, post, useToken } = await adminFixture(t);
+  const phone = testPhone();
+  const { code } = await manage("pair");
+  const { token } = await post("/phone/pair", phone("pair", { code }));
+  useToken(token);
+  const local = new Date(Date.now() + 9 * 3600000 - 20 * 60000).toISOString();
+  const d = store.read(),
+    c = d.centers[0];
+  c.workers = ["a", "b", "c"].map((id, i) => ({
+    id,
+    name: "가상" + id,
+    phone: "0100000000" + i,
+    days: {},
+  }));
+  c.shifts = [
+    {
+      ...sampleShift,
+      id: "now",
+      date: local.slice(0, 10),
+      start: local.slice(11, 16),
+      end: new Date(Date.now() + 12 * 3600000).toISOString().slice(11, 16),
+      breaks: "",
+      count: 3,
+      people: [
+        { id: "a", status: "확정", checkin: local.slice(11, 16) },
+        { id: "b", status: "확정" },
+        { id: "c", status: "확정", absent: true },
+      ],
+    },
+  ];
+  store.save(d);
+  const sent = await post("/phone/claim", phone("claim", {}, token));
+  assert.match(sent.body, /가상b님.*출근 기록이 없습니다/);
+  await post("/phone/claim", phone("claim", {}, token));
+  assert.equal(
+    store.read().jobs.filter((j) => j.kind === "출근 확인").length,
+    1,
+  );
+  assert.ok(store.read().centers[0].shifts[0].people[1].nudgedAt);
 });

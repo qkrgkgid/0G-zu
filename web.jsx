@@ -26,8 +26,22 @@ import { RepeatShift } from "./repeat.jsx";
 import { lastTerms, bulkRows } from "./repeat.js";
 import { BulkWork, bulkKinds } from "./bulkwork.jsx";
 import { kst, Trend, History } from "./operations.jsx";
-import { Bulk, Schedule, Candidates, Statistics } from "./staffing.jsx";
-import { attendance, customHours, willing, vacancies } from "./staffing.js";
+import {
+  Board,
+  HoursForm,
+  Timesheet,
+  AttendanceRules,
+  MyTimes,
+} from "./attendance.jsx";
+import { rulesOf, statusText } from "./attendance.js";
+import {
+  Bulk,
+  workbook,
+  Schedule,
+  Candidates,
+  Statistics,
+} from "./staffing.jsx";
+import { customHours, willing, vacancies } from "./staffing.js";
 import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -1647,6 +1661,7 @@ function Admin() {
         ? "급여 정산"
         : pages[i];
   const jobs = data.jobs.filter((j) => j.center === c.id);
+  const { grace } = rulesOf(c);
   const needle = query.trim().toLowerCase().replace(/[- ]/g, "");
   const matches =
     page === 1
@@ -1686,7 +1701,8 @@ function Admin() {
   const needsWork = (s, a) =>
     payroll
       ? !!a.pay && (!a.paid || a.needsReview)
-      : !a.closed && (a.needsReview || (!a.absent && !a.actual));
+      : !a.closed &&
+        (a.needsReview || a.timeRequest || (!a.absent && !a.actual));
   const workAll = shifts.flatMap((s) =>
     s.people
       .filter((a) => a.status === "확정")
@@ -2442,6 +2458,17 @@ function Admin() {
                   </div>
                 )}
               </header>
+              {!payroll && !monthly && (
+                <Board
+                  c={c}
+                  shifts={shifts}
+                  now={data.now}
+                  person={person}
+                  action={action}
+                  run={run}
+                  canInvite={visible.includes(0)}
+                />
+              )}
               {bulk.length > 0 && (
                 <div className="bulk-actions">
                   {bulk.map(([step, items]) => (
@@ -2460,44 +2487,8 @@ function Admin() {
                 person={person}
                 now={data.now}
                 field={field}
+                brief={!payroll && !monthly}
               />
-              {!payroll &&
-                !monthly &&
-                shifts
-                  .filter((s) =>
-                    s.people.some(
-                      (a) =>
-                        a.status === "확정" &&
-                        !a.closed &&
-                        !a.absent &&
-                        !a.actual,
-                    ),
-                  )
-                  .map((s) => (
-                    <div className="line" key={s.id}>
-                      <strong>
-                        {s.site} · {s.start}
-                      </strong>
-                      <div className="actions">
-                        {["in", "out"].map((mode) => (
-                          <button
-                            key={mode}
-                            className="ghost"
-                            onClick={() =>
-                              action(
-                                "현장 " +
-                                  (mode === "in" ? "출근" : "퇴근") +
-                                  " QR",
-                                { shift: s.id, mode },
-                              )
-                            }
-                          >
-                            {mode === "in" ? "출근 QR" : "퇴근 QR"}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
               {!people.some((x) => x.status === "확정") && (
                 <p>확정된 근무자가 없습니다.</p>
               )}
@@ -2525,7 +2516,8 @@ function Admin() {
                           a.checkin +
                           (a.checkout ? " · 퇴근 " + a.checkout : "")
                         : null,
-                    attendance(s, a).join(" · "),
+                    statusText(s, a, grace),
+                    a.timeRequest && "근로자 정정 요청",
                     a.absent && a.absenceLog?.at(-1)?.reason,
                     a.needsReview && "재검토 필요",
                     a.pay && "지급액 " + won(a.pay.net ?? a.pay.total),
@@ -2636,8 +2628,19 @@ function Admin() {
                 ),
               )}
               {!field && <History shifts={shifts} person={person} />}
-              {!field && <Statistics shifts={shifts} person={person} />}
+              {!field && (
+                <Statistics grace={grace} shifts={shifts} person={person} />
+              )}
             </section>
+            {!field && monthly && (
+              <Timesheet
+                c={c}
+                shifts={shifts}
+                month={period}
+                person={person}
+                workbook={workbook}
+              />
+            )}
             {!field && !payroll && money}
             {!field && !payroll && monthly && (
               <Trend c={c} date={date} open={pick} />
@@ -2738,6 +2741,7 @@ function Admin() {
                 <Rates r={c.rate} />
               </Form>
             </section>
+            <AttendanceRules c={c} run={run} Form={Form} Field={Field} />
             <ContractDefaults c={c} run={run} />
             {data.owner && !trial && (
               <section>
@@ -3413,6 +3417,7 @@ function Admin() {
           )}
           {Object.values(bulkKinds).includes(modal.kind) && (
             <BulkWork
+              grace={grace}
               kind={modal.step}
               items={modal.items}
               person={person}
@@ -3491,41 +3496,16 @@ function Admin() {
                 </p>
               )}
               {!payroll && !a.closed && (
-                <Form
-                  submit={(v) =>
-                    run("attend", {
-                      ...v,
-                      shift: s.id,
-                      worker: w.id,
-                      punchRevision: modal.punchRevision,
-                    })
-                  }
-                  label={field ? "근태 저장" : "근태 저장 및 계산"}
-                >
-                  {a.actual ? (
-                    <Field name="reason" title="근태 수정 사유" />
-                  ) : a.qrIn || a.qrOut ? (
-                    <Field
-                      name="reason"
-                      title="QR 시각 변경 또는 퇴근 누락 시 사유"
-                      optional
-                    />
-                  ) : null}
-                  <p>실제 퇴근 시각과 무급 휴게 구간을 확인하세요.</p>
-                  <Hours
-                    s={
-                      a.actual || {
-                        ...s,
-                        start: a.checkin || s.start,
-                        end: a.checkout || s.end,
-                      }
-                    }
-                  />
-                  <label>
-                    <input type="checkbox" required /> 실제 근무와 휴게를
-                    확인했습니다.
-                  </label>
-                </Form>
+                <HoursForm
+                  key={(a.changes?.length || 0) + (a.timeRequest?.id || "")}
+                  c={c}
+                  s={s}
+                  a={a}
+                  w={w}
+                  field={field}
+                  run={run}
+                  revision={modal.punchRevision}
+                />
               )}
               {a.pay && (
                 <pre>
@@ -3863,6 +3843,9 @@ function Portal() {
                 )}
                 {a.status === "확정" && !proposal && (
                   <Scanner shift={id} act={act} a={a} />
+                )}
+                {a.status === "확정" && (
+                  <MyTimes a={a} brief={brief} shift={id} act={act} />
                 )}
                 {a.closed && (
                   <PayButton

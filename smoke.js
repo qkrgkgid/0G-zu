@@ -452,9 +452,16 @@ try {
   await simulateCamera("출근", "출근 15:00 · 퇴근 —");
   clock += 11 * 3600000;
   await simulateCamera("퇴근", "출근 15:00 · 퇴근 02:00");
+  await mobile.getByText("담당자 확인 전").waitFor();
+  await click(mobile, "시각이 달라요 · 정정 요청");
+  await fill(mobile, { reason: "시각 확인 요청" });
+  await click(mobile, "요청 보내기");
+  await mobile.getByText(/정정 요청 확인 중 · 15:00 ~ 02:00/).waitFor();
   await admin.reload();
   await button("근태·정산");
   await button("근태 입력");
+  await admin.getByText(/근로자 정정 요청 · 15:00 ~ 02:00/).waitFor();
+  await button("요청 시각 넣기");
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("근태 저장 및 계산");
   await admin.locator(".money-summary > summary").click();

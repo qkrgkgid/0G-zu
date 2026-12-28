@@ -107,6 +107,21 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
     }
     // Attendance: no check-in yet, or past days without hours.
     if (can(2) && role !== "payroll") {
+      const asked = c.shifts
+        .filter((s) => s.people.some((a) => a.timeRequest && !a.closed))
+        .map((s) => s.date)
+        .sort();
+      if (asked.length)
+        add(c, {
+          key: "time" + c.id,
+          tone: "warn",
+          title: `근태 정정 요청 ${c.shifts.reduce((n, s) => n + s.people.filter((a) => a.timeRequest && !a.closed).length, 0)}건`,
+          detail: "근로자가 출퇴근 시각을 고쳐 달라고 요청했습니다.",
+          button: "요청 보기",
+          page: 2,
+          date: asked[0],
+          monthly: true,
+        });
       let missing = 0,
         old = 0,
         oldest = "";

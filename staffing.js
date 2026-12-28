@@ -1,5 +1,6 @@
 import { eligible, restriction } from "./suitability.js";
 import { interval, minutes } from "./domain.js";
+import { detail, statusText } from "./attendance.js";
 
 export const reserved = (a) => !a.absent && ["확정", "요청"].includes(a.status);
 export const vacancies = (s) =>
@@ -59,27 +60,23 @@ export function unavailableReason(w, s) {
   return "";
 }
 
-// Use the date closest to the planned start when a night shift crosses midnight.
-export function attendance(s, a) {
+export function attendance(s, a, grace = 0) {
   if (a.absent) return ["결근"];
   if (!a.checkin && !a.actual) return ["미입력"];
-  const [start, end] = interval(s.start, s.end);
-  let t = minutes(a.actual?.start || a.checkin);
-  const offset = Math.round((start - t) / 1440) * 1440;
-  const result = [];
-  if (t + offset > start) result.push("지각");
-  if (a.actual && interval(a.actual.start, a.actual.end)[1] + offset < end)
-    result.push("조퇴");
+  const x = detail(s, a, grace);
+  const result = [x.late && "지각", x.early && "조퇴"].filter(Boolean);
   return result.length ? result : [a.actual ? "정상" : "출근"];
 }
 
-export function stats(shifts) {
+export function stats(shifts, grace = 0) {
   const all = {
     total: 0,
     present: 0,
     absent: 0,
     late: 0,
     early: 0,
+    lateMinutes: 0,
+    earlyMinutes: 0,
     minutes: 0,
   };
   const workers = new Map();
@@ -93,17 +90,27 @@ export function stats(shifts) {
         absent: 0,
         late: 0,
         early: 0,
+        lateMinutes: 0,
+        earlyMinutes: 0,
         minutes: 0,
         history: [],
       };
-      const labels = attendance(s, a);
-      row.history.push({ date: s.date, site: s.site, labels });
+      const labels = attendance(s, a, grace);
+      row.history.push({
+        date: s.date,
+        site: s.site,
+        labels,
+        text: statusText(s, a, grace),
+      });
       for (const x of [all, row]) {
         x.total++;
         if (a.absent) x.absent++;
         else if (a.actual || a.checkin) x.present++;
         if (labels.includes("지각")) x.late++;
         if (labels.includes("조퇴")) x.early++;
+        const { late, early } = detail(s, a, grace);
+        x.lateMinutes += late;
+        x.earlyMinutes += early;
         x.minutes += a.pay?.work || 0;
       }
       workers.set(a.id, row);

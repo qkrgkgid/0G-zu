@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { day, won } from "./domain.js";
-import { attendance, willing } from "./staffing.js";
+import { willing } from "./staffing.js";
+import { statusText, rulesOf } from "./attendance.js";
 import { summary } from "./payroll.js";
 import { History, expiry, summaryLabel } from "./profile.jsx";
 import { contractStatus } from "./agreements.jsx";
@@ -621,13 +622,16 @@ export function PersonnelCard({
                   예정 {s.start} ~ {s.end} ·{" "}
                   {a.status === "취소"
                     ? "배정 취소"
-                    : attendance(s, a).join(" · ")}
+                    : statusText(s, a, rulesOf(c).grace)}
                 </small>
                 {!a.absent && (a.actual || a.checkin) && (
                   <p>
                     실제 {a.actual?.start || a.checkin} ~{" "}
                     {a.actual?.end || a.checkout || "퇴근 미입력"} · 휴게{" "}
                     {a.actual ? a.actual.breaks || "없음" : "미확인"}
+                    {a.actual &&
+                      a.checkin &&
+                      ` · 기록 ${a.checkin} ~ ${a.checkout || "—"}`}
                   </p>
                 )}
               </div>
