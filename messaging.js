@@ -16,7 +16,7 @@ export function invitation(center, s, until) {
       " · 예상 일급 " +
       won(pay(s, s).total),
     deadline +
-      "(한국시간)까지 본인 인증 후 전체 조건을 확인하고 수락·서명하세요.",
+      "(한국시간)까지 본인 인증 후 전체 조건을 확인하고 수락·서명하세요. 먼저 수락한 순서로 확정됩니다.",
   ].join("\n");
 }
 export const kinds = ["희망일", "출근 요청", "출근 확정", "출근 알림"];

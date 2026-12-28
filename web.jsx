@@ -3899,6 +3899,9 @@ function Portal() {
                   ))}
                 {a.status === "요청" && (
                   <div className="actions portal-answer">
+                    <small>
+                      먼저 수락한 순서로 확정됩니다. 정원이 차면 마감됩니다.
+                    </small>
                     <button
                       onClick={() =>
                         act("accept", { shift: id }).catch((e) =>

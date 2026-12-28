@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { day, won, wageLabel, fullLabels } from "./domain.js";
 import { workerColumns, guide } from "./registry.js";
 import { span } from "./attendance.js";
-import { stats, vacancies, willing } from "./staffing.js";
+import { seats, stats, vacancies, willing } from "./staffing.js";
 
 const shiftLabels = {
   operator: "운영사",
@@ -289,8 +289,11 @@ export function Candidates({ c, s, call, run, dispatch }) {
     [selected, pick] = useState([]),
     [message, info] = useState("조회 중…"),
     [busy, lock] = useState(false);
-  const left = vacancies(s),
-    max = Math.min(left, 100);
+  const open = seats(s),
+    left = vacancies(s),
+    asked = s.people.filter((a) => a.status === "요청").length,
+    // One request at a time covers this many people.
+    max = open ? 100 : 0;
   useEffect(() => {
     let active = true;
     call("admin/candidates", { center: c.id, shift: s.id })
@@ -320,7 +323,24 @@ export function Candidates({ c, s, call, run, dispatch }) {
     }
   }
   async function invite(ids) {
-    if (!confirm(ids.length + "명에게 출근 요청 문자를 등록할까요?")) return;
+    const many = asked + ids.length > open;
+    if (
+      !confirm(
+        ids.length +
+          "명에게 출근 요청 문자를 등록할까요?" +
+          (many
+            ? "\n\n빈자리는 " +
+              open +
+              "명입니다. 먼저 수락한 순서로 확정되고, 정원이 차면 남은 요청은 자동으로 마감됩니다."
+            : "") +
+          (ids.length > 15
+            ? "\n\n문자는 1분에 15건까지 나가므로 모두 보내는 데 " +
+              Math.ceil(ids.length / 15) +
+              "분쯤 걸립니다."
+            : ""),
+      )
+    )
+      return;
     lock(true);
     try {
       await run(
@@ -379,8 +399,8 @@ export function Candidates({ c, s, call, run, dispatch }) {
   return (
     <>
       <p>
-        추가 요청 가능 {left}명 · 근무 종료 전 최대 2시간 응답 대기 · 한 번에
-        최대 100명
+        빈자리 {open}명{asked > 0 && " · 응답 대기 " + asked + "명"} · 먼저
+        수락한 순서로 확정 · 최대 2시간 응답 대기 · 한 번에 최대 100명
       </p>
       <h3>배정 및 응답</h3>
       {s.people.map((a) => (
@@ -416,11 +436,11 @@ export function Candidates({ c, s, call, run, dispatch }) {
         {requirements(s)} · 중복 근무 확인 · 예비 순번, 희망일 제출, 이 직무
         숙련도, 이 직무 근무 횟수, 재근무 희망 순
       </small>
-      {max > 0 && first.length > 0 && (
+      {left > 0 && first.length > 0 && (
         <p>
           우선 추천 ·{" "}
           {first
-            .slice(0, max)
+            .slice(0, left)
             .map((x) => people.get(x.id)?.name)
             .join(", ")}
         </p>
@@ -428,14 +448,27 @@ export function Candidates({ c, s, call, run, dispatch }) {
       {message && <p>{message}</p>}
       {max > 0 && (
         <div className="actions">
-          <button
-            className="ghost"
-            onClick={() =>
-              pick(selected.length ? [] : first.slice(0, max).map((x) => x.id))
-            }
-          >
-            {selected.length ? "선택 해제" : "정원만큼 선택"}
-          </button>
+          {first.length > 0 && (
+            <button
+              className="ghost"
+              onClick={() => pick(first.slice(0, max).map((x) => x.id))}
+            >
+              전체 선택 {Math.min(first.length, max)}명
+            </button>
+          )}
+          {left > 0 && left < first.length && (
+            <button
+              className="ghost"
+              onClick={() => pick(first.slice(0, left).map((x) => x.id))}
+            >
+              빈자리만큼 {left}명
+            </button>
+          )}
+          {selected.length > 0 && (
+            <button className="ghost" onClick={() => pick([])}>
+              선택 해제
+            </button>
+          )}
           <button
             disabled={busy || !selected.length || selected.length > max}
             onClick={() => invite(selected)}
@@ -451,9 +484,24 @@ export function Candidates({ c, s, call, run, dispatch }) {
             불가·다른 시간으로 답한 직원 {later.length}명 · 다시 물어보기
           </summary>
           <small>
-            일정이 바뀌었을 수 있어 요청은 보낼 수 있습니다. [정원만큼 선택]에는
-            들어가지 않으니 필요한 사람만 직접 고르세요.
+            일정이 바뀌었을 수 있어 요청은 보낼 수 있습니다. 위의 [전체
+            선택]에는 들어가지 않습니다.
           </small>
+          {max > 0 && (
+            <button
+              className="ghost"
+              onClick={() =>
+                pick(
+                  [...new Set([...selected, ...later.map((x) => x.id)])].slice(
+                    0,
+                    max,
+                  ),
+                )
+              }
+            >
+              이 {later.length}명도 모두 선택
+            </button>
+          )}
           {later.map(row)}
         </details>
       )}

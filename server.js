@@ -49,7 +49,7 @@ import {
 } from "./roster.js";
 import { canScan, punch, payError } from "./onsite.js";
 import { purge, reminderEligible } from "./operations.js";
-import { reserved, vacancies, willing } from "./staffing.js";
+import { reserved, seats, willing } from "./staffing.js";
 import { settle, weekInfo, breakdown, summary } from "./payroll.js";
 import {
   authenticate,
@@ -411,6 +411,31 @@ export function service(
           (x) => x.received > now - inboxDays * 1440 * minute,
         );
     return d;
+  }
+  // The last seat was taken: open requests end, and texts not sent yet stay
+  // unsent. The people asked are free for other shifts again.
+  function closeWhenFull(d, c, s) {
+    if (seats(s) > 0) return;
+    const left = s.people.filter((a) => a.status === "요청");
+    if (!left.length) return;
+    const digests = new Set(
+      left.map((a) => get(c.workers, a.id).links?.[s.id]?.digest),
+    );
+    for (const a of left) Object.assign(a, { status: "만료", full: true });
+    for (const j of d.jobs)
+      if (
+        j.center === c.id &&
+        ["출근 요청", "근무조건 변경"].includes(j.kind) &&
+        ["queued", "failed"].includes(j.status) &&
+        j.body &&
+        digests.has(hash(j.body.split("/#").at(-1)))
+      ) {
+        j.status = "cancelled";
+        j.body = "";
+      }
+    record(s, "시스템", "정원이 차서 남은 요청 마감", {
+      workers: left.map((a) => a.id),
+    });
   }
   function enqueue(
     d,
@@ -2425,7 +2450,11 @@ export function service(
             "취소 요청을 확인하세요.",
           );
         check(
-          count >= active.length - cancelled.size,
+          // Open requests hold no seat; a full cancellation tells everybody.
+          count >=
+            active.filter(
+              (a) => !cancelled.has(a.id) && (!count || a.status === "확정"),
+            ).length,
           "감원할 인원만큼 취소 대상을 직접 선택하세요.",
         );
         if (update) {
@@ -2561,6 +2590,7 @@ export function service(
             logEvent(a, label + " 문자 등록", a.contract, d.jobs[0].id);
         }
         record(s, req.user.name, "배정 변경", changes);
+        closeWhenFull(d, c, s);
         response = { count: changes.messages.length };
         break;
       }
@@ -2586,7 +2616,7 @@ export function service(
           .max(100)
           .parse(b.workers ?? [b.worker]);
         check(ids.length === new Set(ids).size, "선택한 명단이 중복됩니다.");
-        check(vacancies(s) >= ids.length, "남은 정원을 확인하세요.");
+        check(seats(s) > 0, "정원이 모두 찼습니다.");
         for (const key of ids) {
           const w = get(c.workers, key);
           check(
@@ -2640,7 +2670,7 @@ export function service(
           );
         else
           check(
-            vacancies(s) > 0 && !blockedPhones(s).has(person().phone),
+            seats(s) > 0 && !blockedPhones(s).has(person().phone),
             "정원과 중복 근무를 확인하세요.",
           );
         if (absent) {
@@ -2668,6 +2698,7 @@ export function service(
           at: Date.now(),
           by: req.user.name,
         });
+        closeWhenFull(d, c, s);
         break;
       }
       case "qr": {
@@ -3034,6 +3065,10 @@ export function service(
     check(c && c.workers.includes(w), "링크가 만료되었습니다.");
     if (scope !== "survey") {
       const entry = get(get(c.shifts, scope).people, w.id);
+      check(
+        !(entry.status === "만료" && entry.full),
+        "정원이 모두 차서 모집이 끝났습니다. 다음 근무 때 다시 연락드리겠습니다.",
+      );
       if (entry.contract)
         check(
           !needsIdentityCheck(w),
@@ -3323,6 +3358,10 @@ export function service(
         check(a.status === "요청", "응답 기한이 지났거나 처리되었습니다.");
         if (op === "accept") {
           check(
+            seats(s) > 0,
+            "정원이 모두 차서 모집이 끝났습니다. 센터에 문의하세요.",
+          );
+          check(
             eligible(w, s),
             "배정 요건이 변경되었습니다. 센터에 문의하세요.",
           );
@@ -3368,7 +3407,10 @@ export function service(
             undefined,
             s,
           );
-        if (op === "accept") scheduleReminder(d, c, s, w);
+        if (op === "accept") {
+          scheduleReminder(d, c, s, w);
+          closeWhenFull(d, c, s);
+        }
       }
     }
     if (["receive", "accept", "decline", "availability"].includes(op)) {

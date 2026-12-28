@@ -62,7 +62,7 @@ try {
   const dialog = page.getByRole("dialog");
   await dialog.getByText("솔빛 유통센터 · 상품 분류").waitFor();
   await dialog.getByText("대체 인력 후보 5명").waitFor();
-  await button("정원만큼 선택");
+  await button(/^빈자리만큼/);
   page.on("dialog", (d) => d.accept());
   await button("선택 3명 요청");
   await dialog.waitFor({ state: "detached" });

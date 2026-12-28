@@ -6,6 +6,14 @@ import { detail, statusText } from "./attendance.js";
 export const reserved = (a) => !a.absent && ["확정", "요청"].includes(a.status);
 export const vacancies = (s) =>
   Math.max(0, s.count - s.people.filter(reserved).length);
+// Seats nobody has accepted yet. More people may be asked than there are seats:
+// whoever accepts first gets one. vacancies() also leaves out seats that
+// pending requests may still fill, for "how many more to ask".
+export const seats = (s) =>
+  Math.max(
+    0,
+    s.count - s.people.filter((a) => a.status === "확정" && !a.absent).length,
+  );
 const timeRange = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 export function customHours(value) {
   return (

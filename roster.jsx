@@ -19,6 +19,11 @@ export function Revision({ s, c, run, archive, jobs }) {
   const cancelled = ids("cancel"),
     keep = ids("keep");
   const remaining = active.length - cancelled.length;
+  // Open requests hold no seat, unless the whole shift is called off.
+  const holding = active.filter(
+    (a) =>
+      choices[a.id] !== "cancel" && (!Number(count) || a.status === "확정"),
+  ).length;
   const update = conditions.trim() !== base.conditions;
   const notices = update ? active.length : cancelled.length + keep.length;
   const version = rosterVersion(base),
@@ -130,8 +135,8 @@ export function Revision({ s, c, run, archive, jobs }) {
         <p>
           유지 {remaining}명 · 취소 {cancelled.length}명 · 안내 문자 {notices}건
         </p>
-        {remaining > count && (
-          <strong>취소할 인원을 {remaining - count}명 더 선택하세요.</strong>
+        {holding > count && (
+          <strong>취소할 인원을 {holding - count}명 더 선택하세요.</strong>
         )}
         {stale && <strong>배정이 바뀌었습니다. 창을 다시 열어 주세요.</strong>}
         <label>
@@ -142,7 +147,7 @@ export function Revision({ s, c, run, archive, jobs }) {
           disabled={
             stale ||
             busy ||
-            remaining > count ||
+            holding > count ||
             (!notices && !update && Number(count) === base.count)
           }
         >

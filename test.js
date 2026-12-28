@@ -251,7 +251,6 @@ test("센터 격리, 문자 선점, OTP, 정원, 서명과 정산 마감", async
   await admin("checkin", { worker, shift, start: "15:00" }, 400);
   await admin("availability", { worker: c.workers[1].id, days });
   await admin("invite", { worker, shift });
-  await admin("invite", { worker: c.workers[1].id, shift }, 400);
   await portal("accept", { shift }, 400);
   const invitation = (await api("phone/claim", {})).body;
   assert.match(invitation, /예상 일급 179,000원/);
@@ -1143,7 +1142,8 @@ test("배정 취소 검토, 증감원, 서명 보존과 예비 인력 우선 추
   await post("/portal/withdraw", request, 400);
   assert.equal(current().people[0].status, "확정");
   await manage("revise", { ...stale, count: 3 }, 400);
-  await manage("revise", { ...change(), count: 1 }, 400);
+  // Calling the whole shift off needs everybody picked, pending or not.
+  await manage("revise", { ...change(), count: 0, cancelled: ["w1"] }, 400);
   await manage("revise", { ...change(), count: 3, keep: ["w1"] });
   assert.equal(current().people[0].withdrawal, undefined);
   assert.equal(current().count, 3);
@@ -1288,7 +1288,22 @@ test("일괄 등록 검증, 연락처 수정, 결원 보충 및 센터 간 중�
   assert.equal(store.read().jobs.length, 0);
   await manage("invite", { shift, workers: [second.id, third.id] });
   assert.equal(store.read().jobs.length, 2);
+  const mark = (id, status) => {
+    const data = store.read();
+    data.centers[0].shifts[0].people.find((a) => a.id === id).status = status;
+    store.save(data);
+  };
+  mark(second.id, "확정");
+  mark(third.id, "확정");
   await manage("absence", { ...args, absent: false }, 400);
+  // A pending request does not hold the seat: the person who is back takes it.
+  mark(third.id, "요청");
+  await manage("absence", { ...args, absent: false });
+  assert.equal(
+    store.read().centers[0].shifts[0].people.find((a) => a.id === third.id)
+      .status,
+    "만료",
+  );
   assert.equal(
     store.read().centers[0].shifts[0].people[0].contract.digest,
     "saved",
@@ -4888,4 +4903,97 @@ test("희망일 미제출이나 불가로 답한 직원에게도 출근을 요�
     store.read().centers[0].shifts[0].people.find((a) => a.id === "no").status,
     "확정",
   );
+});
+
+test("빈자리보다 많이 요청하고 먼저 수락한 순서로 확정한 뒤 나머지를 마감한다", async (t) => {
+  const { store, manage, post } = await adminFixture(t);
+  await manage("shift", { ...sampleShift, date: day(1), count: 2 });
+  let d = store.read();
+  const s = d.centers[0].shifts[0];
+  const ids = ["a", "b", "c", "e", "f"];
+  d.centers[0].workers = ids.map((id, i) => ({
+    id,
+    name: "가상" + id,
+    phone: "0100000000" + i,
+    days: {},
+  }));
+  store.save(d);
+  await manage("invite", { shift: s.id, workers: ids.slice(0, 4) });
+  // Asking more is fine while a seat is open, even with everybody pending.
+  await manage("invite", { shift: s.id, workers: ["f"] });
+  const session = "personal",
+    links = {};
+  d = store.read();
+  for (const w of d.centers[0].workers) {
+    const job = d.jobs.find((j) => j.phone === w.phone);
+    assert.match(job.body, /먼저 수락한 순서/);
+    links[w.id] = job.body.split("/#").at(-1);
+    Object.assign(w.links[s.id], {
+      session: sha256(session),
+      sessionEnd: Date.now() + 600000,
+    });
+  }
+  store.save(d);
+  const act = (id, op, status) =>
+    post("/portal/" + op, { link: links[id], session, shift: s.id }, status);
+  const people = () =>
+    Object.fromEntries(
+      store.read().centers[0].shifts[0].people.map((a) => [a.id, a.status]),
+    );
+  await act("c", "accept");
+  assert.deepEqual(people(), {
+    a: "요청",
+    b: "요청",
+    c: "확정",
+    e: "요청",
+    f: "요청",
+  });
+  await act("b", "decline");
+  await act("a", "accept");
+  assert.deepEqual(people(), {
+    a: "확정",
+    b: "거절",
+    c: "확정",
+    e: "만료",
+    f: "만료",
+  });
+  // Texts not handed to the phone yet are not sent any more.
+  const asked = store.read().jobs.filter((j) => j.kind === "출근 요청");
+  assert.equal(asked.length, 5);
+  assert.ok(asked.every((j) => j.status === "cancelled"));
+  assert.match((await act("e", "state", 400)).error, /정원이 모두 차서/);
+  assert.match((await act("e", "accept", 400)).error, /정원이 모두 차서/);
+  await manage("invite", { shift: s.id, workers: ["e"] }, 400);
+
+  // A seat opens again: the same people can be asked once more, and lowering
+  // the headcount ends the open requests without choosing them one by one.
+  const revise = (args, status) => {
+    const now = store.read().centers[0].shifts[0];
+    return manage(
+      "revise",
+      {
+        shift: s.id,
+        version: rosterVersion(now),
+        reason: "물량",
+        conditions: now.conditions,
+        cancelled: [],
+        keep: [],
+        approved: true,
+        ...args,
+      },
+      status,
+    );
+  };
+  await revise({ count: 3 });
+  await manage("invite", { shift: s.id, workers: ["e", "f"] });
+  await revise({ count: 1 }, 400);
+  await revise({ count: 0, cancelled: ["a", "c"] }, 400);
+  await revise({ count: 2 });
+  assert.deepEqual(people(), {
+    a: "확정",
+    b: "거절",
+    c: "확정",
+    e: "만료",
+    f: "만료",
+  });
 });
