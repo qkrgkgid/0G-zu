@@ -23,6 +23,7 @@ import { trial, Trial } from "./trial.jsx";
 import { staffing, bounds } from "./onsite.js";
 import { Checks, Scanner, Display } from "./onsite.jsx";
 import { RepeatShift } from "./repeat.jsx";
+import { ShiftPlan } from "./presets.jsx";
 import { lastTerms, bulkRows } from "./repeat.js";
 import { BulkWork, bulkKinds } from "./bulkwork.jsx";
 import { kst, Trend, History } from "./operations.jsx";
@@ -1549,6 +1550,8 @@ function Admin() {
           "removeResident",
           "saveForm",
           "removeForm",
+          "savePreset",
+          "removePreset",
         ].includes(op)
       )
         open(null);
@@ -1561,7 +1564,9 @@ function Admin() {
               : ""),
         );
       else if (message) alert(message);
-      return ["saveForm", "shift", "copyShift"].includes(op) ? r : true;
+      return ["saveForm", "shift", "copyShift", "createShifts"].includes(op)
+        ? r
+        : true;
     } catch (e) {
       alert(e.message);
     }
@@ -1930,15 +1935,19 @@ function Admin() {
               >
                 운영사 TO 엑셀
               </button>
-              {c.shifts.length > 0 && (
-                <button className="ghost" onClick={() => action("근무 복사")}>
-                  지난 근무 복사
-                </button>
-              )}
-              <button onClick={() => action("근무조 등록")}>
+              <button
+                className={c.shifts.length ? "ghost" : ""}
+                onClick={() => action("근무조 등록")}
+              >
                 <Plus />
                 근무조 등록
               </button>
+              {c.shifts.length > 0 && (
+                <button onClick={() => action("2주 근무표")}>
+                  <CalendarDays />
+                  2주 근무표
+                </button>
+              )}
             </div>
           ) : page === 1 ? (
             <div className="actions">
@@ -2016,8 +2025,8 @@ function Admin() {
                       </button>
                     )}
                     {!dispatch && c.shifts.length > 0 && (
-                      <button onClick={() => action("근무 복사")}>
-                        지난 근무 복사
+                      <button onClick={() => action("2주 근무표")}>
+                        2주 근무표로 만들기
                       </button>
                     )}
                   </section>
@@ -3378,6 +3387,24 @@ function Admin() {
               date={date}
               run={run}
               registered={registered}
+            />
+          )}
+          {modal.kind === "2주 근무표" && (
+            <ShiftPlan
+              key={c.id}
+              c={c}
+              now={data.now}
+              run={run}
+              done={(r, dates) => {
+                if (!dates.length) return;
+                alert(
+                  "근무조 " +
+                    r.ids.length +
+                    "개를 만들었습니다. 날짜마다 후보자에게 출근 요청을 보내세요.",
+                );
+                pick(dates[0]);
+                go(0);
+              }}
             />
           )}
           {modal.kind === "근무 복사" && (

@@ -38,6 +38,9 @@ const manager = [
   "rate",
   "shift",
   "copyShift",
+  "savePreset",
+  "removePreset",
+  "createShifts",
   "formPage",
   "cancel",
   "document",
@@ -252,6 +255,7 @@ export function adminView(data, user) {
           "contractForms",
           "contractDefaults",
           "attendanceRules",
+          "presets",
         ]),
         // Managers see the standard clauses only when the owner let them
         // apply automatically to new shifts.

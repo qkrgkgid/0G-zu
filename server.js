@@ -1,6 +1,7 @@
 import { jobKey } from "./skills.js";
 import { requireContract, wageMismatch } from "./inspection.js";
 import { repeated, canRepeat, sameSlot } from "./repeat.js";
+import { shiftFrom, span, termsOf } from "./presets.js";
 import { paperImage, scanImage } from "./paper-image.js";
 import { slots, boxSize } from "./stationery.js";
 import { sheetData } from "./contract-sheet.js";
@@ -550,9 +551,11 @@ export function service(
   });
   app.get("/admin/formPage/:center/:id/:page", (req, res) => {
     const c = get(store.read().centers, req.params.center);
-    const layout = [...(c.contractForms || []), ...c.shifts].find(
-      (v) => v.layout?.id === req.params.id,
-    )?.layout;
+    const layout = [
+      ...(c.contractForms || []),
+      ...c.shifts,
+      ...(c.presets || []).map((p) => p.terms),
+    ].find((v) => v.layout?.id === req.params.id)?.layout;
     const page = Number(req.params.page);
     check(
       layout && Number.isInteger(page) && page >= 0 && page < layout.count,
@@ -780,6 +783,25 @@ export function service(
       };
       if (!w.age) w.age = String(info.age);
       if (!w.gender) w.gender = info.gender;
+    }
+    // Adds one shift made from terms that were already checked once.
+    function register(copy, type, values) {
+      requireContract(copy);
+      const key = id();
+      c.shifts.unshift({
+        ...structuredClone(copy),
+        ...newShift.parse(copy),
+        approval: { by: req.user.name, at: Date.now() },
+        id: key,
+        people: [],
+      });
+      record(c.shifts[0], req.user.name, type, {
+        ...values,
+        ...(copy.contractTemplate
+          ? { version: copy.contractTemplate.version }
+          : {}),
+      });
+      return key;
     }
     // Applies one workbook row to the request's copy of the data. The preview
     // runs the same code and simply never saves.
@@ -2161,6 +2183,120 @@ export function service(
         response.id = shiftId;
         break;
       }
+      // 고정 근무: terms of an existing shift, kept for making new ones.
+      case "savePreset":
+      case "removePreset": {
+        const list = (c.presets ??= []);
+        const old = b.preset ? get(list, str.parse(b.preset)) : null;
+        check(
+          b.version === (old?.version || 0),
+          "고정 근무가 변경되었습니다. 창을 다시 열어 주세요.",
+        );
+        if (op === "removePreset") {
+          check(old);
+          list.splice(list.indexOf(old), 1);
+          break;
+        }
+        const { days, count } = z
+          .object({
+            days: z.array(z.int().min(0).max(6)).max(7),
+            count: z.int().min(1).max(500),
+          })
+          .parse(b);
+        check(new Set(days).size === days.length, "요일이 중복됩니다.");
+        let terms = old?.terms;
+        if (b.shift) {
+          const src = schedule();
+          check(
+            b.shiftVersion === rosterVersion(src) && canRepeat(src),
+            "원래 근무조를 다시 확인하세요.",
+          );
+          terms = structuredClone(termsOf(src));
+        }
+        check(terms, "고정할 근무를 고르세요.");
+        check(
+          !list.some(
+            (p) =>
+              p !== old &&
+              sameSlot(
+                { ...p.terms, date: "", count: 1 },
+                { ...terms, date: "" },
+              ),
+          ),
+          "같은 현장과 시작 시각의 고정 근무가 이미 있습니다.",
+        );
+        check(old || list.length < 20, "고정 근무는 최대 20개입니다.");
+        const sorted = [...days].sort();
+        const item = {
+          id: old?.id || id(),
+          version: b.version + 1,
+          days: sorted,
+          count,
+          terms,
+          // New weekdays have to be looked at again.
+          reviewed:
+            old && String(old.days) === String(sorted) ? old.reviewed : "",
+          by: req.user.name,
+          at: Date.now(),
+        };
+        if (old) list[list.indexOf(old)] = item;
+        else list.push(item);
+        break;
+      }
+      // Every chosen day of every preset at once, or nothing.
+      case "createShifts": {
+        check(b.approved === true, "계약 내용을 확인하고 승인하세요.");
+        const { presets, items } = z
+          .object({
+            presets: z
+              .array(z.object({ id: str, version: z.int() }))
+              .min(1)
+              .max(20),
+            items: z
+              .array(
+                z.object({
+                  preset: str,
+                  date: z.iso.date(),
+                  count: z.int().min(1).max(500),
+                  holiday: z.boolean(),
+                }),
+              )
+              .max(20 * span),
+          })
+          .parse(b);
+        const chosen = presets.map((x) => {
+          const p = get(c.presets || [], x.id);
+          check(
+            p.version === x.version,
+            "고정 근무가 변경되었습니다. 창을 다시 열어 주세요.",
+          );
+          return p;
+        });
+        const t = c.contractTemplate?.auto ? c.contractTemplate : null;
+        check(
+          (b.templateVersion || 0) === (t?.version || 0),
+          "표준 특약이 바뀌었습니다. 창을 다시 열어 확인하세요.",
+        );
+        response.ids = [];
+        for (const x of [...items].sort((p, q) =>
+          p.date.localeCompare(q.date),
+        )) {
+          const copy = shiftFrom(get(chosen, x.preset), x, t);
+          check(
+            x.date < day(span) && shiftEnd(copy) > Date.now(),
+            "앞으로 2주 안의 날짜를 고르세요.",
+          );
+          check(
+            !c.shifts.some((y) => sameSlot(y, copy)),
+            x.date + " " + copy.site + " 근무조가 이미 있습니다.",
+          );
+          response.ids.push(
+            register(copy, "고정 근무로 등록", { preset: x.preset }),
+          );
+        }
+        for (const p of chosen) p.reviewed = day(span - 1);
+        break;
+      }
       // The same shift on other days: terms are copied, checked and approved
       // again; nobody is assigned and nothing is sent.
       case "copyShift": {
@@ -2198,22 +2334,7 @@ export function service(
             (b.templateVersion || 0) === (copy.contractTemplate?.version || 0),
             "표준 특약이 바뀌었습니다. 창을 다시 열어 확인하세요.",
           );
-          requireContract(copy);
-          const key = id();
-          c.shifts.unshift({
-            ...structuredClone(copy),
-            ...newShift.parse(copy),
-            approval: { by: req.user.name, at: Date.now() },
-            id: key,
-            people: [],
-          });
-          record(c.shifts[0], req.user.name, "근무조 복사", {
-            from: src.date,
-            ...(copy.contractTemplate
-              ? { version: copy.contractTemplate.version }
-              : {}),
-          });
-          response.ids.push(key);
+          response.ids.push(register(copy, "근무조 복사", { from: src.date }));
         }
         // Clauses the owner applied by hand are not carried over silently.
         response.unattached =

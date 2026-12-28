@@ -2,6 +2,7 @@
 // centers it can see, most urgent first. Pure so tests can run it in node.
 import { bounds } from "./onsite.js";
 import { vacancies } from "./staffing.js";
+import { dueDates } from "./presets.js";
 
 const minute = 60000;
 const order = { urgent: 0, warn: 1, info: 2 };
@@ -44,7 +45,23 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
           });
         }
       }
-      if (role !== "dispatch")
+      if (role !== "dispatch") {
+        // The coming week of the fixed shifts, not made yet.
+        const week = Array.from({ length: 7 }, (_, i) => dateOf(now, i + 1));
+        const due = (c.presets || [])
+          .flatMap((p) => dueDates(c, p, week, now))
+          .sort();
+        if (due.length)
+          add(c, {
+            key: "plan" + c.id,
+            tone: due[0] === tomorrow ? "urgent" : "warn",
+            title: `고정 근무 ${due.length}건 만들 차례`,
+            detail: `${short(due[0])}부터 근무조가 없습니다. 2주 근무표에서 한 번에 만드세요.`,
+            button: "근무표 열기",
+            page: 0,
+            date: due[0],
+            modal: { kind: "2주 근무표" },
+          });
         for (const s of live) {
           const n = s.people.filter((a) => a.withdrawal).length;
           if (n && bounds(s)[0] > now)
@@ -59,6 +76,7 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
               modal: { kind: "배정 변경", shift: s.id },
             });
         }
+      }
     }
     // Contracts: unsigned before work (urgent), after work (warn), corrections.
     if (can(7)) {

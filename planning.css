@@ -145,3 +145,116 @@
     gap: 4px;
   }
 }
+.shift-plan > section {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid #dbe3ec;
+  border-radius: 14px;
+}
+.shift-plan section > header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 8px;
+}
+.shift-plan header small {
+  display: block;
+}
+.plan-week,
+.plan-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.plan-week span {
+  color: #5b6b80;
+  font-size: 12px;
+  text-align: center;
+}
+.plan-days > div {
+  overflow: hidden;
+  border: 1px solid #dbe3ec;
+  border-radius: 10px;
+}
+.plan-days button {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 5px 0;
+  border: 0;
+  border-radius: 0;
+  background: white;
+  color: #122741;
+  white-space: nowrap;
+}
+.plan-days button:disabled {
+  opacity: 1;
+}
+.plan-days button small {
+  color: inherit;
+  font-size: 11px;
+  font-weight: 400;
+}
+.plan-days input {
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  border-top: 1px solid #b9e2d6;
+  border-radius: 0;
+  text-align: center;
+  appearance: textfield;
+}
+.plan-days input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.shift-plan > button {
+  margin-top: 10px;
+}
+@media (max-width: 700px) {
+  .plan-days,
+  .plan-week {
+    gap: 3px;
+  }
+  .plan-days button {
+    font-size: 12px;
+    letter-spacing: -0.04em;
+  }
+  .plan-days button small {
+    font-size: 10px;
+  }
+}
+.plan-days .on {
+  border-color: #007969;
+}
+.plan-days .on button {
+  background: #007969;
+  color: white;
+}
+.plan-days .made button {
+  background: #e3f4ef;
+  color: #075954;
+}
+.plan-days .past button {
+  background: #f3f6f9;
+  color: #5b6b80;
+}
+.preset-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preset-days button {
+  min-width: 44px;
+  margin: 0;
+  padding: 8px 10px;
+}
+.plan-create {
+  width: 100%;
+  margin-top: 12px;
+}

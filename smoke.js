@@ -288,6 +288,18 @@ try {
     .first()
     .waitFor();
   await button("근무 배정");
+  await admin.getByRole("button", { name: "2주 근무표" }).first().click();
+  const planBox = admin.getByRole("dialog");
+  await click(planBox, "고정 근무로 저장");
+  await planBox.getByRole("button", { name: /근무조 \d+개 만들기/ }).waitFor();
+  await planBox.locator(".plan-days .on button").first().waitFor();
+  await admin.setViewportSize({ width: 375, height: 820 });
+  assert.ok(await planBox.evaluate((e) => e.scrollWidth <= e.clientWidth));
+  await admin.setViewportSize({ width: 1280, height: 850 });
+  await click(planBox, "설정");
+  await click(planBox, "고정 근무 삭제");
+  await planBox.locator(".plan-days").waitFor({ state: "detached" });
+  await click(planBox, "닫기");
   await button("배정 요건");
   await profileBox.locator("select[name=minimum]").selectOption("1");
   await button("배정 요건 저장");

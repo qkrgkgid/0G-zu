@@ -396,7 +396,11 @@ export function vault(file, key) {
         }
       const seen = new Set();
       for (const c of snapshotState.centers)
-        for (const { layout } of [...(c.contractForms || []), ...c.shifts]) {
+        for (const { layout } of [
+          ...(c.contractForms || []),
+          ...c.shifts,
+          ...(c.presets || []).map((p) => p.terms),
+        ]) {
           if (layout && !seen.has(layout.id)) {
             paper(layout, copy);
             seen.add(layout.id);

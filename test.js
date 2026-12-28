@@ -4652,3 +4652,166 @@ test("직무별 경험과 숙련도로 후보를 정렬하고 최소 숙련도�
   ])
     assert.throws(() => parseSkills(bad), /직무별 숙련도/);
 });
+
+test("고정 근무로 2주 근무조를 한 번에 만들고 뺀 날과 취소한 날은 다시 묻지 않는다", async (t) => {
+  const { dueDates, weekdayOf, window } = await import("./presets.js");
+  const { adminView, permitted } = await import("./access.js");
+  const { store, manage, center } = await adminFixture(t);
+  await manage("shift", {
+    ...sampleShift,
+    start: "00:30",
+    end: "23:30",
+    breaks: "12:00-15:00",
+    transport: 3000,
+    count: 2,
+    date: day(1),
+  });
+  const state = () => store.read().centers[0];
+  const src = state().shifts[0];
+  const save = (args, status) =>
+    manage(
+      "savePreset",
+      {
+        version: 0,
+        shift: src.id,
+        shiftVersion: rosterVersion(src),
+        days: [0, 1, 2, 3, 4, 5, 6],
+        count: 4,
+        ...args,
+      },
+      status,
+    );
+  await save({ days: [1, 1] }, 400);
+  await save({ shift: undefined }, 400);
+  await save({ shiftVersion: "old" }, 400);
+  await save({});
+  await save({}, 400);
+  let p = state().presets[0];
+  assert.equal(p.terms.transport, 3000);
+  assert.ok(
+    !("people" in p.terms) && !("date" in p.terms) && !("approval" in p.terms),
+  );
+
+  const due = () => dueDates(state(), state().presets[0], window(), Date.now());
+  assert.ok(
+    !due().includes(day(1)) &&
+      due().includes(day(2)) &&
+      due().includes(day(13)),
+  );
+  const plan = () =>
+    todayTasks(store.read().centers, [], Date.now(), {
+      pages: [0],
+      role: "owner",
+    }).filter((x) => x.key.startsWith("plan"));
+  assert.match(plan()[0].title, /6건/);
+  assert.equal(
+    todayTasks(store.read().centers, [], Date.now(), {
+      pages: [0],
+      role: "dispatch",
+    }).some((x) => x.key.startsWith("plan")),
+    false,
+  );
+
+  const item = (n, more = {}) => ({
+    preset: p.id,
+    date: day(n),
+    count: 4,
+    holiday: false,
+    ...more,
+  });
+  const create = (items, more = {}, status) =>
+    manage(
+      "createShifts",
+      {
+        presets: [{ id: p.id, version: p.version }],
+        templateVersion: 0,
+        items,
+        approved: true,
+        ...more,
+      },
+      status,
+    );
+  await create([item(2)], { approved: false }, 400);
+  await create([item(2)], { templateVersion: 3 }, 400);
+  await create([item(2)], { presets: [{ id: p.id, version: 9 }] }, 400);
+  for (const bad of [
+    [item(2), item(1)],
+    [item(2), item(2)],
+    [item(14)],
+    [item(-1)],
+    [item(2, { count: 0 })],
+    [item(2, { preset: "none" })],
+  ])
+    await create(bad, {}, 400);
+  assert.equal(state().shifts.length, 1);
+  await create([item(5, { count: 7, holiday: true }), item(2)]);
+  const made = state().shifts;
+  assert.deepEqual(
+    made.map((s) => [s.date, s.count, s.holiday]),
+    [
+      [day(5), 7, true],
+      [day(2), 4, false],
+      [day(1), 2, false],
+    ],
+  );
+  assert.deepEqual(made[0].clauses, src.clauses);
+  assert.deepEqual(
+    [made[0].people, made[0].approval.by, store.read().jobs.length],
+    [[], "admin", 0],
+  );
+  // Today is proposed only until the shift begins.
+  const at = (h) => Date.parse(day() + "T" + h + ":00+09:00");
+  assert.deepEqual(
+    ["00:10", "00:40"].map(
+      (h) => dueDates(state(), { ...p, reviewed: "" }, [day()], at(h)).length,
+    ),
+    [1, 0],
+  );
+  // The rest of the window was left out on purpose.
+  assert.deepEqual([due(), plan()], [[], []]);
+  // A week later the following days come up.
+  const later = Date.now() + 9 * 86400000;
+  assert.ok(
+    todayTasks(store.read().centers, [], later, {
+      pages: [0],
+      role: "manager",
+    }).some((x) => x.key.startsWith("plan")),
+  );
+
+  // Same weekdays keep what was decided; other weekdays are looked at again.
+  await manage("savePreset", {
+    preset: p.id,
+    version: 1,
+    days: [6, 5, 4, 3, 2, 1, 0],
+    count: 3,
+  });
+  assert.equal(due().length, 0);
+  const only = weekdayOf(day(3));
+  await manage("savePreset", {
+    preset: p.id,
+    version: 2,
+    days: [only],
+    count: 3,
+  });
+  assert.deepEqual(due(), [day(3), day(10)]);
+  // Cancelled entirely: free again, but not proposed.
+  const d = store.read();
+  d.centers[0].shifts.push({ ...src, id: "gone", date: day(3), count: 0 });
+  store.save(d);
+  assert.deepEqual(due(), [day(10)]);
+  p = state().presets[0];
+  await create([item(3)]);
+
+  for (const role of ["manager", "dispatch", "field", "payroll"]) {
+    const user = { role, center };
+    assert.equal(permitted(user, "createShifts", center), role === "manager");
+    assert.equal(
+      !!adminView(store.read(), user).centers[0].presets,
+      role === "manager",
+    );
+  }
+  await manage("removePreset", { preset: p.id, version: 1 }, 400);
+  await manage("removePreset", { preset: p.id, version: p.version });
+  assert.equal(state().presets.length, 0);
+  assert.equal(state().shifts.length, 5);
+});
