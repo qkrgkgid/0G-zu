@@ -1537,6 +1537,8 @@ function Admin() {
           "eligibility",
           "saveBank",
           "removeBank",
+          "saveResident",
+          "removeResident",
           "saveForm",
           "removeForm",
         ].includes(op)
@@ -1545,7 +1547,10 @@ function Admin() {
       await refresh();
       if (r.linked)
         alert(
-          "다른 센터에 같은 이름·번호로 등록된 직원이 있어 새로 만들지 않고 이 센터에도 연결했습니다. 인사카드, 근로 적격, 급여 계좌 정보를 함께 씁니다.",
+          "다른 센터에 같은 이름·번호로 등록된 직원이 있어 새로 만들지 않고 이 센터에도 연결했습니다. 인사카드, 근로 적격, 급여 계좌 정보를 함께 씁니다." +
+            (r.skipped
+              ? "\n\n방금 입력한 주민등록번호와 계좌는 저장하지 않았습니다. 인사카드에서 확인하세요."
+              : ""),
         );
       else if (message) alert(message);
       return ["saveForm", "shift", "copyShift"].includes(op) ? r : true;
@@ -2893,6 +2898,15 @@ function Admin() {
             (data.owner || data.role === "manager") && (
               <PersonnelCard
                 manageBank={data.owner && !trial}
+                reveal={async (worker, password) =>
+                  (
+                    await call("admin/revealResident", {
+                      center: c.id,
+                      worker,
+                      password,
+                    })
+                  ).resident
+                }
                 Form={Form}
                 Field={Field}
                 inspectWorker={inspectWorker}
@@ -3248,6 +3262,8 @@ function Admin() {
             <Bulk
               center={c}
               people={modal.kind === "직원 엑셀"}
+              owner={data.owner && !trial}
+              card={data.owner || data.role === "manager"}
               call={call}
               run={run}
             />
@@ -3282,8 +3298,11 @@ function Admin() {
               }
             >
               <small>
-                주민등록번호나 계좌번호를 메모에 남기지 마세요. 급여 계좌는 등록
-                후 총괄 관리자가 인사카드에서 관리합니다.
+                메모에는 주민등록번호나 계좌번호를 적지 마세요.
+                {w &&
+                  data.owner &&
+                  " 두 정보는 인사카드의 기본정보에서 바꿉니다."}
+                {!data.owner && " 두 정보는 총괄 관리자가 따로 등록합니다."}
               </small>
               <Field name="name" title="이름" value={w?.name} />
               {(!w || data.owner) && (
@@ -3301,6 +3320,35 @@ function Admin() {
                   확인 완료 · 기존 링크와 대기 문자가 취소됩니다. 변경 후
                   인사카드에서 대면 재확인을 기록하세요.
                 </label>
+              )}
+              {!w && data.owner && !trial && (
+                <fieldset className="private-fields">
+                  <legend>급여·신고 정보 (나중에 입력해도 됩니다)</legend>
+                  <Field
+                    name="resident"
+                    title="주민등록번호 (외국인등록번호)"
+                    optional
+                    inputMode="numeric"
+                    pattern="[0-9]{6}-?[0-9]{7}"
+                    placeholder="000000-0000000"
+                    autoComplete="off"
+                  />
+                  <Field
+                    name="bank"
+                    title="은행"
+                    optional
+                    maxLength={30}
+                    autoComplete="off"
+                  />
+                  <Field
+                    name="account"
+                    title="계좌번호 · 본인 명의만"
+                    optional
+                    inputMode="numeric"
+                    pattern="[0-9 -]{6,30}"
+                    autoComplete="off"
+                  />
+                </fieldset>
               )}
               <Field
                 name="license"
@@ -4003,6 +4051,10 @@ function Portal() {
               지급을 위해 성명, 휴대폰 번호, 희망 일정, 출퇴근·휴게 기록,
               전자서명과 급여 지급 정보를 처리합니다(개인정보 보호법 제15조
               제1항 제4호).
+            </p>
+            <p>
+              급여 계좌는 임금 이체에, 주민등록번호(외국인등록번호)는 법령에
+              따른 임금 신고와 사회보험 신고에만 사용하며 암호화해 보관합니다.
             </p>
             <p>
               근로계약서와 임금 관련 서류는 근로관계가 끝난 날부터 3년간

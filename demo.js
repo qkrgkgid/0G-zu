@@ -363,13 +363,22 @@ export function demo(origin = "http://localhost:3000") {
         .json({ error: "체험이 종료되었습니다. 다시 시작하세요." });
     if (
       !/^\/(admin|portal)\/[a-zA-Z]+$/.test(req.path) ||
-      /^\/admin\/(saveBank|removeBank|manual|pair|block|disconnect|contractZip|saveForm|removeForm|saveTemplate|applyTemplate|export|control|password)$/i.test(
+      /^\/admin\/(saveBank|removeBank|saveResident|removeResident|revealResident|manual|pair|block|disconnect|contractZip|saveForm|removeForm|saveTemplate|applyTemplate|export|control|password)$/i.test(
         req.path,
       )
     )
       return res
         .status(403)
         .json({ error: "체험판에서는 이 기능을 사용할 수 없습니다." });
+    // Nobody should leave a real person's numbers in a trial.
+    if (
+      [req.body, ...(Array.isArray(req.body?.rows) ? req.body.rows : [])].some(
+        (x) => x?.resident || x?.account,
+      )
+    )
+      return res.status(403).json({
+        error: "체험판에는 주민등록번호와 계좌번호를 등록할 수 없습니다.",
+      });
     if (req.path === "/admin/logout") {
       sessions.delete(id);
       current.close();

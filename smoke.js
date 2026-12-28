@@ -109,14 +109,24 @@ try {
   await button("새 버전 저장");
   await button("직원");
   await button("직원 등록");
-  await fill(admin, { name: "김일터", phone: "01000000000" });
+  await fill(admin, {
+    name: "김일터",
+    phone: "01000000000",
+    resident: "900101-1234567",
+  });
   await click(admin.getByRole("dialog"), "저장");
   await button("인사카드");
   const card = admin.getByRole("dialog");
   await card.getByText("대면 미확인", { exact: true }).waitFor();
   await click(card, "대면 확인 기록");
   await card.getByText("대면 확인 완료", { exact: true }).first().waitFor();
-  await click(card, "급여 지급");
+  await card.getByText("900101-1******").waitFor();
+  await click(card, "전체 보기");
+  await fill(card, { password });
+  await click(card, "전체 번호 보기");
+  await card.getByText("900101-1234567").waitFor();
+  await click(card, "번호 가리기");
+  await card.getByText("900101-1******").waitFor();
   await click(card, "급여 계좌 등록");
   await fill(card, {
     bank: "가상은행",
@@ -614,13 +624,30 @@ try {
   await button("엑셀 양식 받기");
   const book = new Excel.Workbook();
   await book.xlsx.readFile(await (await save).path());
-  book.worksheets[0].addRow(["엑셀등록", "01012349998", "", "", "", ""]);
+  const heads = book.worksheets[0].getRow(1).values.slice(1);
+  assert.equal(heads.length, 16);
+  assert.equal(book.worksheets[1].name, "작성 안내");
+  const full = {
+    이름: "엑셀등록",
+    연락처: "01012349998",
+    // Typed as a number, so Excel has dropped the leading zeros.
+    주민등록번호: 1013234567,
+    은행: "가상은행",
+    계좌번호: "009988776655",
+    자격증: "지게차(2090-12-31)",
+    국적: "내국인",
+    숙련도: "숙련",
+  };
+  book.worksheets[0].addRow(heads.map((k) => full[k] ?? ""));
   await admin.locator("input[type=file]").setInputFiles({
     name: "workers.xlsx",
     mimeType:
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer: Buffer.from(await book.xlsx.writeBuffer()),
   });
+  await admin.getByText("등록 가능 1건 · 오류 0건").waitFor();
+  const table = await admin.getByRole("dialog").innerText();
+  assert.ok(!table.includes("3234567") && !table.includes("009988776655"));
   await admin.getByRole("dialog").locator("input[type=checkbox]").check();
   await button("일괄 등록");
   const timeout = setTimeout(
@@ -630,6 +657,12 @@ try {
   await imported.promise.finally(() => clearTimeout(timeout));
   await admin.locator("strong", { hasText: "엑셀등록" }).first().waitFor();
   const line = admin.locator(".line").filter({ hasText: "엑셀등록" });
+  await line.getByRole("button", { name: "인사카드" }).click();
+  await card.getByText("000101-3******").waitFor();
+  await card.getByText(/가상은행 · \*\*\*\* 6655/).waitFor();
+  await card.getByText(/지게차 \(/).waitFor();
+  await card.screenshot({ path: process.env.SHOT || "/dev/null", type: "png" });
+  await click(card, "닫기");
   const menu = async (name) => {
     await line.locator("summary", { hasText: "더보기" }).click();
     await line.getByRole("menuitem", { name, exact: true }).click();

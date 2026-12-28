@@ -18,6 +18,7 @@ import { mountSecurity, otpRequired } from "./management.js";
 import { kinds, renderNote, invitation, redact } from "./messaging.js";
 import { saveEligibility, saveProfile, setCriteria } from "./profiles.js";
 import { restriction, minorWeek } from "./suitability.js";
+import { columns, extras, residentInfo, workerColumns } from "./registry.js";
 
 import {
   contractRate,
@@ -650,6 +651,187 @@ export function service(
     }
     // Weekly hours for the same employer add up over every center.
     const everywhere = () => ({ shifts: d.centers.flatMap((x) => x.shifts) });
+    // Password again before anyone's stored account or number is touched.
+    function reauth() {
+      limit("reauth:" + req.user.name, 8);
+      if (matches(req.user, b.password)) return true;
+      audit(req.user.name, "reauth-failed", c.id);
+      res.status(403).json({ error: "재인증에 실패했습니다." });
+      return false;
+    }
+    function setBank(w, value) {
+      check(
+        !needsIdentityCheck(w),
+        "성명·연락처 변경 후 인사카드에서 대면 재확인을 먼저 기록하세요.",
+      );
+      const parsed = bankDetails.safeParse(value);
+      check(
+        parsed.success,
+        "은행 이름과 계좌번호(숫자 6~20자리)를 확인하세요.",
+      );
+      const details = parsed.data;
+      check(details.holder === w.name, "예금주와 직원 성명이 다릅니다.");
+      const key = id();
+      w.payAccount = {
+        id: key,
+        bank: details.bank,
+        last: details.account.slice(-4),
+        center: c.id,
+        cipher: store.lockBank(c.id, w.id, key, details),
+      };
+    }
+    let numbers;
+    function setResident(w, info) {
+      numbers ??= new Map(
+        d.workers
+          .filter((x) => x.resident)
+          .map((x) => [store.openResident(x), x.id]),
+      );
+      const holder = numbers.get(info.number);
+      check(
+        !holder || holder === w.id,
+        "다른 직원에게 등록된 주민등록번호입니다.",
+      );
+      numbers.set(info.number, w.id);
+      const key = id();
+      w.resident = {
+        id: key,
+        shown: info.shown,
+        cipher: store.lockResident(w.id, key, info.number),
+      };
+      if (!w.age) w.age = String(info.age);
+      if (!w.gender) w.gender = info.gender;
+    }
+    // Applies one workbook row to the request's copy of the data. The preview
+    // runs the same code and simply never saves.
+    function importWorker(row) {
+      const allowed = workerColumns(
+        permitted(req.user, "saveBank", c.id),
+        permitted(req.user, "eligibility", c.id),
+      );
+      for (const k of Object.keys(columns))
+        check(
+          Object.hasOwn(allowed, k) || !row[k]?.trim(),
+          columns[k].label + "은(는) 이 계정으로 등록할 수 없습니다.",
+        );
+      const card = Object.hasOwn(allowed, "skill");
+      const x = worker.parse({
+        memo: "",
+        age: "",
+        gender: "",
+        license: "",
+        ...row,
+        phone: row.phone?.replace(/[- ]/g, "").replace(/^10(\d{8})$/, "010$1"),
+      });
+      // Whoever may edit cards has checked the evidence: register certificates.
+      if (card) x.license = "";
+      const here = c.workers.find((w) => w.phone === x.phone);
+      check(
+        !here || here.name === x.name,
+        "다른 이름으로 등록된 연락처입니다.",
+      );
+      const known = here || sameperson(x);
+      const extra = extras({ ...row, name: x.name }, known);
+      if (!card) delete extra.certificates;
+      const w = known || { ...x, id: id(), days: {} };
+      const before = known && JSON.stringify(known);
+      let secret = false;
+      if (known) {
+        const values = Object.fromEntries(
+          ["memo", "age", "gender", "license"]
+            .filter((k) => x[k] && x[k] !== (w[k] || ""))
+            .map((k) => [k, x[k]]),
+        );
+        check(
+          here
+            ? permitted(req.user, "editWorker", c.id)
+            : card || !Object.keys(values).length,
+          "이미 등록된 직원입니다. 정보 변경은 센터장에게 요청하세요.",
+        );
+        if (Object.keys(values).length) {
+          Object.assign(w, values);
+          w.revision = (w.revision || 0) + 1;
+        }
+      }
+      if (!here) c.workers.push(w);
+      if (
+        extra.resident &&
+        !(w.resident && store.openResident(w) === extra.resident.number)
+      ) {
+        secret = true;
+        setResident(w, extra.resident);
+        w.revision = (w.revision || 0) + 1;
+      }
+      if (extra.bank) {
+        const saved =
+          w.payAccount && !w.payAccount.disabled && store.openBank(c.id, w);
+        if (
+          !saved ||
+          ["bank", "account", "holder"].some((k) => saved[k] !== extra.bank[k])
+        ) {
+          secret = true;
+          setBank(w, extra.bank);
+          w.revision = (w.revision || 0) + 1;
+        }
+      }
+      if (extra.eligibility) {
+        const e = w.eligibility;
+        if (
+          !e ||
+          Object.entries(extra.eligibility).some(([k, v]) => e[k] !== v)
+        )
+          saveEligibility(
+            d,
+            c,
+            w,
+            { revision: w.revision || 0, eligibility: extra.eligibility },
+            req.user.name,
+          );
+      }
+      const profile = w.profile || { skill: 0, certificates: [], hold: null };
+      const list = new Map(profile.certificates.map((q) => [q.name, q]));
+      for (const q of extra.certificates || [])
+        if (q.until || !list.has(q.name)) list.set(q.name, q);
+      const next = {
+        skill: extra.skill ?? profile.skill,
+        certificates: [...list.values()],
+        hold: profile.hold?.until >= day() ? profile.hold : null,
+      };
+      const preference = extra.preference || w.preference || "미확인";
+      if (
+        next.skill !== profile.skill ||
+        JSON.stringify(next.certificates) !==
+          JSON.stringify(profile.certificates) ||
+        preference !== (w.preference || "미확인")
+      )
+        saveProfile(
+          d,
+          c,
+          w,
+          {
+            version: w.profileLog?.length || 0,
+            preference,
+            profile: next,
+            reason: "직원 엑셀 등록",
+          },
+          req.user.name,
+        );
+      check(
+        !here || before !== JSON.stringify(w),
+        "이미 등록된 직원이고 바뀐 내용이 없습니다.",
+      );
+      return {
+        item: { x, extra, id: known?.id, revision: before && sha256(before) },
+        phone: x.phone,
+        message: here
+          ? "이미 등록된 직원 · 적은 칸만 바꿉니다."
+          : known
+            ? "다른 센터에 등록된 같은 직원 · 이 센터에 연결합니다."
+            : "",
+        // Someone already on file: the stored values need a password.
+        secret: secret && !!known,
+      };
+    }
     function importRows(isWorker) {
       const rows = z
         .array(z.record(z.string(), z.string()))
@@ -664,63 +846,51 @@ export function service(
           x.start,
           x.end,
         ]);
-      const existing = new Set(
-        isWorker ? c.workers.map((w) => w.phone) : c.shifts.map(signature),
-      );
+      const existing = new Set(isWorker ? [] : c.shifts.map(signature));
       const items = [],
         warnings = [],
         errors = [];
+      let secret = false;
       for (const [index, row] of rows.entries()) {
         try {
-          const x = isWorker
-            ? worker.parse({
-                ...row,
-                phone: row.phone
-                  ?.replace(/[- ]/g, "")
-                  .replace(/^10(\d{8})$/, "010$1"),
-              })
-            : newShift.parse({
-                clauses: Object.fromEntries(
-                  Object.keys(fullLabels).map((k) => [k, row[k]]),
-                ),
-                ...c.rate,
-                ...{
-                  operator: row.operator,
-                  site: row.site,
-                  date: row.date,
-                  start: row.start,
-                  end: row.end,
-                  breaks: row.breaks,
-                  count: Number(row.count),
-                  employer: row.employer,
-                  signer: row.signer,
-                  conditions: row.conditions,
-                  holiday: row.holiday === "예",
-                },
-              });
-          if (!isWorker) {
-            check(
-              ["", "예", "아니오"].includes(row.holiday),
-              "휴일은 예 또는 아니오로 입력하세요.",
-            );
-            for (const message of requireContract(x).warnings)
-              warnings.push({ row: index + 2, message });
-          }
           if (isWorker) {
-            const known = sameperson(x);
-            if (known) {
-              x.link = known.id;
-              warnings.push({
-                row: index + 2,
-                message: "다른 센터에 등록된 같은 직원 · 이 센터에 연결합니다.",
-              });
-            }
+            const phone = row.phone?.replace(/\D/g, "").slice(-8);
+            check(!existing.has(phone), "연락처 중복");
+            existing.add(phone);
+            const done = importWorker(row);
+            if (done.message)
+              warnings.push({ row: index + 2, message: done.message });
+            secret ||= done.secret;
+            items.push(done.item);
+            continue;
           }
-          const key = isWorker ? x.phone : signature(x);
+          const x = newShift.parse({
+            clauses: Object.fromEntries(
+              Object.keys(fullLabels).map((k) => [k, row[k]]),
+            ),
+            ...c.rate,
+            ...{
+              operator: row.operator,
+              site: row.site,
+              date: row.date,
+              start: row.start,
+              end: row.end,
+              breaks: row.breaks,
+              count: Number(row.count),
+              employer: row.employer,
+              signer: row.signer,
+              conditions: row.conditions,
+              holiday: row.holiday === "예",
+            },
+          });
           check(
-            !existing.has(key),
-            isWorker ? "연락처 중복" : "운영사·현장·시간 중복",
+            ["", "예", "아니오"].includes(row.holiday),
+            "휴일은 예 또는 아니오로 입력하세요.",
           );
+          for (const message of requireContract(x).warnings)
+            warnings.push({ row: index + 2, message });
+          const key = signature(x);
+          check(!existing.has(key), "운영사·현장·시간 중복");
           existing.add(key);
           items.push(x);
         } catch (e) {
@@ -732,7 +902,9 @@ export function service(
                   e.issues
                     .map(
                       (issue) =>
-                        fullLabels[issue.path.at(-1)] || issue.path.at(-1),
+                        fullLabels[issue.path.at(-1)] ||
+                        columns[issue.path.at(-1)]?.label ||
+                        issue.path.at(-1),
                     )
                     .join(", ")
                 : e.message,
@@ -746,6 +918,7 @@ export function service(
           warnings,
           digest,
           count: items.length,
+          secret,
           rate: isWorker ? undefined : c.rate,
         };
       check(
@@ -753,19 +926,15 @@ export function service(
         "자료가 변경되었습니다. 다시 검토하세요.",
       );
       check(b.approved === true, "등록 승인이 필요합니다.");
-      for (const x of items) {
-        if (isWorker)
-          c.workers.push(
-            x.link ? get(d.workers, x.link) : { ...x, id: id(), days: {} },
-          );
-        else
+      if (secret && !reauth()) return null;
+      if (!isWorker)
+        for (const x of items)
           c.shifts.unshift({
             ...x,
             id: id(),
             people: [],
             approval: { by: req.user.name, at: Date.now() },
           });
-      }
       audit(req.user.name, op, c.id, items.length);
       save(d);
       return { count: items.length };
@@ -1302,8 +1471,10 @@ export function service(
         d.jobs = d.jobs.filter((j) => j.center !== c.id);
         break;
       }
-      case "importWorkers":
-        return res.json(importRows(true));
+      case "importWorkers": {
+        const result = importRows(true);
+        return result && res.json(result);
+      }
       case "importShifts":
         return res.json(importRows(false));
       case "retention":
@@ -1404,11 +1575,7 @@ export function service(
       case "saveBank":
       case "removeBank": {
         const w = person();
-        limit("reauth:" + req.user.name, 8);
-        if (!matches(req.user, b.password)) {
-          audit(req.user.name, "reauth-failed", c.id);
-          return res.status(403).json({ error: "재인증에 실패했습니다." });
-        }
+        if (!reauth()) return;
         check(
           b.confirmed === true && (w.revision || 0) === b.revision,
           "직원 정보와 본인 계좌 확인 여부를 다시 확인하세요.",
@@ -1417,21 +1584,33 @@ export function service(
           check(w.payAccount, "등록한 계좌가 없습니다.");
           delete w.payAccount;
         } else {
-          check(
-            !needsIdentityCheck(w),
-            "성명·연락처 변경 후 인사카드에서 대면 재확인을 먼저 기록하세요.",
-          );
-          const details = bankDetails.parse(b);
-          check(details.holder === w.name, "예금주와 직원 성명이 다릅니다.");
-          check(details.account === b.repeat, "계좌번호가 일치하지 않습니다.");
-          const key = id();
-          w.payAccount = {
-            id: key,
-            bank: details.bank,
-            last: details.account.slice(-4),
-            center: c.id,
-            cipher: store.lockBank(c.id, w.id, key, details),
-          };
+          check(b.account === b.repeat, "계좌번호가 일치하지 않습니다.");
+          setBank(w, b);
+        }
+        w.revision = b.revision + 1;
+        break;
+      }
+      case "saveResident":
+      case "removeResident":
+      case "revealResident": {
+        const w = person();
+        if (!reauth()) return;
+        if (op === "revealResident") {
+          check(w.resident, "등록한 주민등록번호가 없습니다.");
+          const number = store.openResident(w);
+          audit(req.user.name, op, c.id, w.id);
+          return res.json({
+            resident: number.slice(0, 6) + "-" + number.slice(6),
+          });
+        }
+        check(
+          b.confirmed === true && (w.revision || 0) === b.revision,
+          "수정된 정보입니다. 다시 확인하세요.",
+        );
+        if (op === "saveResident") setResident(w, residentInfo(b.resident));
+        else {
+          check(w.resident, "등록한 주민등록번호가 없습니다.");
+          delete w.resident;
         }
         w.revision = b.revision + 1;
         break;
@@ -1524,11 +1703,28 @@ export function service(
           "이 센터에 이미 등록된 번호입니다.",
         );
         const known = sameperson(x);
+        const extra = extras({
+          name: x.name,
+          resident: b.resident,
+          bank: b.bank,
+          account: b.account,
+        });
+        const secret = !!(extra.resident || extra.bank);
+        check(
+          !secret || permitted(req.user, "saveBank", c.id),
+          "주민등록번호와 급여 계좌는 총괄 관리자만 등록할 수 있습니다.",
+        );
         if (known) {
+          response.skipped = secret;
           // Same name and number at another center: one person, now also here.
           c.workers.push(known);
           response.linked = known.id;
-        } else c.workers.push({ ...x, id: id(), days: {} });
+        } else {
+          const w = { ...x, id: id(), days: {} };
+          if (extra.resident) setResident(w, extra.resident);
+          if (extra.bank) setBank(w, extra.bank);
+          c.workers.push(w);
+        }
         break;
       }
       case "linkWorker": {
@@ -1585,8 +1781,30 @@ export function service(
         for (const x of d.centers)
           for (const m of x.inbox || [])
             if (m.worker === other.id) m.worker = keep.id;
-        for (const k of ["identity", "eligibility", "payAccount", "profile"])
+        for (const k of ["identity", "eligibility", "profile"])
           if (!keep[k] && other[k]) keep[k] = other[k];
+        // Both are sealed for one worker id, so seal them again for this one.
+        if (!keep.payAccount && other.payAccount) {
+          const p = other.payAccount;
+          keep.payAccount = {
+            ...p,
+            cipher: store.lockBank(
+              p.center ?? c.id,
+              keep.id,
+              p.id,
+              store.openBank(c.id, other),
+            ),
+          };
+        }
+        if (!keep.resident && other.resident)
+          keep.resident = {
+            ...other.resident,
+            cipher: store.lockResident(
+              keep.id,
+              other.resident.id,
+              store.openResident(other),
+            ),
+          };
         keep.days = { ...other.days, ...keep.days };
         keep.revision = (keep.revision || 0) + 1;
         break;

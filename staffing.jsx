@@ -1,17 +1,10 @@
 import { levels, requirements, eligible } from "./suitability.js";
 import React, { useState, useEffect } from "react";
 import { day, won, wageLabel, fullLabels } from "./domain.js";
+import { workerColumns, guide } from "./registry.js";
 import { stats, vacancies, willing } from "./staffing.js";
 
-const workers = {
-  name: "이름",
-  phone: "연락처",
-  license: "자격증",
-  memo: "메모",
-  age: "나이",
-  gender: "성별",
-};
-const shifts = {
+const shiftLabels = {
   operator: "운영사",
   date: "근무일",
   site: "현장·직무",
@@ -25,7 +18,19 @@ const shifts = {
   conditions: "추가 조건",
   ...fullLabels,
 };
-function workbook(fields, file) {
+const shifts = Object.fromEntries(
+  Object.entries(shiftLabels).map(([k, label]) => [
+    k,
+    { label, required: true },
+  ]),
+);
+// Never show whole phone, account or registration numbers in the preview.
+const hidden = {
+  phone: (v) => v.replace(/[^0-9]/g, "").replace(/\d{4}(?=\d{4}$)/, "****"),
+  account: (v) => v && "****" + v.slice(-4),
+  resident: (v) => v && v.replace(/[\s-]/g, "").slice(0, 6) + "-*******",
+};
+function workbook(columns, options) {
   return new Promise((resolve, reject) => {
     const worker = new Worker("/sheet-worker.js");
     function stop() {
@@ -45,22 +50,26 @@ function workbook(fields, file) {
       stop();
       reject(Error("엑셀 처리 실패"));
     };
-    worker.postMessage({ fields, file });
+    worker.postMessage({ columns, ...options });
   });
 }
 
-export function Bulk({ center, people, call, run }) {
+export function Bulk({ center, people, call, run, owner, card }) {
   const [preview, set] = useState(null),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
   const rate = preview?.rate || center.rate;
-  const fields = people ? workers : shifts,
+  const fields = people ? workerColumns(owner, card) : shifts,
     op = people ? "importWorkers" : "importShifts";
-  async function load(file) {
+  async function load(file, fill) {
     lock(true);
     fail("");
     try {
-      const { bytes, rows } = await workbook(fields, file);
+      const { bytes, rows, notes } = await workbook(fields, {
+        file,
+        fill,
+        guide: people && card ? guide : undefined,
+      });
       if (!file) {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([bytes]));
@@ -70,7 +79,11 @@ export function Bulk({ center, people, call, run }) {
         return;
       }
       const result = await call("admin/" + op, { center: center.id, rows });
-      set({ ...result, rows });
+      set({
+        ...result,
+        rows,
+        warnings: [...(notes || []), ...result.warnings],
+      });
     } catch (e) {
       fail(e.message);
     } finally {
@@ -79,14 +92,35 @@ export function Bulk({ center, people, call, run }) {
   }
   return (
     <>
-      <button className="ghost" disabled={busy} onClick={() => load()}>
-        엑셀 양식 받기
-      </button>
+      <div className="actions">
+        <button className="ghost" disabled={busy} onClick={() => load()}>
+          엑셀 양식 받기
+        </button>
+        {people && owner && center.workers.length > 0 && (
+          <button
+            className="ghost"
+            disabled={busy}
+            onClick={() =>
+              load(
+                undefined,
+                center.workers
+                  .slice(0, 200)
+                  .map((w) => ({ name: w.name, phone: w.phone })),
+              )
+            }
+          >
+            현재 직원 {Math.min(center.workers.length, 200)}명으로 양식 받기
+          </button>
+        )}
+      </div>
       <p>첫 시트 · 최대 200건 · 1MB 이내 .xlsx</p>
       {people ? (
         <p>
-          이름과 연락처는 필수입니다. 나이·성별은 수집 근거가 있을 때만
-          입력하세요.
+          이름과 연락처만 필수입니다. 이미 등록된 직원은 적은 칸만 바뀌고 빈
+          칸은 그대로 둡니다.
+          {card && " 칸별 작성법은 양식의 '작성 안내' 시트에 있습니다."}
+          {!owner &&
+            " 주민등록번호와 급여 계좌는 총괄 관리자만 등록할 수 있습니다."}
         </p>
       ) : (
         <>
@@ -137,7 +171,7 @@ export function Bulk({ center, people, call, run }) {
               <thead>
                 <tr>
                   {Object.values(fields).map((x) => (
-                    <th key={x}>{x}</th>
+                    <th key={x.label}>{x.label}</th>
                   ))}
                 </tr>
               </thead>
@@ -146,11 +180,7 @@ export function Bulk({ center, people, call, run }) {
                   <tr key={i}>
                     {Object.keys(fields).map((k) => (
                       <td key={k}>
-                        {k === "phone"
-                          ? r[k]
-                              .replace(/[^0-9]/g, "")
-                              .replace(/\d{4}(?=\d{4}$)/, "****")
-                          : r[k]}
+                        {people && hidden[k] ? hidden[k](r[k]) : r[k]}
                       </td>
                     ))}
                   </tr>
@@ -162,6 +192,7 @@ export function Bulk({ center, people, call, run }) {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                const password = new FormData(e.currentTarget).get("password");
                 lock(true);
                 try {
                   await run(
@@ -170,6 +201,7 @@ export function Bulk({ center, people, call, run }) {
                       rows: preview.rows,
                       commit: preview.digest,
                       approved: true,
+                      ...(password ? { password } : {}),
                     },
                     preview.count + "건 등록 완료",
                   );
@@ -181,9 +213,21 @@ export function Bulk({ center, people, call, run }) {
               <label>
                 <input type="checkbox" required />
                 {people
-                  ? "등록 대상과 개인정보 수집 근거를 확인했습니다."
+                  ? "본인에게 받은 정보이고, 국적·자격증은 신분증과 증빙으로 확인했습니다."
                   : "권한자로서 각 근무조의 단가와 근로조건을 승인합니다."}
               </label>
+              {preview.secret && (
+                <label>
+                  이미 등록된 직원의 주민등록번호나 계좌가 바뀝니다 · 총괄
+                  관리자 비밀번호
+                  <input
+                    type="password"
+                    name="password"
+                    required
+                    autoComplete="current-password"
+                  />
+                </label>
+              )}
               <button disabled={busy}>일괄 등록</button>
             </form>
           )}

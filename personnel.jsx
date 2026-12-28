@@ -90,8 +90,7 @@ function BankPanel({ w, run, Form, Field }) {
               <>
                 <small>
                   급여 이체용으로 암호화해 저장합니다. 은행의 실명 조회는
-                  지원하지 않습니다. 주민등록번호와 통장 비밀번호는 입력하지
-                  마세요.
+                  지원하지 않습니다. 통장 비밀번호는 입력하지 마세요.
                 </small>
                 <Field
                   title="은행"
@@ -127,6 +126,112 @@ function BankPanel({ w, run, Form, Field }) {
                 ? "해당 직원의 등록 계좌를 삭제합니다."
                 : "직원 본인에게 예금주와 계좌번호를 확인했습니다."}
             </label>
+            <Field
+              title="총괄 관리자 비밀번호"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+            />
+          </Form>
+          <button className="ghost" type="button" onClick={() => change("")}>
+            취소
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+// Needed only for tax and social insurance reports. Shown masked; the whole
+// number appears after the owner's password and every look is recorded.
+function ResidentPanel({ w, run, reveal, Form, Field }) {
+  const [mode, change] = useState("");
+  const [number, show] = useState("");
+  const labels = {
+    save: "주민등록번호 저장",
+    view: "전체 번호 보기",
+    remove: "주민등록번호 삭제",
+  };
+  const start = (next) => {
+    show("");
+    change(next);
+  };
+  return (
+    <section className="bank-panel">
+      <h3>주민등록번호</h3>
+      <p>{number || w.resident || "미등록 · 세금·보험 신고에 필요합니다."}</p>
+      {!mode ? (
+        <div className="actions">
+          <button
+            type="button"
+            className={w.resident ? "ghost" : ""}
+            onClick={() => start("save")}
+          >
+            {w.resident ? "번호 변경" : "주민등록번호 등록"}
+          </button>
+          {w.resident && (
+            <>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => (number ? show("") : start("view"))}
+              >
+                {number ? "번호 가리기" : "전체 보기"}
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => start("remove")}
+              >
+                번호 삭제
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          <Form
+            label={labels[mode]}
+            submit={async (v) => {
+              if (mode === "view") {
+                show(await reveal(w.id, v.password));
+                return change("");
+              }
+              if (
+                await run(
+                  mode === "save" ? "saveResident" : "removeResident",
+                  {
+                    ...v,
+                    worker: w.id,
+                    revision: w.revision || 0,
+                    confirmed: true,
+                  },
+                  mode === "save"
+                    ? "주민등록번호를 저장했습니다."
+                    : "주민등록번호를 삭제했습니다.",
+                )
+              )
+                change("");
+            }}
+          >
+            {mode === "save" && (
+              <>
+                <small>
+                  암호화해 저장하고 화면에는 뒷자리를 가립니다. 외국인은
+                  외국인등록번호를 입력하세요. 임금 신고와 4대보험 업무에만
+                  사용하세요.
+                </small>
+                <Field
+                  title="주민등록번호"
+                  name="resident"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}-?[0-9]{7}"
+                  placeholder="000000-0000000"
+                  autoComplete="off"
+                />
+              </>
+            )}
+            {mode === "view" && <small>열람 기록이 남습니다.</small>}
             <Field
               title="총괄 관리자 비밀번호"
               name="password"
@@ -187,8 +292,8 @@ function EligibilityPanel({ w, run, Form, Field }) {
             }}
           >
             <small>
-              신분증·외국인등록증을 눈으로 확인한 결과만 기록합니다.
-              주민등록번호, 외국인등록번호와 사본은 저장하지 않습니다.
+              신분증·외국인등록증을 눈으로 확인한 결과만 기록합니다. 신분증
+              사본은 저장하지 않습니다.
             </small>
             <label>
               연령 구분
@@ -264,6 +369,7 @@ function EligibilityPanel({ w, run, Form, Field }) {
 
 export function PersonnelCard({
   manageBank,
+  reveal,
   Form,
   Field,
   c,
@@ -394,14 +500,16 @@ export function PersonnelCard({
             </button>
           </div>
           {manageBank && (
-            <button className="ghost" onClick={() => select("급여 지급")}>
-              급여 계좌 관리 ·{" "}
-              {w.payAccount?.disabled
-                ? "재확인 필요"
-                : w.payAccount
-                  ? "등록됨"
-                  : "미등록"}
-            </button>
+            <>
+              <BankPanel w={w} run={run} Form={Form} Field={Field} />
+              <ResidentPanel
+                w={w}
+                run={run}
+                reveal={reveal}
+                Form={Form}
+                Field={Field}
+              />
+            </>
           )}
           <EligibilityPanel w={w} run={run} Form={Form} Field={Field} />
           <h3>대면 본인확인</h3>
@@ -412,8 +520,8 @@ export function PersonnelCard({
             </p>
           )}
           <p>
-            담당자가 직접 확인한 사실만 기록합니다. 신분증 사본이나
-            주민등록번호를 입력하지 마세요.
+            담당자가 신분증을 직접 확인한 사실만 기록합니다. 신분증 사본은
+            저장하지 않습니다.
           </p>
           {log.at(-1)?.type !== "verified" && (
             <button

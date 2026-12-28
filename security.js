@@ -145,6 +145,19 @@ export function vault(file, key) {
       throw Error("급여 계좌 검증 실패");
     return value;
   }
+  // Resident registration numbers are sealed apart from the rest of the state
+  // and bound to the worker, so a copied value cannot be opened elsewhere.
+  const residentScope = (worker, id) =>
+    JSON.stringify(["resident", worker, id]);
+  function lockResident(worker, id, number) {
+    return seal(residentScope(worker, id), number);
+  }
+  function openResident(w) {
+    const number = open(residentScope(w.id, w.resident.id), w.resident.cipher);
+    if (number.slice(0, 6) !== w.resident.shown.slice(0, 6))
+      throw Error("주민등록번호 검증 실패");
+    return number;
+  }
   const db = new DatabaseSync(file);
   db.exec(`PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY,body TEXT NOT NULL);
@@ -377,7 +390,10 @@ export function vault(file, key) {
         ),
       );
       for (const c of snapshotState.centers)
-        for (const w of c.workers) if (w.payAccount) openBank(c.id, w);
+        for (const w of c.workers) {
+          if (w.payAccount) openBank(c.id, w);
+          if (w.resident) openResident(w);
+        }
       const seen = new Set();
       for (const c of snapshotState.centers)
         for (const { layout } of [...(c.contractForms || []), ...c.shifts]) {
@@ -432,6 +448,8 @@ export function vault(file, key) {
     verify,
     lockBank,
     openBank,
+    lockResident,
+    openResident,
     quarantine,
     read,
     save,

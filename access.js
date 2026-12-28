@@ -68,6 +68,9 @@ const permissions = {
     "saveForm",
     "saveBank",
     "removeBank",
+    "saveResident",
+    "removeResident",
+    "revealResident",
     "removeForm",
     "applyTemplate",
     "billing",
@@ -299,6 +302,7 @@ export function adminView(data, user) {
             ...(owner ? ["retainUntil"] : []),
             "gender",
           ]),
+          ...(owner && w.resident ? { resident: w.resident.shown } : {}),
           ...(owner && w.payAccount
             ? {
                 payAccount: pick(w.payAccount, [

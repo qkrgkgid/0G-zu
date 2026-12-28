@@ -3971,3 +3971,189 @@ test("오늘 할 일 · 지난달에 남은 마감은 그 달을 연다", () => 
   assert.equal(task.date, "2026-11-30");
   assert.match(task.title, /2건/);
 });
+
+test("주민등록번호 형식, 자격증 칸과 선택 칸을 검사한다", async () => {
+  const { residentInfo, certificates, extras } = await import("./registry.js");
+  const info = residentInfo("900101-1234567", "2026-12-28");
+  assert.equal(info.shown, "900101-1******");
+  assert.deepEqual([info.age, info.gender, info.foreign], [36, "남", false]);
+  assert.equal(residentInfo("0812294000000", "2026-12-28").age, 17);
+  assert.equal(residentInfo("0812284000000", "2026-12-28").age, 18);
+  assert.equal(residentInfo("9001016000000").foreign, true);
+  for (const bad of [
+    "900101123456",
+    "9002301234567",
+    "9001019234567",
+    "9912313000000",
+  ])
+    assert.throws(() => residentInfo(bad), /주민등록번호/);
+  assert.deepEqual(certificates("지게차(2030-12-31), 안전교육(8시간)"), [
+    { name: "지게차", until: "2030-12-31" },
+    { name: "안전교육(8시간)", until: "" },
+  ]);
+  assert.throws(() => certificates("지게차(2030-13-31)"), /만료일/);
+  assert.throws(() => extras({ name: "가", bank: "은행" }), /함께/);
+  assert.throws(() => extras({ name: "가", nation: "내국인" }), /나이/);
+  assert.throws(
+    () => extras({ name: "가", nation: "외국인", resident: "9001011234567" }),
+    /맞지 않습니다/,
+  );
+});
+
+test("직원 엑셀로 전체 정보를 등록하고 기존 직원은 재인증 후 적은 칸만 바꾼다", async (t) => {
+  const { store, manage, center, post } = await adminFixture(t);
+  const { adminView, permitted } = await import("./access.js");
+  const password = "test-password-only";
+  const list = () => store.read().centers[0].workers;
+  const upload = async (rows, extra = {}, status) => {
+    const preview = await manage("importWorkers", { rows });
+    assert.deepEqual(preview.errors, []);
+    await manage(
+      "importWorkers",
+      { rows, commit: preview.digest, approved: true, ...extra },
+      status,
+    );
+    return preview;
+  };
+  const number = "9001016234567",
+    account = "001234567891";
+  const row = {
+    name: "전체정보",
+    phone: "010-0000-0001",
+    resident: "900101-6234567",
+    bank: "가상은행",
+    account: "0012-3456-7891",
+    license: "지게차(2090-12-31)",
+    nation: "외국인",
+    permit: "예",
+    until: "2090-12-31",
+    skill: "숙련",
+    preference: "희망",
+    memo: "오전 가능",
+  };
+  const first = await upload([row, { name: "이름만", phone: "01000000002" }]);
+  assert.equal(first.secret, false);
+  let [w, plain] = list();
+  assert.deepEqual([w.age !== "", w.gender, w.license], [true, "여", ""]);
+  assert.equal(w.eligibility.nation, "foreign");
+  assert.deepEqual(w.profile.certificates, [
+    { name: "지게차", until: "2090-12-31" },
+  ]);
+  assert.equal(w.preference, "희망");
+  assert.equal(store.openResident(w), number);
+  assert.equal(store.openBank(center, w).account, account);
+  assert.throws(() => store.openResident({ ...w, id: "other" }));
+  assert.equal(plain.profile, undefined);
+
+  // Nothing readable outside the seal, and nothing at all for other roles.
+  const view = adminView(store.read(), { role: "owner", center: null });
+  assert.equal(view.centers[0].workers[0].resident, "900101-6******");
+  const text = JSON.stringify([store.read(), view, store.logs()]);
+  for (const secret of [number, "234567", account])
+    assert.ok(!text.includes(secret));
+  for (const role of ["manager", "dispatch", "field", "payroll"]) {
+    const user = { role, center };
+    for (const op of ["saveResident", "removeResident", "revealResident"])
+      assert.equal(permitted(user, op, center), false);
+    assert.ok(
+      !JSON.stringify(adminView(store.read(), user)).includes("900101"),
+    );
+  }
+
+  // Re-uploading the same row changes nothing; blanks keep what is stored.
+  const same = await manage("importWorkers", { rows: [row] });
+  assert.match(same.errors[0].message, /바뀐 내용/);
+  await upload([{ name: "전체정보", phone: "01000000001", memo: "야간 가능" }]);
+  assert.equal(list()[0].memo, "야간 가능");
+  assert.equal(list()[0].payAccount.last, "7891");
+
+  // Someone already on file: a password before the stored values change.
+  const change = [
+    {
+      name: "전체정보",
+      phone: "01000000001",
+      bank: "가상은행",
+      account: "999999",
+    },
+    { name: "이름만", phone: "01000000002", resident: "0001013234567" },
+  ];
+  assert.equal((await manage("importWorkers", { rows: change })).secret, true);
+  await upload(change, {}, 403);
+  await upload(change, { password: "wrong" }, 403);
+  assert.equal(list()[0].payAccount.last, "7891");
+  assert.equal(list()[1].resident, undefined);
+  await upload(change, { password });
+  assert.equal(list()[0].payAccount.last, "9999");
+  assert.equal(store.openResident(list()[1]), "0001013234567");
+
+  const errors = async (x) =>
+    (await manage("importWorkers", { rows: [x] })).errors[0]?.message;
+  const fresh = { name: "새사람", phone: "01000000003" };
+  assert.match(await errors({ ...fresh, resident: number }), /다른 직원/);
+  assert.match(
+    await errors({ ...fresh, holder: "남", bank: "가상은행", account }),
+    /예금주/,
+  );
+  assert.match(
+    await errors({ ...fresh, name: "다름", phone: "01000000001" }),
+    /다른 이름/,
+  );
+  assert.match(await errors({ ...fresh, age: "30", nation: "외국인" }), /체류/);
+  assert.equal(list().length, 2);
+
+  // Card: view, change and delete.
+  w = list()[0];
+  const args = { worker: w.id, password };
+  await manage("revealResident", { ...args, password: "wrong" }, 403);
+  assert.equal(
+    (await manage("revealResident", args)).resident,
+    "900101-6234567",
+  );
+  assert.equal(store.logs()[0].event, "revealResident");
+  await manage(
+    "saveResident",
+    { ...args, confirmed: true, revision: -1, resident: number },
+    400,
+  );
+  await manage("removeResident", {
+    ...args,
+    confirmed: true,
+    revision: w.revision,
+  });
+  assert.equal(list()[0].resident, undefined);
+
+  // Registration form, then merging a duplicate keeps both values readable.
+  const other = (await post("/admin/center", { name: "둘째" })).key;
+  const d = store.read();
+  d.centers[1].workers.push({
+    ...plain,
+    id: "copy",
+    phone: "01000000009",
+    days: {},
+  });
+  store.save(d);
+  await manage("worker", {
+    name: "이름만",
+    phone: "01000000008",
+    memo: "",
+    age: "",
+    gender: "",
+    license: "",
+    resident: "9001012234567",
+    bank: "가상은행",
+    account,
+  });
+  const e = store.read();
+  e.centers[1].workers.find((x) => x.id === "copy").phone = "01000000008";
+  store.save(e);
+  await post("/admin/mergeWorker", {
+    center: other,
+    worker: "copy",
+    other: list().at(-1).id,
+    confirm: "이름만",
+  });
+  const kept = store.read().centers[1].workers[0];
+  assert.equal(kept.id, "copy");
+  assert.equal(store.openResident(kept), "9001012234567");
+  assert.equal(store.openBank(other, kept).account, account);
+});

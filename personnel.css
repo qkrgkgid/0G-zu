@@ -94,3 +94,7 @@
   width: 100%;
   min-width: 0;
 }
+
+.personnel .bank-panel {
+  margin-top: 14px;
+}
