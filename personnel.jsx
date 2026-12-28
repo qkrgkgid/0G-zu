@@ -3,7 +3,8 @@ import { day, won } from "./domain.js";
 import { willing } from "./staffing.js";
 import { statusText, rulesOf } from "./attendance.js";
 import { summary } from "./payroll.js";
-import { History, expiry, summaryLabel } from "./profile.jsx";
+import { History, summaryLabel } from "./profile.jsx";
+import { experience, jobsOf, jobText } from "./skills.js";
 import { contractStatus } from "./agreements.jsx";
 import { ages, nations, eligibilityLabel } from "./suitability.js";
 import "./personnel.css";
@@ -470,23 +471,12 @@ export function PersonnelCard({
               ],
               ["희망 직무·메모", w.memo],
               [
-                "자격증",
-                [
-                  w.license,
-                  ...(w.profile?.certificates || []).map(
-                    (x) => x.name + " (" + expiry(x.until) + ")",
-                  ),
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
+                "직무별 경험",
+                jobsOf(w, experience(c.shifts).get(w.id))
+                  .map(jobText)
+                  .join(", "),
               ],
-              [
-                "근무 정보",
-                summaryLabel({
-                  ...w,
-                  profile: { ...w.profile, certificates: [] },
-                }),
-              ],
+              ["근무 정보", summaryLabel(w)],
               ["배정 제한 사유", w.profile?.hold?.reason],
             ].map(([label, value]) => (
               <div key={label}>
@@ -508,7 +498,7 @@ export function PersonnelCard({
               기본정보 수정
             </button>
             <button className="ghost" onClick={() => inspectWorker(w.id)}>
-              자격증·근무 정보 관리
+              근무 정보 관리
             </button>
           </div>
           {manageBank && (

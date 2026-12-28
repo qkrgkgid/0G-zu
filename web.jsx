@@ -33,6 +33,7 @@ import {
   AttendanceRules,
   MyTimes,
 } from "./attendance.jsx";
+import { experience, jobsOf, jobText } from "./skills.js";
 import { rulesOf, statusText } from "./attendance.js";
 import {
   Bulk,
@@ -1440,13 +1441,6 @@ const workerFilters = {
     "선택일 출근 가능",
     (w, date) => !!w.days[date] && !["미정", "불가"].includes(w.days[date]),
   ],
-  expiring: [
-    "자격증 30일 내 만료",
-    (w) =>
-      (w.profile?.certificates || []).some(
-        (x) => x.until && x.until >= day() && x.until <= day(30),
-      ),
-  ],
   retention: ["보관기한 경과", (w) => !!w.retainUntil && w.retainUntil < day()],
 };
 
@@ -1663,15 +1657,14 @@ function Admin() {
   const jobs = data.jobs.filter((j) => j.center === c.id);
   const { grace } = rulesOf(c);
   const needle = query.trim().toLowerCase().replace(/[- ]/g, "");
+  const done = page === 1 ? experience(c.shifts) : new Map();
+  const jobsFor = (w) => jobsOf(w, done.get(w.id));
   const matches =
     page === 1
       ? c.workers.filter((w) =>
-          [
-            w.name,
-            w.phone,
-            w.license,
-            ...(w.profile?.certificates.map((x) => x.name) || []),
-          ].some((x) => x?.toLowerCase().replace(/[- ]/g, "").includes(needle)),
+          [w.name, w.phone, ...jobsFor(w).map((x) => x.job)].some((x) =>
+            x?.toLowerCase().replace(/[- ]/g, "").includes(needle),
+          ),
         )
       : [];
   const listed = matches.filter((w) =>
@@ -2120,7 +2113,7 @@ function Admin() {
             <input
               type="search"
               aria-label="직원 검색"
-              placeholder="이름, 전화번호, 자격증 검색"
+              placeholder="이름, 전화번호, 직무 검색"
               value={query}
               onChange={(e) => search(e.target.value)}
             />
@@ -2243,7 +2236,7 @@ function Admin() {
                     <small>
                       {[
                         phoneLabel(w.phone),
-                        w.license,
+                        jobsFor(w).slice(0, 3).map(jobText).join(", "),
                         summaryLabel(w),
                         w.memo,
                         data.owner && w.retainUntil && "보관 " + w.retainUntil,
@@ -2315,7 +2308,7 @@ function Admin() {
                               className="ghost"
                               onClick={() => inspectWorker(w.id)}
                             >
-                              근무 정보·자격증
+                              근무 정보
                             </button>
                             <button
                               role="menuitem"
@@ -3357,12 +3350,6 @@ function Admin() {
                   />
                 </fieldset>
               )}
-              <Field
-                name="license"
-                title="자격증"
-                optional
-                value={w?.license}
-              />
               <Field
                 name="memo"
                 title="희망 직무 · 메모"

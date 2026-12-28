@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { day } from "./domain.js";
+import { experience, jobKey, jobsOf, jobText, levels } from "./skills.js";
 import { stats, reserved } from "./staffing.js";
-import { levels, wishes, eligible, requirements } from "./suitability.js";
+import { wishes, eligible, requirements } from "./suitability.js";
 
 export function Preference({ value }) {
   return (
@@ -16,14 +17,14 @@ export function Preference({ value }) {
   );
 }
 
-function Level({ value, name, title }) {
+function Level({ value, name, title, first }) {
   return (
     <label>
       {title}
       <select name={name} defaultValue={value || 0}>
         {levels.map((x, i) => (
           <option key={x} value={i}>
-            {!i && name === "minimum" ? "제한 없음" : x}
+            {(!i && first) || x}
           </option>
         ))}
       </select>
@@ -31,43 +32,26 @@ function Level({ value, name, title }) {
   );
 }
 
-export function expiry(until) {
-  if (!until) return "기한 없음";
-  return (
-    until + (until < day() ? " 만료" : until <= day(30) ? " 만료 임박" : "")
-  );
-}
-
 export function summaryLabel(w) {
   const p = w.profile;
   return [
-    p?.skill ? levels[p.skill] : null,
+    p?.skill ? "기본 숙련도 " + levels[p.skill] : null,
     w.preference &&
       (w.preference === "미확인"
         ? "재근무 의사 미확인"
         : "재근무 " + w.preference),
     p?.hold?.until >= day() &&
       "배정 제한 " + p.hold.from + " ~ " + p.hold.until,
-    ...(p?.certificates || []).map(
-      (x) => x.name + " (" + expiry(x.until) + ")",
-    ),
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-export function History({ c, w, compact = false }) {
+export function History({ c, w, compact = false, jobless = false }) {
   const row = stats(c.shifts).workers.find((r) => r.id === w.id);
   const n = row ? row.present + row.absent : 0;
   const rate = (count) => Math.round((count * 1000) / n) / 10 + "%";
-  const sites = new Map();
-  for (const s of c.shifts)
-    if (
-      s.people.some(
-        (a) => a.id === w.id && a.status === "확정" && !a.absent && a.actual,
-      )
-    )
-      sites.set(s.site, (sites.get(s.site) || 0) + 1);
+  const jobs = jobsOf(w, experience(c.shifts).get(w.id));
   return (
     <>
       {n ? (
@@ -81,13 +65,24 @@ export function History({ c, w, compact = false }) {
       <small>
         출근 또는 결근이 기록된 근무조 기준입니다. 미입력과 취소는 제외합니다.
       </small>
-      {sites.size > 0 && (
-        <p>
-          실근무 ·{" "}
-          {[...sites]
-            .map(([site, count]) => site + " " + count + "회")
-            .join(" · ")}
-        </p>
+      {!jobless && jobs.length > 0 && (
+        <dl aria-label="직무별 경험">
+          {jobs.map((x) => (
+            <div key={x.job}>
+              <dt>{x.job}</dt>
+              <dd>
+                {[
+                  levels[x.level],
+                  x.count ? x.count + "회" : "근무 기록 없음",
+                  x.minutes > 0 && Math.round(x.minutes / 60) + "시간",
+                  x.last && "최근 " + x.last,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
       {!compact && n > 0 && (
         <details>
@@ -110,7 +105,14 @@ export function Profile({ c, w, run, Form, Field }) {
   const [base] = useState(w);
   const p = base.profile || {};
   const [hold, toggle] = useState(!!p.hold && p.hold.until >= day());
-  const [certs, set] = useState(p.certificates || []);
+  // Every job this person has done or is rated for, plus ones added here.
+  const [jobs, rate] = useState(() =>
+    jobsOf(base, experience(c.shifts).get(base.id)).map((x) => ({
+      ...x,
+      level: p.skills?.find((q) => jobKey(q.job) === jobKey(x.job))?.level || 0,
+    })),
+  );
+  const names = [...new Set(c.shifts.map((s) => s.site))].sort();
   const version = base.profileLog?.length || 0;
   const stale = version !== (w.profileLog?.length || 0);
   const confirmed = c.shifts.filter(
@@ -122,7 +124,9 @@ export function Profile({ c, w, run, Form, Field }) {
     if (stale) throw Error("정보가 변경되었습니다. 창을 다시 열어 주세요.");
     const profile = {
       skill: +v.skill,
-      certificates: certs.map((x) => ({ name: x.name.trim(), until: x.until })),
+      skills: jobs
+        .filter((x) => x.level)
+        .map((x) => ({ job: x.job.trim(), level: x.level })),
       hold: hold
         ? { from: v.from, until: v.until, reason: v.holdReason }
         : null,
@@ -153,7 +157,7 @@ export function Profile({ c, w, run, Form, Field }) {
       <h3>
         {c.name} · {w.name} · {w.phone.slice(-4)}
       </h3>
-      <History c={c} w={w} />
+      <History c={c} w={w} jobless />
       {confirmed.map((s) => (
         <p key={s.id}>
           {s.date} · {s.site} · 확정
@@ -161,64 +165,79 @@ export function Profile({ c, w, run, Form, Field }) {
         </p>
       ))}
       <Form submit={submit} label="근무 정보 저장">
+        <h3>직무별 숙련도</h3>
+        <small>
+          근무 횟수와 시간은 근태에서 자동으로 셉니다. 등급은 일하는 것을 보고
+          정하세요. 후보 추천 순서와 근무조의 최소 숙련도에 쓰입니다.
+        </small>
+        {jobs.map((x, i) => {
+          const change = (patch) =>
+            rate(jobs.map((q, j) => (i === j ? { ...q, ...patch } : q)));
+          return (
+            <div className="two" key={i}>
+              {x.added ? (
+                <label>
+                  현장·직무
+                  <input
+                    required
+                    list="jobNames"
+                    maxLength={100}
+                    value={x.job}
+                    onChange={(e) => change({ job: e.target.value })}
+                  />
+                </label>
+              ) : (
+                <p>
+                  <strong>{x.job}</strong>
+                  <br />
+                  <small>
+                    {x.count
+                      ? jobText({ ...x, job: "", level: 0 }) +
+                        " · 최근 " +
+                        x.last
+                      : "근무 기록 없음"}
+                  </small>
+                </p>
+              )}
+              <label>
+                {(x.job || "새 직무") + " 등급"}
+                <select
+                  value={x.level}
+                  onChange={(e) => change({ level: +e.target.value })}
+                >
+                  {levels.map((q, j) => (
+                    <option key={q} value={j}>
+                      {j ? q : "기본 숙련도 따름"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          );
+        })}
+        <datalist id="jobNames">
+          {names.map((x) => (
+            <option value={x} key={x} />
+          ))}
+        </datalist>
+        <button
+          type="button"
+          className="ghost"
+          disabled={jobs.length >= 50}
+          onClick={() =>
+            rate([...jobs, { job: "", level: 1, count: 0, added: true }])
+          }
+        >
+          다른 직무 추가
+        </button>
         <div className="two">
-          <Level value={p.skill} name="skill" title="센터 숙련도" />
+          <Level value={p.skill} name="skill" title="기본 숙련도" />
           <Preference value={base.preference} />
         </div>
         <small>
           비희망 선택 시 신규 추천과 출근 요청에서 제외합니다. 본인 의사를
           확인한 뒤 변경하세요.
         </small>
-        <h3>확인한 자격증</h3>
-        <small>
-          기존 기재 내용 · {w.license || "없음"}. 증빙 확인 후 등록하세요.
-          유효기간이 없는 자격만 만료일을 비워 두세요.
-        </small>
-        {certs.map((x, i) => {
-          const change = (patch) =>
-            set(
-              certs.map((item, j) => (i === j ? { ...item, ...patch } : item)),
-            );
-          return (
-            <div key={i}>
-              <div className="two">
-                <label>
-                  자격증명
-                  <input
-                    required
-                    maxLength={100}
-                    value={x.name}
-                    onChange={(e) => change({ name: e.target.value })}
-                  />
-                </label>
-                <label>
-                  만료일
-                  <input
-                    type="date"
-                    value={x.until}
-                    onChange={(e) => change({ until: e.target.value })}
-                  />
-                </label>
-              </div>
-              <small>{expiry(x.until)}</small>
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => set(certs.filter((_, j) => j !== i))}
-              >
-                자격증 삭제
-              </button>
-            </div>
-          );
-        })}
-        <button
-          type="button"
-          className="ghost"
-          disabled={certs.length >= 20}
-          onClick={() => set([...certs, { name: "", until: "" }])}
-        >
-          자격증 추가
-        </button>
         <label>
           <input
             type="checkbox"
@@ -269,7 +288,11 @@ export function Profile({ c, w, run, Form, Field }) {
             · {x.actor}
           </summary>
           <p>
-            {x.reason} · 재근무 {x.preference} · {levels[x.profile?.skill || 0]}
+            {x.reason} · 재근무 {x.preference} · 기본{" "}
+            {levels[x.profile?.skill || 0]}
+            {(x.profile?.skills || []).map(
+              (q) => " · " + q.job + " " + levels[q.level],
+            )}
           </p>
           {x.profile?.hold && (
             <p>
@@ -277,11 +300,6 @@ export function Profile({ c, w, run, Form, Field }) {
               {x.profile.hold.reason}
             </p>
           )}
-          {x.profile?.certificates.map((t) => (
-            <p key={t.name}>
-              {t.name} · {expiry(t.until)}
-            </p>
-          ))}
         </details>
       ))}
     </>
@@ -290,13 +308,6 @@ export function Profile({ c, w, run, Form, Field }) {
 
 export function Criteria({ c, s, run, Form, Field }) {
   const [base] = useState(s.criteria || {});
-  const names = [
-    ...new Set(
-      c.workers.flatMap(
-        (w) => w.profile?.certificates.map((x) => x.name) || [],
-      ),
-    ),
-  ];
   return (
     <Form
       label="배정 요건 저장"
@@ -305,7 +316,6 @@ export function Criteria({ c, s, run, Form, Field }) {
           shift: s.id,
           version: base.version || 0,
           minimum: +v.minimum,
-          certificate: v.certificate,
           hazard: v.hazard === "on",
         })
       }
@@ -313,24 +323,12 @@ export function Criteria({ c, s, run, Form, Field }) {
       <h3>
         {s.date} · {s.site}
       </h3>
-      <Level title="최소 숙련도" name="minimum" value={base.minimum} />
-      <Field
-        title="필수 자격증 (선택)"
-        name="certificate"
-        value={base.certificate}
-        list="certNames"
-        maxLength={100}
-        optional
+      <Level
+        title={"최소 숙련도 · " + s.site}
+        name="minimum"
+        value={base.minimum}
+        first="제한 없음"
       />
-      <datalist id="certNames">
-        {names.map((x) => (
-          <option value={x} key={x} />
-        ))}
-      </datalist>
-      <small>
-        확인된 자격증 이름이 정확히 일치하고 근무 종료까지 유효해야 합니다. 배정
-        전 설정하세요.
-      </small>
       <label>
         <input type="checkbox" name="hazard" defaultChecked={!!base.hazard} />{" "}
         위험·유해 업무 · 18세 미만 배정 금지 (근로기준법 제65조: 높은 곳,

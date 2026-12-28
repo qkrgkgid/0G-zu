@@ -1,24 +1,25 @@
 import { z } from "zod";
 import { day } from "./domain.js";
-import { ages, eligible, levels, nations, wishes } from "./suitability.js";
+import { ages, eligible, nations, wishes } from "./suitability.js";
 import { record } from "./roster.js";
+import { jobKey, levels } from "./skills.js";
 import { reserved } from "./staffing.js";
 import { sha256 } from "./contracts.js";
 
 const text = z.string().trim().min(1).max(100);
+const wish = z.enum(wishes);
 const level = z
   .number()
   .int()
   .min(0)
   .max(levels.length - 1);
-const wish = z.enum(wishes);
+// Left out: the stored value stays.
 const profile = z.object({
-  skill: level,
-  certificates: z
-    .array(
-      z.object({ name: text, until: z.union([z.iso.date(), z.literal("")]) }),
-    )
-    .max(20),
+  skill: level.optional(),
+  skills: z
+    .array(z.object({ job: text, level: level.min(1) }))
+    .max(50)
+    .optional(),
   hold: z
     .object({ from: z.iso.date(), until: z.iso.date(), reason: text })
     .nullable(),
@@ -54,18 +55,17 @@ export function saveProfile(d, c, w, b, actor, self = false) {
     throw Error("근무 정보가 변경되었습니다. 다시 확인하세요.");
   const preference = wish.parse(b.preference);
   if (self && preference === (w.preference || "미확인")) return;
-  const next = self ? w.profile : profile.parse(b.profile);
+  // Certificates recorded by earlier versions stay on file.
+  const next = self ? w.profile : { ...w.profile, ...profile.parse(b.profile) };
   if (!self) {
     if (
       next.hold &&
       (next.hold.from > next.hold.until || next.hold.until < day())
     )
       throw Error("제한 기간을 확인하세요.");
-    if (
-      new Set(next.certificates.map((x) => x.name)).size !==
-      next.certificates.length
-    )
-      throw Error("중복된 자격증입니다.");
+    const jobs = (next.skills || []).map((x) => jobKey(x.job));
+    if (new Set(jobs).size !== jobs.length)
+      throw Error("같은 직무가 두 번 있습니다.");
   }
   w.profileLog ??= [];
   w.profileLog.push({
@@ -101,8 +101,7 @@ export function setCriteria(s, b, actor) {
   )
     throw Error("배정 전 최신 근무조에서 설정하세요.");
   s.criteria = {
-    minimum: level.parse(b.minimum),
-    certificate: z.string().trim().max(100).parse(b.certificate),
+    minimum: level.parse(b.minimum ?? 0),
     hazard: b.hazard === true,
     version: b.version + 1,
   };

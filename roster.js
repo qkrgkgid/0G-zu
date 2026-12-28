@@ -1,3 +1,4 @@
+import { experience, jobKey, levelFor } from "./skills.js";
 import { reserved, available, unavailableReason } from "./staffing.js";
 
 // Include the decision inputs, not the employee profile or the full contract.
@@ -46,15 +47,15 @@ export function excluded(c, s, busy, extra = () => "") {
     .filter((x) => x.reason);
 }
 
+// Somebody nobody has rated yet counts as a beginner once they did the job.
+const standing = (x) => x.level || (x.count ? 1 : 0);
+
 export function ranked(c, s, busy, extra = () => "") {
   const current = new Set(
     s.people.filter((a) => a.status !== "만료").map((a) => a.id),
   );
-  const experienced = new Set(
-    c.shifts
-      .filter((x) => x.site === s.site && x.date < s.date)
-      .flatMap((x) => x.people.filter((a) => a.actual).map((a) => a.id)),
-  );
+  const done = experience(c.shifts, s.date),
+    key = jobKey(s.site);
   const order = new Map((s.standby || []).map((id, i) => [id, i]));
   return c.workers
     .filter(
@@ -66,16 +67,17 @@ export function ranked(c, s, busy, extra = () => "") {
     )
     .map((w) => ({
       id: w.id,
-      experienced: experienced.has(w.id),
-      skill: w.profile?.skill || 0,
+      level: levelFor(w, s.site),
+      count: done.get(w.id)?.get(key)?.count || 0,
+      minutes: done.get(w.id)?.get(key)?.minutes || 0,
       willing: w.preference === "희망",
       rank: order.get(w.id),
     }))
     .sort(
       (a, b) =>
         (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
-        Number(b.experienced) - Number(a.experienced) ||
-        b.skill - a.skill ||
+        standing(b) - standing(a) ||
+        b.count - a.count ||
         Number(b.willing) - Number(a.willing),
     );
 }

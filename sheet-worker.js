@@ -1,5 +1,8 @@
 import Excel from "exceljs/dist/exceljs.min.js";
 
+// A column of earlier templates that is no longer kept: skipped, not refused.
+const retired = ["자격증"];
+
 // `columns`: key → {label, required, width, list}. Uploads are matched by
 // header name, so column order is free and optional columns may be missing.
 self.onmessage = async ({ data: { file, columns, guide, fill, table } }) => {
@@ -57,11 +60,19 @@ self.onmessage = async ({ data: { file, columns, guide, fill, table } }) => {
     await book.xlsx.load(await file.arrayBuffer());
     const sheet = book.worksheets[0];
     if (!sheet) throw Error("첫 시트를 확인하세요.");
-    const where = {};
+    const where = {},
+      notes = [];
     for (let col = 1; col <= sheet.columnCount; col++) {
       const label = String(sheet.getCell(1, col).value ?? "").trim();
       if (!label) continue;
       const key = keys.find((k) => columns[k].label === label);
+      if (!key && retired.includes(label)) {
+        notes.push({
+          row: 1,
+          message: "'" + label + "' 열은 더 이상 쓰지 않아 건너뜁니다.",
+        });
+        continue;
+      }
       if (!key)
         throw Error(
           "'" + label + "' 열은 등록할 수 없습니다. 양식의 첫 행을 확인하세요.",
@@ -76,8 +87,7 @@ self.onmessage = async ({ data: { file, columns, guide, fill, table } }) => {
           missing.map((k) => columns[k].label).join(", ") +
           " 열이 필요합니다.",
       );
-    const rows = [],
-      notes = [];
+    const rows = [];
     for (let i = 2; i <= Math.min(sheet.rowCount, 1000); i++) {
       const row = {};
       for (const key of keys) {

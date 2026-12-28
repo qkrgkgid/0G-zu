@@ -1,4 +1,5 @@
-import { levels, requirements, eligible } from "./suitability.js";
+import { jobText } from "./skills.js";
+import { requirements, eligible } from "./suitability.js";
 import React, { useState, useEffect } from "react";
 import { day, won, wageLabel, fullLabels } from "./domain.js";
 import { workerColumns, guide } from "./registry.js";
@@ -214,7 +215,7 @@ export function Bulk({ center, people, call, run, owner, secrets, card }) {
               <label>
                 <input type="checkbox" required />
                 {people
-                  ? "본인에게 받은 정보이고, 국적·자격증은 신분증과 증빙으로 확인했습니다."
+                  ? "본인에게 받은 정보이고, 국적은 신분증으로 확인했습니다."
                   : "권한자로서 각 근무조의 단가와 근로조건을 승인합니다."}
               </label>
               {preview.secret && (
@@ -368,8 +369,8 @@ export function Candidates({ c, s, call, run, dispatch }) {
       ))}
       <h3>대체 인력 후보 {list.length}명</h3>
       <small>
-        {requirements(s)} · 희망 시간과 중복 근무 확인 · 예비 순번, 같은 현장
-        경험, 숙련도, 재근무 희망 순
+        {requirements(s)} · 희망 시간과 중복 근무 확인 · 예비 순번, 이 직무
+        숙련도, 이 직무 근무 횟수, 재근무 희망 순
       </small>
       {max > 0 && list.length > 0 && (
         <p>
@@ -399,7 +400,7 @@ export function Candidates({ c, s, call, run, dispatch }) {
           </button>
         </div>
       )}
-      {list.map(({ id, experienced, skill, willing }) => {
+      {list.map(({ id, level, count, minutes, willing }) => {
         const w = people.get(id);
         if (!w) return null;
         const on = selected.includes(id);
@@ -418,10 +419,13 @@ export function Candidates({ c, s, call, run, dispatch }) {
               />{" "}
               {w.name} · {w.phone.slice(-4)}
               <small>
-                {experienced ? "동일 현장 경험 · " : ""}
-                {skill > 0 && levels[skill] + " · "}
-                {willing && "재근무 희망 · "}
-                {w.license}
+                {[
+                  (count > 0 || level > 0) &&
+                    jobText({ job: s.site, count, minutes, level }),
+                  willing && "재근무 희망",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </small>
             </label>
             {!standby.includes(id) && (
@@ -443,8 +447,8 @@ export function Candidates({ c, s, call, run, dispatch }) {
         <details className="excluded">
           <summary>후보에서 빠진 직원 {out.length}명 · 사유 보기</summary>
           <small>
-            직원 화면에서 희망일, 근무 정보·자격증, 인사카드의 근로 적격을
-            고치면 후보에 다시 나타납니다.
+            직원 화면에서 희망일, 근무 정보, 인사카드의 근로 적격을 고치면
+            후보에 다시 나타납니다.
           </small>
           {[...Map.groupBy(out, (x) => x.reason)]
             .sort((a, b) => b[1].length - a[1].length)

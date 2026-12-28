@@ -1,3 +1,4 @@
+import { jobKey } from "./skills.js";
 import { requireContract, wageMismatch } from "./inspection.js";
 import { repeated, canRepeat, sameSlot } from "./repeat.js";
 import { paperImage, scanImage } from "./paper-image.js";
@@ -165,7 +166,6 @@ const worker = z.object({
   memo: note,
   age: z.string().regex(/^(\d{1,3})?$/),
   gender: note,
-  license: note,
 });
 const check = (ok, msg = "해당 항목을 찾을 수 없습니다.") => {
   if (!ok) throw Error(msg);
@@ -793,17 +793,14 @@ export function service(
           Object.hasOwn(allowed, k) || !row[k]?.trim(),
           columns[k].label + "은(는) 이 계정으로 등록할 수 없습니다.",
         );
-      const card = Object.hasOwn(allowed, "skill");
+      const card = Object.hasOwn(allowed, "preference");
       const x = worker.parse({
         memo: "",
         age: "",
         gender: "",
-        license: "",
         ...row,
         phone: row.phone?.replace(/[- ]/g, "").replace(/^10(\d{8})$/, "010$1"),
       });
-      // Whoever may edit cards has checked the evidence: register certificates.
-      if (card) x.license = "";
       const here = c.workers.find((w) => w.phone === x.phone);
       check(
         !here || here.name === x.name,
@@ -811,13 +808,12 @@ export function service(
       );
       const known = here || sameperson(x);
       const extra = extras({ ...row, name: x.name }, known);
-      if (!card) delete extra.certificates;
       const w = known || { ...x, id: id(), days: {} };
       const before = known && JSON.stringify(known);
       let secret = false;
       if (known) {
         const values = Object.fromEntries(
-          ["memo", "age", "gender", "license"]
+          ["memo", "age", "gender"]
             .filter((k) => x[k] && x[k] !== (w[k] || ""))
             .map((k) => [k, x[k]]),
         );
@@ -867,21 +863,15 @@ export function service(
             req.user.name,
           );
       }
-      const profile = w.profile || { skill: 0, certificates: [], hold: null };
-      const list = new Map(profile.certificates.map((q) => [q.name, q]));
-      for (const q of extra.certificates || [])
-        if (q.until || !list.has(q.name)) list.set(q.name, q);
-      const next = {
-        skill: extra.skill ?? profile.skill,
-        certificates: [...list.values()],
-        hold: profile.hold?.until >= day() ? profile.hold : null,
-      };
+      const { hold, skill = 0, skills = [] } = w.profile || {};
+      const rated = new Map(skills.map((q) => [jobKey(q.job), q]));
+      for (const q of extra.skills || []) rated.set(jobKey(q.job), q);
+      const next = { skill: extra.skill ?? skill, skills: [...rated.values()] };
       const preference = extra.preference || w.preference || "미확인";
       if (
-        next.skill !== profile.skill ||
-        JSON.stringify(next.certificates) !==
-          JSON.stringify(profile.certificates) ||
-        preference !== (w.preference || "미확인")
+        preference !== (w.preference || "미확인") ||
+        next.skill !== skill ||
+        JSON.stringify(next.skills) !== JSON.stringify(skills)
       )
         saveProfile(
           d,
@@ -890,7 +880,7 @@ export function service(
           {
             version: w.profileLog?.length || 0,
             preference,
-            profile: next,
+            profile: { ...next, hold: hold?.until >= day() ? hold : null },
             reason: "직원 엑셀 등록",
           },
           req.user.name,
@@ -1704,7 +1694,6 @@ export function service(
           .pick({
             name: true,
             age: true,
-            license: true,
             gender: true,
             memo: true,
           })

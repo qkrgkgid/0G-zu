@@ -1792,22 +1792,32 @@ test("센터별 계약 단가와 실출근 매출, 청구 잠금 및 분할 입�
   );
 });
 
-test("야간 자격 기한과 숙련도, 배정 제한을 계획·예비·일괄 요청에 동일 적용", async (t) => {
+test("근로자 의사, 연소자 위험업무, 배정 제한을 계획·예비·일괄 요청에 동일 적용", async (t) => {
   const { store, manage, post } = await adminFixture(t);
   const d = store.read(),
     c = d.centers[0],
-    shift = "work",
-    certificate = "지게차운전기능사";
-  c.shifts = [{ ...s, id: shift, count: 4, people: [] }];
+    shift = "work";
+  // Kept from an earlier version: stored, but no longer decides anything.
+  const old = { skill: 0, certificates: [{ name: "지게차", until: "" }] };
+  c.shifts = [
+    {
+      ...s,
+      id: shift,
+      count: 4,
+      people: [],
+      criteria: { certificate: "없는 자격", version: 0 },
+    },
+  ];
   const link = randomBytes(24).toString("hex"),
     session = "personal";
   c.workers = ["a", "b", "c", "d", "e"].map((id, i) => ({
     id,
     name: id,
     phone: "0100000000" + i,
-    license: certificate,
     days: { [s.date]: "가능" },
   }));
+  c.workers[0].profile = { ...old, hold: null };
+  c.workers[2].eligibility = { age: "minor", nation: "local", guardian: true };
   c.workers[0].links = {
     survey: {
       digest: sha256(link),
@@ -1817,34 +1827,37 @@ test("야간 자격 기한과 숙련도, 배정 제한을 계획·예비·일괄
     },
   };
   store.save(d);
-  const conditions = { shift, version: 0, minimum: 2, certificate };
+  const conditions = { shift, version: 0, hazard: true };
   await manage("criteria", conditions);
   await manage("criteria", conditions, 400);
-  const profile = (worker, skill, until, hold = null) => ({
+  const profile = (worker, hold = null, preference = "미확인") => ({
     worker,
     version: 0,
-    preference: "미확인",
+    preference,
     reason: "교육 확인",
-    profile: { skill, certificates: [{ name: certificate, until }], hold },
+    profile: { hold },
   });
   const hold = { from: day(2), until: day(3), reason: "검토중" };
-  await manage("profile", profile("a", 2, day(2)));
-  await manage("profile", profile("b", 3, day(1)));
-  await manage("profile", profile("c", 1, ""));
-  await manage("profile", profile("d", 3, "", hold));
-  await manage("profile", profile("e", 3, ""));
-  await manage("profile", profile("a", 3, ""), 400);
+  await manage("profile", profile("a"));
+  await manage("profile", profile("b", null, "비희망"));
+  await manage("profile", profile("d", hold));
+  await manage("profile", profile("e"));
+  assert.deepEqual(store.read().centers[0].workers[0].profile, {
+    ...old,
+    hold: null,
+  });
+  await manage("profile", profile("a"), 400);
   const candidates = async () =>
     (await manage("candidates", { shift })).candidates.map((x) => x.id);
-  assert.deepEqual(await candidates(), ["e", "a"]);
+  assert.deepEqual(await candidates(), ["a", "e"]);
   const why = Object.fromEntries(
     (await manage("candidates", { shift })).excluded.map((x) => [
       x.id,
       x.reason,
     ]),
   );
-  assert.match(why.b, /^자격증 없음/);
-  assert.equal(why.c, "숙련도 부족");
+  assert.equal(why.b, "재근무 비희망");
+  assert.match(why.c, /위험·유해/);
   assert.match(why.d, /^배정 보류 기간/);
   assert.ok(!why.a && !why.e);
   assert.equal(
@@ -1852,8 +1865,8 @@ test("야간 자격 기한과 숙련도, 배정 제한을 계획·예비·일괄
     2,
   );
   await manage("standby", { shift, worker: "b", add: true }, 400);
-  await manage("standby", { shift, worker: "a", add: true });
-  assert.deepEqual(await candidates(), ["a", "e"]);
+  await manage("standby", { shift, worker: "e", add: true });
+  assert.deepEqual(await candidates(), ["e", "a"]);
   await manage("invite", { shift, workers: ["e", "b"] }, 400);
   assert.equal(store.read().jobs.length, 0);
   await manage("invite", { shift, workers: ["e", "a"] });
@@ -1876,12 +1889,12 @@ test("야간 자격 기한과 숙련도, 배정 제한을 계획·예비·일괄
   assert.equal(latest.jobs.filter((j) => j.status === "queued").length, 1);
   assert.deepEqual(await candidates(), []);
   await manage("profile", {
-    ...profile("d", 3, ""),
+    ...profile("d"),
     version: 1,
     reason: "교육 완료",
   });
   assert.deepEqual(await candidates(), ["d"]);
-  await manage("profile", { ...profile("e", 3, "", hold), version: 1 });
+  await manage("profile", { ...profile("e", hold), version: 1 });
   assert.equal(
     store.read().jobs.filter((j) => j.status === "queued").length,
     0,
@@ -3977,8 +3990,8 @@ test("오늘 할 일 · 지난달에 남은 마감은 그 달을 연다", () => 
   assert.match(task.title, /2건/);
 });
 
-test("주민등록번호 형식, 자격증 칸과 선택 칸을 검사한다", async () => {
-  const { residentInfo, certificates, extras } = await import("./registry.js");
+test("주민등록번호 형식과 선택 칸을 검사한다", async () => {
+  const { residentInfo, extras } = await import("./registry.js");
   const info = residentInfo("900101-1234567", "2026-12-28");
   assert.equal(info.shown, "900101-1******");
   assert.deepEqual([info.age, info.gender, info.foreign], [36, "남", false]);
@@ -3992,11 +4005,6 @@ test("주민등록번호 형식, 자격증 칸과 선택 칸을 검사한다", a
     "9912313000000",
   ])
     assert.throws(() => residentInfo(bad), /주민등록번호/);
-  assert.deepEqual(certificates("지게차(2030-12-31), 안전교육(8시간)"), [
-    { name: "지게차", until: "2030-12-31" },
-    { name: "안전교육(8시간)", until: "" },
-  ]);
-  assert.throws(() => certificates("지게차(2030-13-31)"), /만료일/);
   assert.throws(() => extras({ name: "가", bank: "은행" }), /함께/);
   assert.throws(() => extras({ name: "가", nation: "내국인" }), /나이/);
   assert.throws(
@@ -4028,23 +4036,24 @@ test("직원 엑셀로 전체 정보를 등록하고 기존 직원은 재인증 
     resident: "900101-6234567",
     bank: "가상은행",
     account: "0012-3456-7891",
-    license: "지게차(2090-12-31)",
     nation: "외국인",
     permit: "예",
     until: "2090-12-31",
-    skill: "숙련",
+    skill: "기초",
+    skills: "상품 분류:숙련, 입고검수:일반",
     preference: "희망",
     memo: "오전 가능",
   };
   const first = await upload([row, { name: "이름만", phone: "01000000002" }]);
   assert.equal(first.secret, false);
   let [w, plain] = list();
-  assert.deepEqual([w.age !== "", w.gender, w.license], [true, "여", ""]);
+  assert.deepEqual([w.age !== "", w.gender], [true, "여"]);
   assert.equal(w.eligibility.nation, "foreign");
-  assert.deepEqual(w.profile.certificates, [
-    { name: "지게차", until: "2090-12-31" },
-  ]);
   assert.equal(w.preference, "희망");
+  assert.deepEqual(
+    [w.profile.skill, w.profile.skills.map((x) => x.level)],
+    [1, [3, 2]],
+  );
   assert.equal(store.openResident(w), number);
   assert.equal(store.openBank(center, w).account, account);
   assert.throws(() => store.openResident({ ...w, id: "other" }));
@@ -4524,4 +4533,122 @@ test("발송폰이 문자를 가져갈 때 미출근자에게 확인 문자를 �
     1,
   );
   assert.ok(store.read().centers[0].shifts[0].people[1].nudgedAt);
+});
+
+test("직무별 경험과 숙련도로 후보를 정렬하고 최소 숙련도를 그 직무로 판정한다", async (t) => {
+  const { experience, jobsOf, jobText, levelFor, parseSkills } =
+    await import("./skills.js");
+  const { store, manage } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0];
+  const ids = ["new", "often", "unrated", "expert", "general"];
+  c.workers = ids.map((id, i) => ({
+    id,
+    name: id,
+    phone: "0100000000" + i,
+    days: { [day(1)]: "가능" },
+  }));
+  const work = (offset, site, people) => ({
+    ...sampleShift,
+    id: site + offset,
+    site,
+    date: day(offset),
+    people: people.map((id) => ({
+      id,
+      status: "확정",
+      actual: { start: "09:00", end: "18:00", breaks: "12:00-13:00" },
+      pay: { work: 480 },
+    })),
+  });
+  c.shifts = [
+    work(-3, "상품 분류", ["often", "unrated"]),
+    work(-2, "상품분류", ["often", "unrated"]),
+    work(-1, "상품 분류", ["often"]),
+    work(-1, "입고 검수", ["new"]),
+    { ...sampleShift, id: "job", site: "상품 분류", count: 5, people: [] },
+  ];
+  // Absent and unrecorded work is no experience.
+  c.shifts[2].people.push(
+    { id: "new", status: "확정", absent: true },
+    { id: "expert", status: "확정" },
+  );
+  store.save(d);
+  const done = experience(c.shifts);
+  assert.equal(done.get("expert"), undefined);
+  assert.deepEqual(jobsOf({}, done.get("often")).map(jobText), [
+    "상품 분류 3회 24시간",
+  ]);
+  const save = (worker, version, skill, skills, status) =>
+    manage(
+      "profile",
+      {
+        worker,
+        version,
+        preference: "미확인",
+        reason: "평가",
+        profile: { skill, skills, hold: null },
+      },
+      status,
+    );
+  await save("often", 0, 0, [{ job: "상품분류", level: 1 }]);
+  await save("expert", 0, 0, [{ job: "상품 분류", level: 3 }]);
+  await save("general", 0, 2, [{ job: "입고 검수", level: 1 }]);
+  await save("new", 0, 0, [{ job: "입고 검수", level: 3 }]);
+  await save(
+    "new",
+    1,
+    0,
+    [
+      { job: "분류", level: 1 },
+      { job: "분 류", level: 2 },
+    ],
+    400,
+  );
+  await save("new", 1, 0, [{ job: "분류", level: 4 }], 400);
+  const view = () => manage("candidates", { shift: "job" });
+  let { candidates } = await view();
+  assert.deepEqual(
+    candidates.map((x) => x.id),
+    ["expert", "general", "often", "unrated", "new"],
+  );
+  assert.deepEqual([candidates[2].count, candidates[2].minutes], [3, 1440]);
+  const worker = (id) =>
+    store.read().centers[0].workers.find((w) => w.id === id);
+  assert.deepEqual(
+    [
+      levelFor(worker("general"), "입고검수"),
+      levelFor(worker("general"), "포장"),
+    ],
+    [1, 2],
+  );
+
+  await manage("criteria", {
+    shift: "job",
+    version: 0,
+    minimum: 2,
+    hazard: false,
+  });
+  const { excluded, ...rest } = await view();
+  assert.deepEqual(
+    rest.candidates.map((x) => x.id),
+    ["expert", "general"],
+  );
+  // Skilled at another job does not count here.
+  assert.equal(
+    excluded.find((x) => x.id === "new").reason,
+    "숙련도 부족 (상품 분류 미평가)",
+  );
+  await manage("invite", { shift: "job", workers: ["often"] }, 400);
+
+  assert.deepEqual(parseSkills("상품 분류:숙련, 검수: 기초"), [
+    { job: "상품 분류", level: 3 },
+    { job: "검수", level: 1 },
+  ]);
+  for (const bad of [
+    "상품 분류",
+    "분류:최고",
+    ":숙련",
+    "분류:숙련, 분 류:기초",
+  ])
+    assert.throws(() => parseSkills(bad), /직무별 숙련도/);
 });

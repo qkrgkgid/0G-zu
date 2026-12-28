@@ -201,7 +201,7 @@ function operationalView(c, role) {
     .map((w) =>
       roster
         ? {
-            ...pick(w, ["id", "name", "days", "license"]),
+            ...pick(w, ["id", "name", "days"]),
             phone: mask(w.phone),
           }
         : pick(w, ["id", "name"]),
@@ -301,7 +301,6 @@ export function adminView(data, user) {
             "id",
             "name",
             "days",
-            "license",
             "memo",
             "profile",
             "profileLog",

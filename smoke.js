@@ -140,16 +140,17 @@ try {
   await card.getByText(/가상은행 · .*7890/).waitFor();
   assert.ok(!(await card.innerText()).includes("001234567890"));
   await click(card, "기본정보");
-  await click(card, "자격증·근무 정보 관리");
+  await click(card, "근무 정보 관리");
   const profileBox = admin.getByRole("dialog");
-  await profileBox.locator("select[name=skill]").selectOption("3");
-  await button("자격증 추가");
-  await profileBox.getByLabel("자격증명").fill("지게차운전기능사");
-  await profileBox.getByLabel("만료일").fill(day(10));
-  await fill(profileBox, { reason: "자격 확인" });
+  await profileBox.locator("select[name=preference]").selectOption("희망");
+  await profileBox.locator("select[name=skill]").selectOption("1");
+  await button("다른 직무 추가");
+  await profileBox.getByLabel("현장·직무").fill("포장");
+  await profileBox.getByLabel("포장 등급").selectOption("3");
+  await fill(profileBox, { reason: "본인 확인" });
   await button("근무 정보 저장");
   await admin
-    .getByText(/만료 임박/)
+    .getByText(/재근무 희망/)
     .first()
     .waitFor();
   await admin.locator(".worker-line summary").first().click();
@@ -288,12 +289,11 @@ try {
     .waitFor();
   await button("근무 배정");
   await button("배정 요건");
-  await profileBox.locator("select[name=minimum]").selectOption("2");
-  await fill(profileBox, { certificate: "지게차운전기능사" });
+  await profileBox.locator("select[name=minimum]").selectOption("1");
   await button("배정 요건 저장");
   await admin.getByRole("button", { name: /후보자에게 요청/ }).click();
   await profileBox
-    .getByText(/숙련 · 재근무 희망/)
+    .getByText(/기초 · 재근무 희망/)
     .first()
     .waitFor();
   await button("출근 요청");
@@ -610,7 +610,7 @@ try {
   await admin.getByText(/근로자별 급여 이력/).waitFor();
   await button("직원");
   await button("인사카드");
-  await card.getByText(/지게차운전기능사/).waitFor();
+  await card.getByText(/포장 숙련/).waitFor();
   await click(card, "희망 일정");
   await card.getByText(/가능 14일/).waitFor();
   await click(card, "근태 이력");
@@ -634,6 +634,9 @@ try {
   await book.xlsx.readFile(await (await save).path());
   const heads = book.worksheets[0].getRow(1).values.slice(1);
   assert.equal(heads.length, 16);
+  // A template downloaded before this column was dropped still loads.
+  heads.push("자격증");
+  book.worksheets[0].getRow(1).values = heads;
   assert.equal(book.worksheets[1].name, "작성 안내");
   const full = {
     이름: "엑셀등록",
@@ -668,7 +671,7 @@ try {
   await line.getByRole("button", { name: "인사카드" }).click();
   await card.getByText("000101-3******").waitFor();
   await card.getByText(/가상은행 · \*\*\*\* 6655/).waitFor();
-  await card.getByText(/지게차 \(/).waitFor();
+  assert.equal(await card.getByText(/지게차/).count(), 0);
   await card.screenshot({ path: process.env.SHOT || "/dev/null", type: "png" });
   await click(card, "닫기");
   const menu = async (name) => {

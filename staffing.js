@@ -1,3 +1,4 @@
+import { levelFor, levels } from "./skills.js";
 import { eligible, restriction } from "./suitability.js";
 import { interval, minutes } from "./domain.js";
 import { detail, statusText } from "./attendance.js";
@@ -37,22 +38,16 @@ export function unavailableReason(w, s) {
   const why = restriction(w, s);
   if (why) return why;
   if (w.preference === "비희망") return "재근무 비희망";
-  const { skill = 0, certificates = [], hold } = w.profile || {};
+  const { hold } = w.profile || {};
   const last =
     s.end < s.start && s.end !== "00:00"
       ? new Date(Date.parse(s.date) + 86400000).toISOString().slice(0, 10)
       : s.date;
   if (hold && hold.from <= last && hold.until >= s.date)
     return "배정 보류 기간 (" + hold.from + "~" + hold.until + ")";
-  const { minimum = 0, certificate = "" } = s.criteria || {};
-  if (skill < minimum) return "숙련도 부족";
-  if (
-    certificate &&
-    !certificates.some(
-      (x) => x.name === certificate && (!x.until || x.until >= last),
-    )
-  )
-    return "자격증 없음 · " + certificate;
+  const level = levelFor(w, s.site);
+  if (level < (s.criteria?.minimum || 0))
+    return "숙련도 부족 (" + s.site + " " + levels[level] + ")";
   const choice = w.days[s.date];
   if (!choice || choice === "미정") return "희망 일정 미제출";
   if (choice === "불가") return "근무 불가로 응답";

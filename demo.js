@@ -42,15 +42,11 @@ function sample() {
       phone: "0100000" + String(1000 + index * 100 + i),
       age: "",
       gender: "",
-      license: i % 3 === 1 ? "지게차운전기능사" : "",
       memo: "가상 직원",
       profile: {
-        skill: i % 4,
+        skill: 0,
         hold: null,
-        certificates:
-          i % 3 === 1
-            ? [{ name: "지게차운전기능사", until: day(i === 1 ? 12 : 90) }]
-            : [],
+        skills: i < 2 ? [{ job: "상품 분류", level: 3 - i }] : [],
       },
       preference: i % 2 ? "희망" : "미확인",
       links: {},

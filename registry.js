@@ -1,5 +1,6 @@
 import { day } from "./domain.js";
-import { levels, wishes } from "./suitability.js";
+import { wishes } from "./suitability.js";
+import { levels, parseSkills } from "./skills.js";
 
 // Columns of the staff workbook, in order. Name and phone are the key; every
 // other cell may stay blank. `secret` columns need the
@@ -12,7 +13,6 @@ export const columns = {
   bank: { label: "은행", secret: true, width: 14 },
   account: { label: "계좌번호", secret: true },
   holder: { label: "예금주", secret: true, width: 14 },
-  license: { label: "자격증", width: 34 },
   memo: { label: "메모", width: 28 },
   age: { label: "나이", width: 8 },
   gender: { label: "성별", width: 8, list: ["남", "여"] },
@@ -21,6 +21,7 @@ export const columns = {
   until: { label: "체류기간 만료일", card: true, width: 16 },
   guardian: { label: "보호자 동의 확인", card: true, width: 16, list: ["예"] },
   skill: { label: "숙련도", card: true, width: 10, list: levels },
+  skills: { label: "직무별 숙련도", card: true, width: 34 },
   preference: { label: "근무 희망", card: true, width: 10, list: wishes },
 };
 export const workerColumns = (secrets, card) =>
@@ -49,10 +50,6 @@ export const guide = [
     "비우면 직원 이름으로 등록합니다. 이름과 다르면 등록되지 않습니다.",
   ],
   [
-    "자격증",
-    "증빙을 확인한 자격증만. 여러 개는 쉼표로, 만료일은 괄호로 적습니다. 예) 지게차운전기능사(2030-12-31), 안전교육",
-  ],
-  [
     "국적",
     "내국인 또는 외국인. 신분증을 직접 확인한 경우에만 적습니다. 주민등록번호나 나이가 함께 있어야 합니다.",
   ],
@@ -61,7 +58,15 @@ export const guide = [
     "외국인은 둘 다 필요합니다. 예 / 2030-12-31",
   ],
   ["보호자 동의 확인", "18세 미만은 친권자 동의서를 받은 뒤 '예'로 적습니다."],
-  ["숙련도 · 근무 희망", levels.join(", ") + " / " + wishes.join(", ")],
+  [
+    "숙련도",
+    levels.join(", ") + ". 직무별로 정하지 않은 일에 적용하는 기본 등급입니다.",
+  ],
+  [
+    "직무별 숙련도",
+    "근무조의 현장·직무 이름과 등급. 예) 상품 분류:숙련, 입고 검수:기초. 근무 횟수와 시간은 근태에서 자동으로 셉니다.",
+  ],
+  ["근무 희망", wishes.join(", ")],
 ];
 
 const fail = (message) => {
@@ -103,25 +108,6 @@ export function residentInfo(value, today = day()) {
 export const ageGroup = (age) =>
   age >= 18 ? "adult" : age >= 15 ? "minor" : "child";
 
-export function certificates(text) {
-  const rows = text
-    .split(/[,\n]/)
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .map((x) => {
-      const [, name, until = ""] = x.match(/^(.*?)\s*(?:\(([^()]*)\))?$/);
-      if (!name) fail("자격증 이름을 확인하세요.");
-      // Parentheses that hold no date belong to the name.
-      if (!/^\d{4}/.test(until)) return { name: x, until: "" };
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(until) || !real(until))
-        fail("자격증 만료일은 (2030-12-31)처럼 적으세요.");
-      return { name, until };
-    });
-  if (new Set(rows.map((x) => x.name)).size !== rows.length)
-    fail("중복된 자격증입니다.");
-  return rows;
-}
-
 // Reads the optional cells of one row. A blank cell is left out entirely.
 export function extras(row, known) {
   const cell = (k) => (row[k] ?? "").trim();
@@ -156,7 +142,7 @@ export function extras(row, known) {
   } else if (cell("permit") || cell("until") || cell("guardian"))
     fail("국적을 함께 적으세요.");
   if (cell("skill")) out.skill = levels.indexOf(cell("skill"));
+  if (cell("skills")) out.skills = parseSkills(cell("skills"));
   if (cell("preference")) out.preference = cell("preference");
-  if (cell("license")) out.certificates = certificates(cell("license"));
   return out;
 }
