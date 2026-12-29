@@ -292,8 +292,8 @@ export function Candidates({ c, s, call, run, dispatch }) {
   const open = seats(s),
     left = vacancies(s),
     asked = s.people.filter((a) => a.status === "요청").length,
-    // One request at a time covers this many people.
-    max = open ? 100 : 0;
+    max = 100,
+    pace = c.quota?.most.minute || 20;
   useEffect(() => {
     let active = true;
     call("admin/candidates", { center: c.id, shift: s.id })
@@ -314,10 +314,12 @@ export function Candidates({ c, s, call, run, dispatch }) {
   }, [c.id, s, call]);
   const people = new Map(c.workers.map((w) => [w.id, w]));
   const standby = s.standby || [];
-  async function reserve(worker, add) {
+  async function reserve(ids, add) {
     lock(true);
     try {
-      await run("standby", { shift: s.id, worker, add });
+      for (const worker of ids)
+        await run("standby", { shift: s.id, worker, add });
+      if (add) pick([]);
     } finally {
       lock(false);
     }
@@ -333,9 +335,11 @@ export function Candidates({ c, s, call, run, dispatch }) {
               open +
               "명입니다. 먼저 수락한 순서로 확정되고, 정원이 차면 남은 요청은 자동으로 마감됩니다."
             : "") +
-          (ids.length > 15
-            ? "\n\n문자는 1분에 15건까지 나가므로 모두 보내는 데 " +
-              Math.ceil(ids.length / 15) +
+          (ids.length > pace
+            ? "\n\n문자는 1분에 " +
+              pace +
+              "건까지 나가므로 모두 보내는 데 " +
+              Math.ceil(ids.length / pace) +
               "분쯤 걸립니다."
             : ""),
       )
@@ -381,102 +385,46 @@ export function Candidates({ c, s, call, run, dispatch }) {
               .join(" · ")}
           </small>
         </label>
-        {!standby.includes(id) && (
-          <button
-            className="ghost"
-            disabled={busy}
-            onClick={() => reserve(id, true)}
-          >
-            예비 등록
-          </button>
-        )}
-        <button disabled={busy || !max} onClick={() => invite([id])}>
-          출근 요청
-        </button>
+        {standby.includes(id) && <small>예비</small>}
       </div>
     );
   };
   return (
     <>
       <p>
-        빈자리 {open}명{asked > 0 && " · 응답 대기 " + asked + "명"} · 먼저
-        수락한 순서로 확정 · 최대 2시간 응답 대기 · 한 번에 최대 100명
+        {open
+          ? "빈자리 " +
+            open +
+            "명" +
+            (asked > 0 ? " · 답변 대기 " + asked + "명" : "") +
+            " · 먼저 수락한 순서로 확정됩니다."
+          : "정원이 찼습니다. 빠지는 사람에 대비해 예비로 넣어 둘 수 있습니다."}
       </p>
-      <h3>배정 및 응답</h3>
-      {s.people.map((a) => (
-        <div key={a.id} className="line">
-          <strong>{people.get(a.id)?.name}</strong>
-          {a.absent ? "결근" : a.status}
-          {!dispatch &&
-            a.status === "확정" &&
-            !a.absent &&
-            !a.actual &&
-            !eligible(people.get(a.id), s) && (
-              <strong>배정 요건 재검토 필요</strong>
-            )}
-        </div>
-      ))}
-      <h3>예비 명단 {standby.length}명</h3>
-      <small>예비 등록은 문자를 보내거나 자리를 예약하지 않습니다.</small>
-      {standby.map((id, i) => (
-        <div className="line" key={id}>
-          {i + 1}. {people.get(id)?.name} · {people.get(id)?.phone.slice(-4)}
-          {!message && !list.some((x) => x.id === id) && " · 요청 불가"}
+      <h3>요청할 수 있는 직원 {first.length}명</h3>
+      {message && <p>{message}</p>}
+      <div className="actions">
+        {first.length > 0 && (
           <button
             className="ghost"
-            disabled={busy}
-            onClick={() => reserve(id, false)}
+            onClick={() => pick(first.slice(0, max).map((x) => x.id))}
           >
-            예비 해제
+            전체 선택 {Math.min(first.length, max)}명
           </button>
-        </div>
-      ))}
-      <h3>대체 인력 후보 {first.length}명</h3>
-      <small>
-        {requirements(s)} · 중복 근무 확인 · 예비 순번, 희망일 제출, 이 직무
-        숙련도, 이 직무 근무 횟수, 재근무 희망 순
-      </small>
-      {left > 0 && first.length > 0 && (
-        <p>
-          우선 추천 ·{" "}
-          {first
-            .slice(0, left)
-            .map((x) => people.get(x.id)?.name)
-            .join(", ")}
-        </p>
-      )}
-      {message && <p>{message}</p>}
-      {max > 0 && (
-        <div className="actions">
-          {first.length > 0 && (
-            <button
-              className="ghost"
-              onClick={() => pick(first.slice(0, max).map((x) => x.id))}
-            >
-              전체 선택 {Math.min(first.length, max)}명
-            </button>
-          )}
-          {left > 0 && left < first.length && (
-            <button
-              className="ghost"
-              onClick={() => pick(first.slice(0, left).map((x) => x.id))}
-            >
-              빈자리만큼 {left}명
-            </button>
-          )}
-          {selected.length > 0 && (
-            <button className="ghost" onClick={() => pick([])}>
-              선택 해제
-            </button>
-          )}
+        )}
+        {left > 0 && left < first.length && (
           <button
-            disabled={busy || !selected.length || selected.length > max}
-            onClick={() => invite(selected)}
+            className="ghost"
+            onClick={() => pick(first.slice(0, left).map((x) => x.id))}
           >
-            선택 {selected.length}명 요청
+            추천순 {left}명
           </button>
-        </div>
-      )}
+        )}
+        {selected.length > 0 && (
+          <button className="ghost" onClick={() => pick([])}>
+            선택 해제
+          </button>
+        )}
+      </div>
       {first.map(row)}
       {later.length > 0 && (
         <details>
@@ -487,7 +435,7 @@ export function Candidates({ c, s, call, run, dispatch }) {
             일정이 바뀌었을 수 있어 요청은 보낼 수 있습니다. 위의 [전체
             선택]에는 들어가지 않습니다.
           </small>
-          {max > 0 && (
+          {later.length > 0 && (
             <button
               className="ghost"
               onClick={() =>
@@ -503,6 +451,26 @@ export function Candidates({ c, s, call, run, dispatch }) {
             </button>
           )}
           {later.map(row)}
+        </details>
+      )}
+      {standby.length > 0 && (
+        <details>
+          <summary>예비 명단 {standby.length}명</summary>
+          <small>문자를 보내거나 자리를 잡아 두지는 않습니다.</small>
+          {standby.map((id, i) => (
+            <div className="line" key={id}>
+              {i + 1}. {people.get(id)?.name} ·{" "}
+              {people.get(id)?.phone.slice(-4)}
+              {!message && !list.some((x) => x.id === id) && " · 요청 불가"}
+              <button
+                className="ghost"
+                disabled={busy}
+                onClick={() => reserve([id], false)}
+              >
+                예비 해제
+              </button>
+            </div>
+          ))}
         </details>
       )}
       {out.length > 0 && (
@@ -529,6 +497,30 @@ export function Candidates({ c, s, call, run, dispatch }) {
             ))}
         </details>
       )}
+      <div className="actions pick-bar">
+        <button
+          disabled={busy || !open || !selected.length || selected.length > max}
+          onClick={() => invite(selected)}
+        >
+          {selected.length
+            ? "선택 " + selected.length + "명에게 출근 요청"
+            : "직원을 선택하세요"}
+        </button>
+        {selected.some((id) => !standby.includes(id)) && (
+          <button
+            className="ghost"
+            disabled={busy}
+            onClick={() =>
+              reserve(
+                selected.filter((id) => !standby.includes(id)),
+                true,
+              )
+            }
+          >
+            예비로 넣기
+          </button>
+        )}
+      </div>
     </>
   );
 }

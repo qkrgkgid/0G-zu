@@ -35,11 +35,11 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
               s.date === today || start - now < 12 * 60 * minute
                 ? "urgent"
                 : "warn",
-            title: `결원 ${gap}명 · ${s.date === today ? "오늘" : "내일"} ${s.site} ${s.start}`,
+            title: `출근 요청 필요 ${gap}명 · ${s.date === today ? "오늘" : "내일"} ${s.site} ${s.start}`,
             detail:
-              (asked ? `응답 기다리는 중 ${asked}명 · ` : "") +
+              (asked ? `답변 대기 ${asked}명 · ` : "") +
               `확정 ${s.people.filter(working).length} / ${s.count}명`,
-            button: "후보자에게 요청",
+            button: "출근 요청 보내기",
             page: 0,
             date: s.date,
             modal: { kind: "출근 요청", shift: s.id },
@@ -142,6 +142,7 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
           monthly: true,
         });
       let missing = 0,
+        missed = "",
         old = 0,
         oldest = "";
       for (const s of c.shifts) {
@@ -152,9 +153,10 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
             s.date >= dateOf(now, -1) &&
             !a.checkin &&
             now >= start + 10 * minute
-          )
+          ) {
             missing++;
-          else if (s.date < today && role !== "field") {
+            if (s.date > missed) missed = s.date;
+          } else if (s.date < today && role !== "field") {
             old++;
             if (!oldest || s.date < oldest) oldest = s.date;
           }
@@ -167,8 +169,9 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
           title: `출근 기록 없음 ${missing}명`,
           detail: "근무 시작 10분이 지났습니다. 출근 또는 결근을 기록하세요.",
           button: "출근 확인",
-          page: 2,
-          date: today,
+          // Those who arrange shifts handle arrivals on the same card.
+          page: can(0) && role !== "dispatch" ? 0 : 2,
+          date: missed,
         });
       if (old)
         add(c, {

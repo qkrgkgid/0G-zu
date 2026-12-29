@@ -3110,7 +3110,9 @@ export function service(
         for (const key of ids) {
           const w = get(c.workers, key);
           check(
-            !s.people.some((a) => a.id === key && a.status !== "만료"),
+            !s.people.some(
+              (a) => a.id === key && !["만료", "거절"].includes(a.status),
+            ),
             "이미 요청한 직원입니다.",
           );
           const why =

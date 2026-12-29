@@ -154,7 +154,7 @@ function operationalView(c, role, data) {
     for (const a of s.people) {
       if (!roster && a.status !== "확정") continue;
       workerIds.add(a.id);
-      const person = pick(a, ["id", "status", "absent"]);
+      const person = pick(a, ["id", "status", "absent", "until", "full"]);
       if (!roster)
         Object.assign(
           person,

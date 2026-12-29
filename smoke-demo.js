@@ -61,10 +61,10 @@ try {
   await button("후보 확인");
   const dialog = page.getByRole("dialog");
   await dialog.getByText("솔빛 유통센터 · 상품 분류").waitFor();
-  await dialog.getByText("대체 인력 후보 5명").waitFor();
-  await button(/^빈자리만큼/);
+  await dialog.getByText("요청할 수 있는 직원 5명").waitFor();
+  await button(/^추천순/);
   page.on("dialog", (d) => d.accept());
-  await button("선택 3명 요청");
+  await button("선택 3명에게 출근 요청");
   await dialog.waitFor({ state: "detached" });
   await page.getByText("조건에 맞는 근무조가 없습니다.").waitFor();
   await button("빈자리만");
@@ -143,11 +143,14 @@ try {
   await button("내일");
   await page.getByText("취소 요청 1건", { exact: true }).waitFor();
   await button("한강 물류센터 근무 배정");
-  await page.getByRole("button", { name: /후보자에게 요청/ }).click();
-  await dialog.getByRole("button", { name: "예비 등록" }).first().click();
+  await page
+    .getByRole("button", { name: /^(출근 요청 보내기|더 요청하기)$/ })
+    .click();
+  await dialog.getByRole("checkbox").first().check();
+  await button("예비로 넣기");
   await dialog.getByText("예비 명단 1명").waitFor();
   await button("닫기");
-  await button("배정 변경 · 취소 요청 1건");
+  await button("승인·반려");
   await dialog.locator("select").first().selectOption("cancel");
   await dialog.locator("input[name=reason]").fill("본인 요청 확인");
   await dialog.getByRole("checkbox").check();
@@ -157,12 +160,21 @@ try {
     (await state(page)).centers[0].shifts[1].people[0].status,
     "취소",
   );
-  await page.getByRole("button", { name: /후보자에게 요청/ }).click();
-  await dialog.getByText(/우선 추천/).waitFor();
+  await page
+    .getByRole("button", { name: /^(출근 요청 보내기|더 요청하기)$/ })
+    .click();
+  await dialog
+    .getByRole("button", { name: /^(전체 선택|추천순)/ })
+    .first()
+    .waitFor();
   await button("닫기");
   // Names and answers are readable on the card itself.
-  await page.locator(".shift-people").first().waitFor();
+  await page
+    .locator(".shift-card")
+    .getByText(/^예비 1명 · /)
+    .waitFor();
   // The same shift again on two other days.
+  await page.locator(".shift-more > summary").first().click();
   await button("다른 날에 복사");
   await dialog.getByRole("button", { name: day(1) + " 이미 등록됨" }).waitFor();
   await dialog.getByRole("button", { name: day(3), exact: true }).click();

@@ -5481,3 +5481,67 @@ test("공통 휴대폰은 모든 센터가 쓰고 전용 휴대폰을 등록한 
   assert.equal(store.read().sms, undefined);
   assert.equal(view(owner).centers[1].sms, undefined);
 });
+
+test("근무조 카드는 한 사람을 한 번만, 지금 상태 아래에 보여준다", async (t) => {
+  const { progress } = await import("./attendance.js");
+  const at = (time) => Date.parse("2026-03-02T" + time + ":00+09:00");
+  const s = {
+    date: "2026-03-02",
+    start: "09:00",
+    end: "18:00",
+    breaks: "",
+    count: 5,
+    people: [
+      { id: "late", status: "확정" },
+      { id: "in", status: "확정", checkin: "09:00" },
+      { id: "out", status: "확정", checkin: "09:00", checkout: "18:00" },
+      { id: "quit", status: "확정", withdrawal: { at: 1 } },
+      { id: "off", status: "확정", absent: true },
+      { id: "ask", status: "요청" },
+      { id: "no", status: "거절" },
+      { id: "mute", status: "만료" },
+      { id: "full", status: "만료", full: true },
+    ],
+  };
+  const read = (now, plain) => {
+    const p = progress(s, at(now), 0, plain);
+    const seen = p.groups.flatMap((g) => g.rows.map((r) => r.a.id));
+    assert.equal(new Set(seen).size, seen.length);
+    assert.equal(seen.length, 8);
+    assert.equal(p.closed, 1);
+    return Object.fromEntries(
+      p.groups.map((g) => [g.key, g.rows.map((r) => r.a.id).join()]),
+    );
+  };
+  assert.equal(read("07:00").sure, "late");
+  assert.equal(read("07:00").withdraw, "quit");
+  const on = read("10:00");
+  assert.deepEqual(
+    [on.missing, on.here, on.left, on.absent, on.asked, on.refused, on.silent],
+    ["late", "in", "out", "off", "ask", "no", "mute"],
+  );
+  assert.equal(read("19:00").noOut, "in");
+  // Scheduling staff see who is coming, not attendance.
+  assert.equal(read("10:00", true).sure, "late,in,out");
+  assert.equal(progress(s, at("07:59")).soon, false);
+  assert.equal(progress(s, at("08:00")).soon, true);
+
+  // Somebody who said no can be asked again.
+  const { store, manage } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0];
+  c.workers = [{ id: "w", name: "가상", phone: "01000000001", days: {} }];
+  c.shifts = [
+    {
+      ...sampleShift,
+      id: "s",
+      count: 1,
+      people: [{ id: "w", status: "거절" }],
+    },
+  ];
+  store.save(d);
+  await manage("invite", { shift: "s", workers: ["w"] });
+  assert.equal(store.read().centers[0].shifts[0].people.length, 1);
+  assert.equal(store.read().centers[0].shifts[0].people[0].status, "요청");
+  await manage("invite", { shift: "s", workers: ["w"] }, 400);
+});

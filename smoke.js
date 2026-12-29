@@ -309,15 +309,17 @@ try {
   await click(planBox, "고정 근무 삭제");
   await planBox.locator(".plan-days").waitFor({ state: "detached" });
   await click(planBox, "닫기");
+  await admin.locator(".shift-more > summary").first().click();
   await button("배정 요건");
   await profileBox.locator("select[name=minimum]").selectOption("1");
   await button("배정 요건 저장");
-  await admin.getByRole("button", { name: /후보자에게 요청/ }).click();
+  await admin.getByRole("button", { name: "출근 요청 보내기" }).click();
   await profileBox
     .getByText(/기초 · 재근무 희망/)
     .first()
     .waitFor();
-  await button("출근 요청");
+  await profileBox.getByRole("checkbox").first().check();
+  await button("선택 1명에게 출근 요청");
   const invitation = await phone("claim");
   await mobile.goto(base + "/#" + invitation.body.split("#")[1]);
   await click(mobile, "출근할게요");
@@ -521,8 +523,11 @@ try {
     assert.equal(await page.getByText("전체 총괄").count(), 0);
     assert.equal(await page.getByText("센터 설정").count(), 0);
     if (role === "dispatch") {
-      await click(page, "후보자 및 응답 보기");
-      await page.getByText("김일터", { exact: true }).waitFor();
+      // Names are on the card; scheduling staff see no attendance.
+      await page
+        .locator(".shift-group.sure")
+        .getByText("김일터", { exact: true })
+        .waitFor();
     } else {
       assert.equal(await page.getByText("직원").count(), 0);
       if (role === "field") {

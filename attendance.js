@@ -194,6 +194,56 @@ export function board(s, now, grace = 0, wait = 10) {
   return out;
 }
 
+// Everybody of one shift, once each, under what is going on with them now and
+// what needs a hand first. Scheduling staff do not see attendance.
+export function progress(s, now, grace = 0, plain = false) {
+  const b = board(s, now, grace);
+  const start = Date.parse(s.date + "T" + s.start + ":00+09:00");
+  const pick = (test) => s.people.filter(test).map((a) => ({ a }));
+  const leaving = new Set(
+    s.people
+      .filter((a) => a.status === "확정" && a.withdrawal)
+      .map((a) => a.id),
+  );
+  const stay = (rows) => rows.filter(({ a }) => !leaving.has(a.id));
+  const wrap = (list) => list.map((a) => ({ a }));
+  const waiting = pick(
+    (a) => a.status === "확정" && !a.absent && !a.checkin && !a.actual,
+  );
+  const groups = [
+    ["withdraw", "취소 요청", pick((a) => leaving.has(a.id))],
+    ["missing", "출근 확인", plain ? [] : stay(b.missing)],
+    ["noOut", "퇴근 확인", plain ? [] : stay(wrap(b.noOut))],
+    ["asked", "답변 대기", pick((a) => a.status === "요청")],
+    ["silent", "답변 없음", pick((a) => a.status === "만료" && !a.full)],
+    ["refused", "못 온다고 함", pick((a) => a.status === "거절")],
+    [
+      "sure",
+      "확정",
+      plain
+        ? stay(pick((a) => a.status === "확정" && !a.absent))
+        : b.phase === "before"
+          ? stay(waiting)
+          : [],
+    ],
+    ["here", "근무 중", plain ? [] : stay(wrap(b.here))],
+    ["left", "퇴근", plain ? [] : stay(wrap(b.left))],
+    ["absent", "결근", wrap(b.absent)],
+  ];
+  return {
+    phase: b.phase,
+    // From when people may scan in until nobody is left to scan.
+    soon:
+      now >= start - 60 * 60000 &&
+      b.total > 0 &&
+      (b.phase !== "after" || b.missing.length + b.noOut.length > 0),
+    closed: s.people.filter((a) => a.status === "만료" && a.full).length,
+    groups: groups
+      .filter(([, , rows]) => rows.length)
+      .map(([key, label, rows]) => ({ key, label, rows })),
+  };
+}
+
 // Still worth texting: confirmed, and nothing recorded yet.
 export function nudgeEligible(c, j) {
   const s = c.shifts.find((x) => x.id === j.shift);

@@ -7,20 +7,14 @@ import {
   SurveyBatch,
   Compose,
 } from "./messaging.jsx";
-import {
-  Criteria,
-  CriteriaSummary,
-  Profile,
-  Preference,
-  summaryLabel,
-} from "./profile.jsx";
+import { Criteria, Profile, Preference, summaryLabel } from "./profile.jsx";
 import { SalesDialog } from "./sales.jsx";
 import { price } from "./sales.js";
 import { Finance, Transfer, Statutory, reviewData } from "./finance.jsx";
 import { Revision } from "./roster.jsx";
 import { Overview } from "./overview.jsx";
 import { trial, Trial } from "./trial.jsx";
-import { staffing, bounds } from "./onsite.js";
+import { bounds } from "./onsite.js";
 import { Checks, Scanner, Display } from "./onsite.jsx";
 import { RepeatShift } from "./repeat.jsx";
 import { ShiftPlan } from "./presets.jsx";
@@ -35,7 +29,7 @@ import {
   MyTimes,
 } from "./attendance.jsx";
 import { experience, jobsOf, jobText } from "./skills.js";
-import { rulesOf, statusText } from "./attendance.js";
+import { board, rulesOf, statusText } from "./attendance.js";
 import {
   Bulk,
   workbook,
@@ -44,7 +38,8 @@ import {
   Statistics,
 } from "./staffing.jsx";
 import { PhoneLink } from "./smsgate.jsx";
-import { customHours, willing, vacancies } from "./staffing.js";
+import { ShiftCard } from "./shiftcard.jsx";
+import { customHours, willing, seats } from "./staffing.js";
 import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -596,52 +591,6 @@ function RatePicker({ center, preset }) {
         휴일 근무조 · 가산 적용 시 8시간 이내 50%, 초과분 100%
       </label>
     </>
-  );
-}
-
-// Who is on the shift, readable without opening a dialog.
-function People({ s, person }) {
-  const rank = { 확정: 0, 요청: 1 };
-  const list = s.people
-    .filter((a) => a.status in rank)
-    .sort((a, b) => rank[a.status] - rank[b.status]);
-  const refused = s.people.filter((a) => a.status === "거절").length;
-  if (!list.length && !refused && !s.standby?.length)
-    return <small>아직 요청한 사람이 없습니다.</small>;
-  return (
-    <div className="shift-people">
-      {list.map((a) => (
-        <span
-          key={a.id}
-          className={
-            a.absent ? "absent" : a.status === "확정" ? "sure" : "asked"
-          }
-        >
-          {person(a.id)?.name}
-          <small>
-            {a.absent
-              ? "결근"
-              : a.withdrawal
-                ? "취소 요청"
-                : a.status === "확정"
-                  ? a.checkin
-                    ? "출근 " + a.checkin
-                    : "확정"
-                  : "답변 대기"}
-          </small>
-        </span>
-      ))}
-      {(refused > 0 || s.standby?.length > 0) && (
-        <small>
-          {[
-            refused > 0 && "거절 " + refused + "명",
-            s.standby?.length > 0 && "예비 " + s.standby.length + "명",
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </small>
-      )}
-    </div>
   );
 }
 
@@ -1725,8 +1674,19 @@ function Admin() {
           .filter(([, items]) => items.length > 1)
       : [];
   const workTodo = workAll.filter((r) => r.need).length;
+  // Those the day's board already lists with their buttons are not repeated.
+  const onBoard = new Set(
+    page === 2 && !payroll && !(monthly && !field)
+      ? shifts.flatMap((s) => {
+          const b = board(s, data.now, grace);
+          return [...b.missing.map((x) => x.a), ...b.noOut].map(
+            (a) => s.id + a.id,
+          );
+        })
+      : [],
+  );
   const workRows = workAll
-    .filter((r) => !todoOnly || r.need)
+    .filter((r) => (!todoOnly || r.need) && !onBoard.has(r.s.id + r.a.id))
     .sort((x, y) => y.need - x.need);
   const w = c.workers.find((w) => w.id === modal?.worker);
   const s = c.shifts.find((s) => s.id === modal?.shift);
@@ -1977,29 +1937,15 @@ function Admin() {
         )}
         {page === 0 && (
           <>
-            <div className="stats">
-              {[
-                ["필요 인원", total],
-                ["출근 확정", confirmed.length],
-                ["응답 대기", waiting],
-                ["추가 요청 가능", staffing(shifts, data.now).open],
-              ].map(([label, n]) => (
-                <div key={label}>
-                  {label}
-                  <b>
-                    {n}
-                    <em>명</em>
-                  </b>
-                </div>
-              ))}
-            </div>
+            {shifts.length > 1 && (
+              <p className="day-total">
+                근무조 {shifts.length}개 · 필요 {total}명 · 확정{" "}
+                {confirmed.length}명 · 답변 대기 {waiting}명 · 부족{" "}
+                {shifts.filter(live).reduce((n, s) => n + seats(s), 0)}명
+              </p>
+            )}
             <div className="roster-list">
               <div>
-                <header>
-                  <h3>
-                    현장별 배정 <em>{shifts.length}</em>
-                  </h3>
-                </header>
                 {shifts.length === 0 && (
                   <section className="empty">
                     <CalendarDays size={36} />
@@ -2024,84 +1970,19 @@ function Admin() {
                     )}
                   </section>
                 )}
-                {shifts.map((s) => {
-                  const n = s.people.filter(
-                    (a) => a.status === "확정" && !a.absent,
-                  ).length;
-                  return (
-                    <section key={s.id}>
-                      <header>
-                        <h2>
-                          {s.operator && s.operator + " · "}
-                          {s.site}
-                        </h2>
-                        <span>
-                          {n} / {s.count}명 확정
-                        </span>
-                      </header>
-                      <small>
-                        {s.start} – {s.end}
-                        {!dispatch && <> · {wageLabel(s)}</>}
-                      </small>
-                      <CriteriaSummary
-                        c={c}
-                        s={s}
-                        action={action}
-                        dispatch={dispatch}
-                      />
-                      <progress max={s.count || 1} value={n} />
-                      <People s={s} person={person} />
-                      {s.count === 0 && <small>전체 취소</small>}
-                      <div className="actions">
-                        <button
-                          className={vacancies(s) > 0 && live(s) ? "" : "ghost"}
-                          onClick={() => action("출근 요청", { shift: s.id })}
-                        >
-                          {vacancies(s) > 0 && live(s)
-                            ? "후보자에게 요청 · " + vacancies(s) + "명 더"
-                            : "후보자 및 응답 보기"}
-                          <ChevronRight />
-                        </button>
-                        {!dispatch && (
-                          <button
-                            className="ghost"
-                            onClick={() => action("배정 변경", { shift: s.id })}
-                          >
-                            배정 변경
-                            {s.people.some((a) => a.withdrawal) &&
-                              " · 취소 요청 " +
-                                s.people.filter((a) => a.withdrawal).length +
-                                "건"}
-                          </button>
-                        )}
-                        {!dispatch && s.count > 0 && (
-                          <button
-                            className="ghost"
-                            onClick={() =>
-                              action("출근 알림 예약", {
-                                shift: s.id,
-                                previous: s.notifyAt ?? null,
-                              })
-                            }
-                          >
-                            {s.notifyAt
-                              ? "알림 예약 · " +
-                                kst(s.notifyAt).replace("T", " ")
-                              : "출근 알림 예약"}
-                          </button>
-                        )}
-                        {!dispatch && (
-                          <button
-                            className="ghost"
-                            onClick={() => action("근무 복사", { from: s.id })}
-                          >
-                            다른 날에 복사
-                          </button>
-                        )}
-                      </div>
-                    </section>
-                  );
-                })}
+                {shifts.map((s) => (
+                  <ShiftCard
+                    key={s.id}
+                    c={c}
+                    s={s}
+                    now={data.now}
+                    person={person}
+                    action={action}
+                    run={run}
+                    dispatch={dispatch}
+                    wage={!dispatch && wageLabel(s)}
+                  />
+                ))}
               </div>
             </div>
           </>
@@ -2462,6 +2343,7 @@ function Admin() {
                   action={action}
                   run={run}
                   canInvite={visible.includes(0)}
+                  contracts={!field}
                 />
               )}
               {bulk.length > 0 && (

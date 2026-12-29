@@ -337,32 +337,3 @@ export function Criteria({ c, s, run, Form, Field }) {
     </Form>
   );
 }
-
-export function CriteriaSummary({ s, c, action, dispatch }) {
-  const review =
-    !dispatch &&
-    s.people.some(
-      (a) =>
-        a.status === "확정" &&
-        !a.absent &&
-        !a.actual &&
-        !eligible(
-          c.workers.find((w) => w.id === a.id),
-          s,
-        ),
-    );
-  return (
-    <>
-      <small>{requirements(s)}</small>
-      {review && <strong>확정자 배정 요건 재검토 필요</strong>}
-      {!dispatch && s.count > 0 && !s.people.some(reserved) && (
-        <button
-          className="ghost"
-          onClick={() => action("배정 요건", { shift: s.id })}
-        >
-          배정 요건
-        </button>
-      )}
-    </>
-  );
-}

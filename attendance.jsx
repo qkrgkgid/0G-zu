@@ -30,6 +30,7 @@ export function Board({
   run,
   call,
   canInvite,
+  contracts,
 }) {
   const { grace } = rulesOf(c);
   const rows = shifts
@@ -38,6 +39,13 @@ export function Board({
   if (!rows.length) return null;
   const act = (kind, s, a, extra = {}) =>
     action(kind, { worker: a.id, shift: s.id, ...extra });
+  const contract = (s, a) =>
+    contracts &&
+    a.contract && (
+      <button className="ghost" onClick={() => act("계약 관리", s, a)}>
+        계약 관리
+      </button>
+    );
   return (
     <div className="att-board" aria-label="출근 현황판">
       {rows.map(({ s, b }) => {
@@ -109,6 +117,18 @@ export function Board({
                         전화
                       </a>
                     )}
+                    {b.phase === "after" && (
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          act("근태 입력", s, a, {
+                            punchRevision: a.qrOut || a.qrIn || 0,
+                          })
+                        }
+                      >
+                        근태 입력
+                      </button>
+                    )}
                     {b.phase === "on" && (
                       <button
                         className="ghost"
@@ -131,6 +151,7 @@ export function Board({
                     >
                       결근
                     </button>
+                    {contract(s, a)}
                   </div>
                 </div>
               );
@@ -141,16 +162,19 @@ export function Board({
                   <strong>{person(a.id).name}</strong>
                   <small>출근 {a.checkin} · 퇴근 기록 없음</small>
                 </div>
-                <button
-                  className="ghost"
-                  onClick={() =>
-                    act("근태 입력", s, a, {
-                      punchRevision: a.qrOut || a.qrIn || 0,
-                    })
-                  }
-                >
-                  근태 입력
-                </button>
+                <div className="actions">
+                  <button
+                    className="ghost"
+                    onClick={() =>
+                      act("근태 입력", s, a, {
+                        punchRevision: a.qrOut || a.qrIn || 0,
+                      })
+                    }
+                  >
+                    근태 입력
+                  </button>
+                  {contract(s, a)}
+                </div>
               </div>
             ))}
             {open > 0 && canInvite && (
