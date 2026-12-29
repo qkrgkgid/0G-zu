@@ -1,5 +1,12 @@
 import { wageMismatch } from "./inspection.js";
-import { quota, limitsOf, retryable } from "./phone.js";
+import {
+  quota,
+  limitsOf,
+  lineOf,
+  lineJobs,
+  shared,
+  retryable,
+} from "./phone.js";
 import { day } from "./domain.js";
 
 const dispatch = [
@@ -71,6 +78,7 @@ const permissions = {
     "smsCheck",
     "smsTest",
     "smsLimits",
+    "smsShare",
     "disconnect",
     "manual",
     "export",
@@ -136,7 +144,7 @@ const pick = (source, fields) =>
   Object.fromEntries(
     fields.filter((k) => Object.hasOwn(source, k)).map((k) => [k, source[k]]),
   );
-function operationalView(c, role) {
+function operationalView(c, role, data) {
   const roster = role === "dispatch";
   const workerIds = new Set();
   const shifts = [];
@@ -221,7 +229,7 @@ function operationalView(c, role) {
     shifts,
     ...(roster
       ? {
-          ...linkView(c, false),
+          ...linkView(data, c, false),
           paused: c.paused,
           inbox: inboxView(c, false),
         }
@@ -230,25 +238,35 @@ function operationalView(c, role) {
 }
 
 // State of the sending phone. Credentials never leave the server.
-function linkView(c, owner) {
-  if (!c.sms)
+function linkView(data, c, owner) {
+  const line = lineOf(data, c);
+  if (!line)
     return { seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null };
-  const { seen, checked, error } = c.sms.health || {};
+  const { seen, checked, error } = line.sms.health || {};
   return {
     seen: seen || null,
     sms: {
       seen,
       checked,
       error,
-      ...(owner
-        ? {
-            ...pick(c.sms, ["user", "hooks", "last", "log", "at"]),
-            device: c.sms.health?.name,
-            count: c.sms.health?.count,
-            sealed: !!c.sms.passphrase,
-          }
+      shared: line.key === shared,
+      ...(owner && line.key !== shared
+        ? phoneView(data, line.key, line.sms)
         : {}),
     },
+  };
+}
+function phoneView(data, key, sms) {
+  const { seen, checked, error, name, count } = sms.health || {};
+  return {
+    seen,
+    checked,
+    error,
+    count,
+    device: name,
+    ...pick(sms, ["user", "hooks", "last", "log", "at"]),
+    sealed: !!sms.passphrase,
+    quota: { ...quota(lineJobs(data, key)), most: limitsOf({ sms }) },
   };
 }
 
@@ -269,7 +287,7 @@ export function adminView(data, user) {
   const centers = data.centers
     .filter((c) => visible(c.id))
     .map((c) => {
-      if (!full) return operationalView(c, role);
+      if (!full) return operationalView(c, role, data);
       return {
         ...pick(c, [
           "id",
@@ -322,12 +340,12 @@ export function adminView(data, user) {
               invoices: c.invoices || [],
             }
           : {}),
-        ...linkView(c, owner),
+        ...linkView(data, c, owner),
         fingerprint: c.gateway?.fingerprint,
         deviceUntil: c.gateway ? c.deviceUntil : null,
         quota: {
-          ...quota(data.jobs.filter((j) => j.center === c.id)),
-          most: limitsOf(c),
+          ...quota(lineJobs(data, lineOf(data, c)?.key || c.id)),
+          most: limitsOf(lineOf(data, c)),
         },
         inbox: inboxView(c, owner),
         workers: c.workers.map((w) => ({
@@ -403,5 +421,11 @@ export function adminView(data, user) {
       phone: mask(j.phone),
       body: "",
     }));
-  return { centers, jobs, role, owner };
+  return {
+    centers,
+    jobs,
+    role,
+    owner,
+    ...(owner && data.sms ? { sms: phoneView(data, shared, data.sms) } : {}),
+  };
 }

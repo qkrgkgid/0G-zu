@@ -154,8 +154,22 @@ export function authenticate(d, op, headers, body, now = Date.now()) {
 function attempts(j) {
   return j.attempts ?? (j.at ? [j.at] : []);
 }
-// SMSGate centers set their own pace; the old app keeps its fixed one.
-export const limitsOf = (c) => c.sms?.limits || { minute: 15, day: 200 };
+// Which phone a center uses: its own when it has one, otherwise the one all
+// centers share. A line is one phone, and limits count per phone.
+export const shared = "shared";
+export const lineOf = (d, c) =>
+  c.sms
+    ? { key: c.id, sms: c.sms }
+    : d.sms
+      ? { key: shared, sms: d.sms }
+      : null;
+export const lineAt = (d, key) =>
+  key === shared ? d.sms : d.centers.find((c) => c.id === key)?.sms;
+// Texts that went through this phone, whatever center they were for.
+export const lineJobs = (d, key) =>
+  d.jobs.filter((j) => (j.line || j.center) === key);
+// The old app keeps its fixed pace.
+export const limitsOf = (line) => line?.sms.limits || { minute: 15, day: 200 };
 export function quota(jobs, now = Date.now()) {
   const times = jobs.flatMap(attempts).filter((t) => t > now - 1440 * minute);
   return {
@@ -175,13 +189,12 @@ export function activateSurvey(c, j, now = Date.now()) {
   };
   delete j.surveyDigest;
 }
-export function issue(c, jobs, j, now = Date.now()) {
+export function issue(c, jobs, j, now = Date.now(), most = limitsOf()) {
   if (j.status !== "queued" || !j.body || !(j.until > now))
     throw Error("유효한 대기 문자만 인계할 수 있습니다.");
   if (j.sendAt && now < j.sendAt) throw Error("예약 시각 전입니다.");
   if (c.paused) throw Error("센터 발송이 중지되었습니다.");
   const { daily, recent } = quota(jobs, now);
-  const most = limitsOf(c);
   if (daily >= most.day || recent >= most.minute)
     throw Error("센터 문자 발송 한도에 도달했습니다.");
   if (

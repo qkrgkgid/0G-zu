@@ -5079,8 +5079,13 @@ async function fakeGate(t) {
       res.writeHead(code, { "Content-Type": "application/json" });
       res.end(data === undefined ? "" : JSON.stringify(data));
     };
-    const login = Buffer.from("user:secret").toString("base64");
-    if (req.headers.authorization !== "Basic " + login) return reply(401, {});
+    const [user, pass] = Buffer.from(
+      req.headers.authorization.slice(6),
+      "base64",
+    )
+      .toString()
+      .split(":");
+    if (pass !== "secret") return reply(401, {});
     const [, kind, key] = req.url.split("/");
     if (kind === "devices")
       return reply(200, [
@@ -5095,12 +5100,16 @@ async function fakeGate(t) {
       state.hooks.push(JSON.parse(body));
       return reply(201, {});
     }
+    if (req.method === "DELETE") {
+      if (state.states[key]) state.states[key].state = "Cancelled";
+      return reply(202, {});
+    }
     if (req.method === "GET")
       return state.states[key]
         ? reply(200, { id: key, ...state.states[key] })
         : reply(404, {});
     state.posts++;
-    const m = JSON.parse(body);
+    const m = { ...JSON.parse(body), user };
     if (state.fail === "lost") {
       // Accepted, but the answer never arrives.
       state.fail = null;
@@ -5276,7 +5285,7 @@ test("결과가 오지 않은 문자는 SMSGate에 물어 확인하고 답장 �
   const gate = await import("./smsgate.js");
   const base = process.env.DAY_SMSGATE_URL,
     sms = { user: "user", pass: "secret", token: "a".repeat(48) },
-    c = { id: "c" };
+    c = "c";
   assert.equal(await gate.register(base, c, sms, "https://a.example"), true);
   assert.equal(cloud.hooks.length, 7);
   assert.equal(await gate.register(base, c, sms, "https://a.example"), false);
@@ -5352,4 +5361,123 @@ test("결과가 오지 않은 문자는 SMSGate에 물어 확인하고 답장 �
   // Never reached the service: sent again. Unknown ones are left to a person.
   assert.equal(cloud.sent.length, 1);
   assert.equal(get("4").status, "unknown");
+});
+
+test("공통 휴대폰은 모든 센터가 쓰고 전용 휴대폰을 등록한 센터만 그 번호를 쓴다", async (t) => {
+  const cloud = await fakeGate(t);
+  const { store, manage, post, center: A } = await adminFixture(t);
+  const B = (await post("/admin/center", { name: "나센터" })).key,
+    C = (await post("/admin/center", { name: "다센터" })).key;
+  const d = store.read();
+  // The same person works for A and B.
+  for (const [i, c] of d.centers.entries())
+    c.workers = [
+      { id: "w" + i, name: "가상", phone: "01000000009", days: {} },
+      { id: "o" + i, name: "혼자" + i, phone: "0100000001" + i, days: {} },
+    ];
+  store.save(d);
+  const login = (user) => ({
+    user,
+    pass: "secret",
+    passphrase: "",
+    plain: true,
+  });
+  const say = (center, who, text) =>
+    manage("message", { center, workers: [who], text });
+  const via = async (text) => {
+    await until(() =>
+      cloud.sent.some((m) => m.textMessage.text.includes(text)),
+    );
+    return cloud.sent.find((m) => m.textMessage.text.includes(text)).user;
+  };
+  const center = (id) => store.read().centers.find((c) => c.id === id);
+  const { adminView } = await import("./access.js");
+  const view = (user) => adminView(store.read(), user);
+
+  // Registered center by center, then turned into one phone for everyone.
+  await manage("smsConnect", login("one"));
+  await manage("smsConnect", { ...login("one"), center: B }, 400);
+  await manage("smsShare");
+  assert.equal(center(A).sms, undefined);
+  assert.equal(store.read().sms.user, "one");
+  await say(A, "w0", "가에서");
+  await say(B, "w1", "나에서");
+  assert.equal(await via("가에서"), "one");
+  assert.equal(await via("나에서"), "one");
+
+  // C gets its own number; the shared phone cannot be registered twice.
+  await manage("smsConnect", { ...login("one"), center: C }, 400);
+  await manage("smsConnect", { ...login("two"), center: C });
+  await say(C, "o2", "다에서");
+  assert.equal(await via("다에서"), "two");
+
+  // Replies: to the shared phone, the center that wrote last; to C's phone, C.
+  const hook = (sms, id, sender, message) =>
+    post("/sms/hook/" + sms.token, {
+      event: "sms:received",
+      payload: {
+        messageId: id,
+        sender,
+        message,
+        receivedAt: new Date().toISOString(),
+      },
+    });
+  await hook(store.read().sms, "1", "+821000000009", "나에게");
+  assert.equal(center(B).inbox[0].text, "나에게");
+  await say(A, "w0", "다시 가에서");
+  await via("다시 가에서");
+  await hook(store.read().sms, "2", "+821000000009", "가에게");
+  assert.equal(center(A).inbox[0].text, "가에게");
+  // Sent again by the phone: stays where it was.
+  assert.equal(
+    (await hook(store.read().sms, "1", "+821000000009", "나에게")).result,
+    "duplicate",
+  );
+  assert.equal(center(A).inbox.length, 1);
+  await hook(store.read().sms, "3", "+821000000011", "처음 보냄");
+  assert.equal(center(B).inbox[0].text, "처음 보냄");
+  await hook(center(C).sms, "4", "+821000000009", "다에게");
+  assert.equal(center(C).inbox[0].text, "다에게");
+  assert.equal(
+    (await hook(center(C).sms, "5", "+821000000011", "남")).result,
+    "unlisted",
+  );
+
+  // Limits count per phone over all its centers.
+  const owner = { name: "o", center: null, role: "owner" };
+  const [a, b, c] = view(owner).centers;
+  assert.deepEqual([a.quota.daily, b.quota.daily, c.quota.daily], [3, 3, 1]);
+  assert.deepEqual([a.sms.shared, c.sms.shared], [true, false]);
+  assert.equal(view(owner).sms.user, "one");
+  const manager = JSON.stringify(
+    view({ name: "m", center: A, role: "manager" }),
+  );
+  for (const hidden of ["one", "two", store.read().sms.token])
+    assert.ok(!manager.includes('"' + hidden + '"'));
+  await manage("smsLimits", { shared: true, minute: 60, day: 4 });
+  // A stopped center does not hold up the others.
+  await manage("pause");
+  await say(A, "o0", "멈춘 센터");
+  await say(B, "o1", "계속 보냄");
+  assert.equal(await via("계속 보냄"), "one");
+  await say(B, "o1", "한도 넘음");
+  await until(() => /한도 4건/.test(center(B).warning?.message));
+  assert.ok(
+    !cloud.sent.some((m) => /멈춘 센터|한도 넘음/.test(m.textMessage.text)),
+  );
+
+  // Without its own phone C goes back to the shared one.
+  await manage("smsLimits", { shared: true, minute: 60, day: 500 });
+  await manage("disconnect", { center: C });
+  await say(C, "o2", "공통으로");
+  assert.equal(await via("공통으로"), "one");
+  // Registering a center's phone as the shared one folds that center in.
+  await manage("smsConnect", { ...login("two"), center: C });
+  await manage("smsConnect", { ...login("two"), shared: true });
+  assert.equal(center(C).sms, undefined);
+  await say(B, "o1", "바뀐 공통");
+  assert.equal(await via("바뀐 공통"), "two");
+  await manage("disconnect", { shared: true });
+  assert.equal(store.read().sms, undefined);
+  assert.equal(view(owner).centers[1].sms, undefined);
 });

@@ -5,7 +5,7 @@ import {
   pbkdf2Sync,
   randomBytes,
 } from "node:crypto";
-import { mobile, inboxDays } from "./phone.js";
+import { mobile, inboxDays, lineOf } from "./phone.js";
 
 // Sends and receives texts through a phone running the SMSGate app
 // (sms-gate.app). We call its cloud API, it wakes the phone, and the phone
@@ -258,6 +258,43 @@ export function receive(c, m, now = Date.now()) {
   c.inbox = c.inbox.slice(0, 2000);
   return "accepted";
 }
+// Everyone texts back to the one shared number, so find the center: where this
+// text already is, else the center that last wrote to them from this phone,
+// else one that uses this phone, else any center that has them.
+export function centerFor(d, m, key) {
+  const id =
+    m.id &&
+    ([events.notice, events.long].includes(m.event) ? "mms:" : "sms:") + m.id;
+  const kept = d.centers.find((c) =>
+    c.inbox?.some(
+      (x) =>
+        (id && x.sms === id && (!m.from || x.phone === m.from)) ||
+        (m.from &&
+          m.text &&
+          x.phone === m.from &&
+          x.text === m.text &&
+          Math.abs(x.at - m.at) <= 2 * minute),
+    ),
+  );
+  if (kept) return kept;
+  const known = d.centers.filter(
+    (c) => m.from && c.workers.some((w) => w.phone === m.from),
+  );
+  let last;
+  for (const j of d.jobs)
+    if (
+      j.line === key &&
+      j.phone === m.from &&
+      j.at > (last?.at || 0) &&
+      known.some((c) => c.id === j.center)
+    )
+      last = j;
+  return (
+    known.find((c) => c.id === last?.center) ||
+    known.find((c) => lineOf(d, c)?.key === key) ||
+    known[0]
+  );
+}
 export const isReply = (event) =>
   [events.received, events.notice, events.long].includes(event);
 export const stateOf = {
@@ -267,19 +304,19 @@ export const stateOf = {
   [events.cancelled]: "Cancelled",
 };
 
-const hookId = (c, name) =>
+const hookId = (key, name) =>
   "day-" +
-  createHash("sha256").update(c.id).digest("hex").slice(0, 12) +
+  createHash("sha256").update(key).digest("hex").slice(0, 12) +
   "-" +
   name;
 export const hookUrl = (origin, sms) => origin + "/sms/hook/" + sms.token;
 // Make the app call us for every event; true when something had to change.
-export async function register(base, c, sms, origin) {
+export async function register(base, key, sms, origin) {
   const url = hookUrl(origin, sms),
     list = (await api(base, sms, "GET", "/webhooks")) || [];
   let changed = false;
   for (const [name, event] of Object.entries(events)) {
-    const id = hookId(c, name),
+    const id = hookId(key, name),
       old = list.find((x) => x.id === id);
     if (old?.url === url && old.event === event) continue;
     changed = true;
@@ -288,9 +325,9 @@ export async function register(base, c, sms, origin) {
   }
   return changed;
 }
-export async function unregister(base, c, sms) {
+export async function unregister(base, key, sms) {
   for (const name of Object.keys(events))
-    await api(base, sms, "DELETE", "/webhooks/" + hookId(c, name)).catch(
+    await api(base, sms, "DELETE", "/webhooks/" + hookId(key, name)).catch(
       () => {},
     );
 }

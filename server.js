@@ -61,6 +61,10 @@ import {
   inboxDays,
   quota,
   limitsOf,
+  lineOf,
+  lineAt,
+  lineJobs,
+  shared,
 } from "./phone.js";
 import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
 import { adminView, roleOf, permitted, fieldShift } from "./access.js";
@@ -249,40 +253,50 @@ export function service(
     "/sms/hook/:token",
     (req, res, next) => {
       const given = Buffer.from(hash(req.params.token));
-      const c = read().centers.find(
-        (c) => c.sms && timingSafeEqual(Buffer.from(hash(c.sms.token)), given),
+      const d = read();
+      const line = lineKeys(d).find((key) =>
+        timingSafeEqual(Buffer.from(hash(lineAt(d, key).token)), given),
       );
-      if (!c) {
+      if (!line) {
         limit("hook" + req.ip, 30);
         return res.status(401).json({ error: "주소를 확인하세요." });
       }
-      req.smsCenter = c.id;
+      req.smsLine = line;
       next();
     },
     express.json({ limit: "12mb" }),
     (req, res) => {
       const d = clean(),
-        c = get(d.centers, req.smsCenter),
+        key = req.smsLine,
+        sms = lineAt(d, key),
         now = Date.now();
-      const m = gate.parseHook(req.body, c.sms);
-      let result = "ignored";
+      check(sms, "연결이 해제되었습니다.");
+      const m = gate.parseHook(req.body, sms);
+      let result = "ignored",
+        c;
       if (gate.isReply(m.event)) {
-        result = gate.receive(c, m, now);
-        c.sms.last = now;
+        c =
+          key === shared
+            ? gate.centerFor(d, m, key)
+            : d.centers.find((c) => c.id === key);
+        result = c ? gate.receive(c, m, now) : "unlisted";
+        sms.last = now;
       } else if (gate.stateOf[m.event]) {
         const j = d.jobs.find(
-          (j) => j.center === c.id && j.attempt && j.attempt === m.id,
+          (j) =>
+            (j.line || j.center) === key && j.attempt && j.attempt === m.id,
         );
+        c = j && get(d.centers, j.center);
         if (j && gate.settle(c, j, gate.stateOf[m.event], m.reason, now))
           result = "accepted";
       }
       // What came in, without the text or the number, for finding faults.
       if (m.event !== "selftest")
-        c.sms.log = [
+        sms.log = [
           { at: now, event: m.event.slice(0, 30), result },
-          ...(c.sms.log || []),
+          ...(sms.log || []),
         ].slice(0, 30);
-      if (gate.isReply(m.event)) audit("phone", "inbound-" + result, c.id);
+      if (gate.isReply(m.event)) audit("phone", "inbound-" + result, c?.id);
       save(d);
       res.json({ result });
     },
@@ -591,19 +605,24 @@ export function service(
   const health = new Map(),
     draining = new Set(),
     holdUntil = new Map();
-  let linked = read().centers.some((c) => c.sms);
+  const lineKeys = (d) => [
+    ...(d.sms ? [shared] : []),
+    ...d.centers.filter((c) => c.sms).map((c) => c.id),
+  ];
+  let linked = lineKeys(read()).length > 0;
   const withHealth = (d) => {
-    for (const c of d.centers) if (c.sms) c.sms.health = health.get(c.id) || {};
+    for (const key of lineKeys(d))
+      lineAt(d, key).health = health.get(key) || {};
     return d;
   };
   function pump() {
-    let centers;
+    let keys;
     try {
-      centers = read().centers.filter((c) => c.sms);
+      keys = lineKeys(read());
     } catch {
       return;
     }
-    for (const { id } of centers) {
+    for (const id of keys) {
       if (draining.has(id)) continue;
       draining.add(id);
       drain(id)
@@ -617,21 +636,32 @@ export function service(
     while (!(holdUntil.get(key) > Date.now())) {
       const now = Date.now(),
         d = clean(),
-        c = d.centers.find((c) => c.id === key);
-      if (!c?.sms || c.paused) return;
-      const jobs = d.jobs.filter((j) => j.center === key);
-      const missing = toNudge(c, now);
-      if (missing.length) {
-        for (const { s, a } of missing) nudge(d, c, s, a, now + 30 * minute);
+        sms = lineAt(d, key);
+      if (!sms) return;
+      // A stopped center waits by itself; the others keep sending.
+      const members = new Map(
+        d.centers
+          .filter((c) => !c.paused && lineOf(d, c)?.key === key)
+          .map((c) => [c.id, c]),
+      );
+      let nudged = false;
+      for (const c of members.values())
+        for (const { s, a } of toNudge(c, now)) {
+          nudge(d, c, s, a, now + 30 * minute);
+          nudged = true;
+        }
+      if (nudged) {
         save(d);
         continue;
       }
+      const jobs = lineJobs(d, key);
       const { daily, recent } = quota(jobs, now),
-        most = limitsOf(c);
+        most = limitsOf({ sms });
       if (recent >= most.minute) return;
-      const queue = jobs
+      const queue = d.jobs
         .filter(
           (j) =>
+            members.has(j.center) &&
             j.status === "queued" &&
             !(j.sendAt > now) &&
             j.body &&
@@ -640,33 +670,40 @@ export function service(
         .reverse();
       const j = queue.find((j) => j.kind === "인증") || queue[0];
       if (!j) return;
-      const warn = (message) => {
-        if (c.warning?.message === message) return;
-        c.warning = { message, at: now };
-        save(d);
+      const c = members.get(j.center);
+      const warn = (message, centers) => {
+        const fresh = centers.filter((c) => c.warning?.message !== message);
+        for (const c of fresh) c.warning = { message, at: now };
+        if (fresh.length) save(d);
       };
       if (daily >= most.day)
-        return warn("24시간 발송 한도 " + most.day + "건에 도달했습니다.");
+        return warn(
+          "24시간 발송 한도 " + most.day + "건에 도달했습니다.",
+          [...members.values()].filter((c) =>
+            queue.some((j) => j.center === c.id),
+          ),
+        );
       let out;
       try {
-        out = issue(c, jobs, j, now);
+        out = issue(c, jobs, j, now, most);
       } catch (e) {
         skip.add(j.id);
-        warn(e.message);
+        warn(e.message, [c]);
         continue;
       }
       delete c.warning;
       delete j.accepted;
       delete j.reason;
       j.via = "smsgate";
+      j.line = key;
       save(d);
       const r = await gate.deliver(
         smsBase,
-        c.sms,
-        gate.message(c.sms, out, j.kind, j.until, now),
+        sms,
+        gate.message(sms, out, j.kind, j.until, now),
       );
       const next = clean(),
-        nc = next.centers.find((c) => c.id === key),
+        nc = next.centers.find((x) => x.id === c.id),
         nj = next.jobs.find((x) => x.id === j.id && x.attempt === out.attempt);
       if (!nc || nj?.status !== "sending") continue;
       if (r.ok) gate.settle(nc, nj, "Pending");
@@ -678,7 +715,7 @@ export function service(
         holdUntil.set(key, Date.now() + minute);
         if (r.auth) fault(key, r.error);
       }
-      audit("phone", r.ok ? "handover" : "handover-problem", key, j.id);
+      audit("phone", r.ok ? "handover" : "handover-problem", c.id, j.id);
       save(next);
       if (r.unclear) {
         holdUntil.set(key, Date.now() + minute / 4);
@@ -703,42 +740,44 @@ export function service(
   // Once a minute: is the phone there, are the webhooks ours, and what became
   // of texts whose result has not arrived.
   async function inspect(key) {
-    const c = read().centers.find((c) => c.id === key);
-    if (!c?.sms) return;
+    const sms = lineAt(read(), key);
+    if (!sms) return;
     const checked = Date.now();
     health.set(key, { ...health.get(key), checked });
     try {
-      health.set(key, { ...(await gate.devices(smsBase, c.sms)), checked });
-      if (secure && c.sms.hooks !== origin) {
-        await gate.register(smsBase, c, c.sms, origin);
+      health.set(key, { ...(await gate.devices(smsBase, sms)), checked });
+      if (secure && sms.hooks !== origin) {
+        await gate.register(smsBase, key, sms, origin);
         const d = read(),
-          now = d.centers.find((x) => x.id === key);
-        if (now?.sms?.token === c.sms.token) {
-          now.sms.hooks = origin;
+          now = lineAt(d, key);
+        if (now?.token === sms.token) {
+          now.hooks = origin;
           save(d);
         }
       }
     } catch (e) {
       return fault(key, e);
     }
-    const open = read()
-      .jobs.filter(
+    const state = read(),
+      stopped = new Set(state.centers.filter((c) => c.paused).map((c) => c.id));
+    const open = state.jobs
+      .filter(
         (j) =>
-          j.center === key &&
+          (j.line || j.center) === key &&
           j.via === "smsgate" &&
           ["sending", "unknown"].includes(j.status) &&
-          (c.paused || j.at < checked - minute / 2) &&
+          (stopped.has(j.center) || j.at < checked - minute / 2) &&
           j.at > checked - 1440 * minute,
       )
       .slice(0, 20);
-    for (const { id, attempt } of open) {
-      if (c.paused)
+    for (const { id, attempt, center } of open) {
+      if (stopped.has(center))
         await gate
-          .api(smsBase, c.sms, "DELETE", "/message/" + attempt)
+          .api(smsBase, sms, "DELETE", "/message/" + attempt)
           .catch(() => {});
-      const r = await gate.lookup(smsBase, c.sms, attempt);
+      const r = await gate.lookup(smsBase, sms, attempt);
       const d = clean(),
-        nc = d.centers.find((x) => x.id === key),
+        nc = d.centers.find((x) => x.id === center),
         j = d.jobs.find((x) => x.id === id && x.attempt === attempt);
       if (!nc || !j) continue;
       if (r.state) {
@@ -752,6 +791,22 @@ export function service(
   }
   setInterval(() => linked && pump(), 4000).unref();
 
+  // Centers that registered the shared phone by themselves now just share it.
+  function join(d, user) {
+    for (const c of d.centers)
+      if (c.sms?.user === user) {
+        gate.unregister(smsBase, c.id, c.sms);
+        for (const j of d.jobs)
+          if (j.center === c.id && j.via === "smsgate") j.line ||= c.id;
+        for (const j of d.jobs) if (j.line === c.id) j.line = shared;
+        health.delete(c.id);
+        holdUntil.delete(c.id);
+        disconnect(c);
+        delete c.warning;
+      }
+    // The old app no longer has a screen; do not let it keep a center away.
+    for (const c of d.centers) if (!c.sms) disconnect(c);
+  }
   app.post("/admin/smsConnect", async (req, res) => {
     const b = z
       .object({
@@ -760,10 +815,13 @@ export function service(
         pass: z.string().trim().max(200),
         passphrase: z.string().max(200),
         plain: z.boolean(),
+        shared: z.boolean().default(false),
       })
       .parse(req.body);
     limit("sms" + req.user.name, 10);
-    const old = get(read().centers, b.center);
+    const before = read(),
+      key = b.shared ? shared : get(before.centers, b.center).id,
+      old = { sms: lineAt(before, key) };
     const sms = {
       ...old.sms,
       user: b.user || old.sms?.user,
@@ -780,6 +838,20 @@ export function service(
       b.plain || /^[!-~]{8,}$/.test(sms.passphrase),
       "암호화 문구는 영문·숫자·기호 8자 이상으로 입력하세요.",
     );
+    if (!b.shared) {
+      check(
+        before.sms?.user !== sms.user,
+        "전체 공통으로 등록된 휴대폰입니다. 따로 등록하지 않아도 이 센터에서 쓸 수 있습니다.",
+      );
+      const other = before.centers.find(
+        (c) => c.id !== key && c.sms?.user === sms.user,
+      );
+      check(
+        !other,
+        other?.name +
+          " 센터에 등록된 휴대폰입니다. 여러 센터가 함께 쓰려면 전체 공통으로 등록하세요.",
+      );
+    }
     let found;
     try {
       found = await gate.devices(smsBase, sms);
@@ -787,7 +859,7 @@ export function service(
         found.count,
         "이 계정에 연결된 휴대폰이 없습니다. 앱에서 Cloud server를 켜고 Online을 누르세요.",
       );
-      if (secure) await gate.register(smsBase, old, sms, origin);
+      if (secure) await gate.register(smsBase, key, sms, origin);
     } catch (e) {
       if (e instanceof gate.GateError || e.name !== "Error")
         throw Error(
@@ -798,30 +870,40 @@ export function service(
       throw e;
     }
     const d = read(),
-      c = get(d.centers, b.center);
-    if (!c.sms) disconnect(c);
-    c.sms = { ...c.sms, ...sms, hooks: secure ? origin : "" };
-    delete c.sms.health;
-    delete c.warning;
-    c.failures = 0;
-    health.set(c.id, { ...found, checked: Date.now() });
-    holdUntil.delete(c.id);
+      now = { ...lineAt(d, key), ...sms, hooks: secure ? origin : "" };
+    if (b.shared) {
+      join(d, sms.user);
+      d.sms = now;
+    } else {
+      const c = get(d.centers, key);
+      if (!c.sms) disconnect(c);
+      c.sms = now;
+    }
+    for (const c of d.centers)
+      if (lineOf(d, c)?.key === key) {
+        delete c.warning;
+        c.failures = 0;
+      }
+    health.set(key, { ...found, checked: Date.now() });
+    holdUntil.delete(key);
     linked = true;
-    audit(req.user.name, "smsConnect", c.id);
+    audit(req.user.name, "smsConnect", key);
     save(d);
     res.json({});
   });
   app.post("/admin/smsCheck", async (req, res) => {
     limit("sms" + req.user.name, 10);
-    const c = get(read().centers, req.body.center),
+    const d = read(),
+      key = req.body.shared ? shared : get(d.centers, req.body.center).id,
+      sms = lineAt(d, key),
       now = Date.now(),
       rows = [];
-    check(c.sms, "연결된 휴대폰이 없습니다.");
+    check(sms, "연결된 휴대폰이 없습니다.");
     const add = (ok, text) => rows.push({ ok, text });
     try {
-      const x = await gate.devices(smsBase, c.sms);
-      health.set(c.id, { ...x, checked: now });
-      holdUntil.delete(c.id);
+      const x = await gate.devices(smsBase, sms);
+      health.set(key, { ...x, checked: now });
+      holdUntil.delete(key);
       add(true, "SMSGate 계정에 연결됩니다.");
       const quiet = Math.round((now - x.seen) / minute);
       add(
@@ -843,14 +925,14 @@ export function service(
           "외부 https 주소가 없어 답장을 받을 수 없습니다. 보내기만 됩니다.",
         );
       else {
-        const fixed = await gate.register(smsBase, c, c.sms, origin);
+        const fixed = await gate.register(smsBase, key, sms, origin);
         add(
           true,
           fixed
             ? "답장 받을 주소가 달라 다시 등록했습니다."
             : "답장 받을 주소가 등록되어 있습니다.",
         );
-        const self = await fetch(gate.hookUrl(origin, c.sms), {
+        const self = await fetch(gate.hookUrl(origin, sms), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ event: "selftest" }),
@@ -867,16 +949,16 @@ export function service(
         );
       }
       add(
-        !!c.sms.last,
-        c.sms.last
+        !!sms.last,
+        sms.last
           ? "답장을 받은 적이 있습니다."
           : "아직 받은 문자가 없습니다. 직원으로 등록된 휴대폰에서 업무폰으로 문자를 보내 보세요.",
       );
     } catch (e) {
-      fault(c.id, e);
-      add(false, health.get(c.id).error);
+      fault(key, e);
+      add(false, health.get(key).error);
     }
-    audit(req.user.name, "smsCheck", c.id);
+    audit(req.user.name, "smsCheck", key);
     res.json({ rows });
   });
   app.post("/phone/:op", (req, res) => {
@@ -1832,6 +1914,7 @@ export function service(
         break;
       }
       case "pair": {
+        check(!lineOf(d, c), "SMSGate 연결을 먼저 해제하세요.");
         const code = String(randomInt(1000000000, 10000000000));
         c.pin = hash(code);
         c.expiry = Date.now() + 5 * minute;
@@ -1849,7 +1932,7 @@ export function service(
         break;
       case "smsTest": {
         const phone = worker.shape.phone.parse(b.phone);
-        check(c.sms && !c.paused, "연결된 휴대폰을 확인하세요.");
+        check(lineOf(d, c) && !c.paused, "연결된 휴대폰을 확인하세요.");
         limit("smsTest" + c.id, 3);
         enqueue(
           d,
@@ -1861,25 +1944,46 @@ export function service(
         );
         break;
       }
-      case "smsLimits":
-        check(c.sms, "연결된 휴대폰이 없습니다.");
-        c.sms.limits = z
+      case "smsLimits": {
+        const key = b.shared ? shared : c.id,
+          sms = lineAt(d, key);
+        check(sms, "연결된 휴대폰이 없습니다.");
+        sms.limits = z
           .object({
             minute: z.number().int().min(1).max(60),
             day: z.number().int().min(1).max(2000),
           })
           .parse({ minute: b.minute, day: b.day });
-        delete c.warning;
+        for (const x of d.centers)
+          if (lineOf(d, x)?.key === key) delete x.warning;
         break;
-      case "disconnect":
-        if (c.sms) gate.unregister(smsBase, c, c.sms);
-        health.delete(c.id);
-        disconnect(c);
+      }
+      // The phone this center registered becomes everyone's.
+      case "smsShare": {
+        check(c.sms, "연결된 휴대폰이 없습니다.");
+        check(!d.sms, "이미 전체 공통 휴대폰이 있습니다.");
+        const sms = { ...c.sms, hooks: "" };
+        join(d, sms.user);
+        d.sms = sms;
         break;
+      }
+      case "disconnect": {
+        const key = b.shared ? shared : c.id,
+          sms = lineAt(d, key);
+        if (sms) gate.unregister(smsBase, key, sms);
+        health.delete(key);
+        holdUntil.delete(key);
+        if (b.shared) delete d.sms;
+        else disconnect(c);
+        break;
+      }
       case "pause":
         c.paused = "관리자 긴급 중지";
         // Look at the phone at once, to call back what it has not sent yet.
-        health.set(c.id, { ...health.get(c.id), checked: 0 });
+        {
+          const key = lineOf(d, c)?.key;
+          if (key) health.set(key, { ...health.get(key), checked: 0 });
+        }
         break;
       case "resume":
         delete c.warning;
@@ -1968,6 +2072,7 @@ export function service(
             left.join(", ") +
             ". 근로계약·임금 기록은 3년 보존 대상이므로 보관 기한이 지난 직원을 [보관·파기]로 정리하고, 관리자 계정은 다른 센터로 옮기거나 삭제한 뒤 다시 시도하세요.",
         );
+        if (c.sms) gate.unregister(smsBase, c.id, c.sms);
         d.centers = d.centers.filter((x) => x !== c);
         d.jobs = d.jobs.filter((j) => j.center !== c.id);
         break;
@@ -3387,6 +3492,8 @@ export function service(
             c,
             d.jobs.filter((q) => q.center === c.id),
             j,
+            Date.now(),
+            limitsOf(lineOf(d, c)),
           );
           response = { phone: j.phone, body: j.body };
         }
@@ -3505,8 +3612,8 @@ export function service(
     if (op === "otp") {
       check(
         !c.paused &&
-          (c.sms
-            ? !health.get(c.id)?.error
+          (lineOf(d, c)
+            ? !health.get(lineOf(d, c).key)?.error
             : c.gateway &&
               c.deviceUntil > Date.now() &&
               Date.now() - c.seen < 30000),

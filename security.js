@@ -423,6 +423,7 @@ export function vault(file, key) {
   }
   function quarantine() {
     const d = read();
+    delete d.sms;
     for (const c of d.centers) {
       disconnect(c);
       c.paused = "백업 복구 후 확인 필요";

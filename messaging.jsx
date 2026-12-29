@@ -503,7 +503,8 @@ function Settings({ data, c, jobs, run, action, owner, now }) {
       </div>
       {c.quota && (
         <p>
-          발송 한도 · 1분에 {c.quota.recent}/{c.quota.most.minute}건 · 하루{" "}
+          발송 한도{c.sms?.shared ? "(전체 공통 휴대폰의 모든 센터 합계)" : ""}{" "}
+          · 1분에 {c.quota.recent}/{c.quota.most.minute}건 · 하루{" "}
           {c.quota.daily}/{c.quota.most.day}건. 한도를 넘으면 잠시 뒤에 이어서
           보냅니다.
         </p>

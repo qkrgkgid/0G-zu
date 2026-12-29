@@ -2740,8 +2740,9 @@ function Admin() {
             <ContractDefaults c={c} run={run} />
             {data.owner && !trial && (
               <PhoneLink
-                key={c.id + (c.sms ? "on" : "")}
+                key={c.id}
                 c={c}
+                data={data}
                 run={run}
                 call={call}
                 refresh={refresh}
