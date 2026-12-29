@@ -43,7 +43,11 @@ createServer((req, res) => {
   const viaProxy = !!publicHost && req.headers.host === publicHost;
   const direct = req.headers.host === host;
   const allowed = viaProxy
-    ? read(req) || req.headers.origin === external
+    ? read(req) ||
+      req.headers.origin === external ||
+      // The phone app reports from outside a browser, so it has no Origin.
+      // The random token in the path is checked by the server.
+      (!req.headers.origin && /^\/sms\/hook\/[a-f0-9]{48}$/.test(req.url))
     : direct &&
       // With an external address, sessions and links belong to that address.
       // The loopback port keeps read-only health checks for update.sh.

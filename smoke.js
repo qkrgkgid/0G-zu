@@ -159,8 +159,17 @@ try {
     .first()
     .click();
   await button("센터 설정");
-  await button("연결 코드 생성");
-  const code = await admin.getByText(/^\d{10}$/).innerText();
+  await admin.getByRole("heading", { name: "문자 보내는 휴대폰" }).waitFor();
+  const { code } = await admin.evaluate(async () => {
+    const send = (url, body) =>
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }).then((r) => r.json());
+    const { centers } = await fetch("/admin/state").then((r) => r.json());
+    return send("/admin/pair", { center: centers[0].id });
+  });
   const envelope = testPhone();
   let token = "";
   const phone = async (op, body = {}) =>

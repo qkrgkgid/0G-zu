@@ -59,13 +59,22 @@ import {
   retryable,
   receiveText,
   inboxDays,
+  quota,
+  limitsOf,
 } from "./phone.js";
 import { draft, signedDocument, renderPdf, sha256 } from "./contracts.js";
 import { adminView, roleOf, permitted, fieldShift } from "./access.js";
 import express from "express";
 import { localVault, matches } from "./security.js";
 
-import { randomBytes, randomInt, createHash, randomUUID } from "node:crypto";
+import {
+  randomBytes,
+  randomInt,
+  createHash,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
+import * as gate from "./smsgate.js";
 import { z } from "zod";
 import Excel from "exceljs";
 import { terms, day, pay, interval } from "./domain.js";
@@ -202,6 +211,7 @@ export function service(
       (secure || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
     "HTTPS 원점을 확인하세요.",
   );
+  const smsBase = process.env.DAY_SMSGATE_URL || gate.cloudUrl;
   const app = express(),
     sessions = new Map(),
     limits = new Map();
@@ -226,6 +236,57 @@ export function service(
       return res.sendStatus(403);
     next();
   });
+  // Send at once after anything that may have queued a text.
+  app.use((req, res, next) => {
+    if (req.method === "POST")
+      res.on("finish", () => linked && setImmediate(pump));
+    next();
+  });
+  // The phone's calls. The token is checked before the body is read, because
+  // photo messages are large; only wrong tokens are rate limited, so a phone
+  // resending many texts is never shut out.
+  app.use(
+    "/sms/hook/:token",
+    (req, res, next) => {
+      const given = Buffer.from(hash(req.params.token));
+      const c = read().centers.find(
+        (c) => c.sms && timingSafeEqual(Buffer.from(hash(c.sms.token)), given),
+      );
+      if (!c) {
+        limit("hook" + req.ip, 30);
+        return res.status(401).json({ error: "주소를 확인하세요." });
+      }
+      req.smsCenter = c.id;
+      next();
+    },
+    express.json({ limit: "12mb" }),
+    (req, res) => {
+      const d = clean(),
+        c = get(d.centers, req.smsCenter),
+        now = Date.now();
+      const m = gate.parseHook(req.body, c.sms);
+      let result = "ignored";
+      if (gate.isReply(m.event)) {
+        result = gate.receive(c, m, now);
+        c.sms.last = now;
+      } else if (gate.stateOf[m.event]) {
+        const j = d.jobs.find(
+          (j) => j.center === c.id && j.attempt && j.attempt === m.id,
+        );
+        if (j && gate.settle(c, j, gate.stateOf[m.event], m.reason, now))
+          result = "accepted";
+      }
+      // What came in, without the text or the number, for finding faults.
+      if (m.event !== "selftest")
+        c.sms.log = [
+          { at: now, event: m.event.slice(0, 30), result },
+          ...(c.sms.log || []),
+        ].slice(0, 30);
+      if (gate.isReply(m.event)) audit("phone", "inbound-" + result, c.id);
+      save(d);
+      res.json({ result });
+    },
+  );
   app.use(
     [
       "/admin/importWorkers",
@@ -397,7 +458,11 @@ export function service(
       )
         j.status = "expired";
       if (j.status === "queued" && j.until <= now) j.status = "expired";
-      if (j.status === "sending" && j.at + 5 * minute < now)
+      // A text the phone holds may still go out until its own deadline.
+      if (
+        j.status === "sending" &&
+        (j.accepted ? Math.max(j.until, j.accepted) : j.at) + 5 * minute < now
+      )
         j.status = "unknown";
       if (!["queued", "sending", "failed"].includes(j.status) || j.until <= now)
         j.body = "";
@@ -522,6 +587,298 @@ export function service(
     Object.assign(d.jobs[0], { shift: s.id, worker: w.id });
     a.nudgedAt = Date.now();
   }
+  // ---- SMSGate: hand queued texts over and keep track of them ----
+  const health = new Map(),
+    draining = new Set(),
+    holdUntil = new Map();
+  let linked = read().centers.some((c) => c.sms);
+  const withHealth = (d) => {
+    for (const c of d.centers) if (c.sms) c.sms.health = health.get(c.id) || {};
+    return d;
+  };
+  function pump() {
+    let centers;
+    try {
+      centers = read().centers.filter((c) => c.sms);
+    } catch {
+      return;
+    }
+    for (const { id } of centers) {
+      if (draining.has(id)) continue;
+      draining.add(id);
+      drain(id)
+        .catch((e) => console.error("문자 발송 처리 오류", e.message))
+        .finally(() => draining.delete(id));
+    }
+  }
+  async function drain(key) {
+    if (!(Date.now() - health.get(key)?.checked < minute)) await inspect(key);
+    const skip = new Set();
+    while (!(holdUntil.get(key) > Date.now())) {
+      const now = Date.now(),
+        d = clean(),
+        c = d.centers.find((c) => c.id === key);
+      if (!c?.sms || c.paused) return;
+      const jobs = d.jobs.filter((j) => j.center === key);
+      const missing = toNudge(c, now);
+      if (missing.length) {
+        for (const { s, a } of missing) nudge(d, c, s, a, now + 30 * minute);
+        save(d);
+        continue;
+      }
+      const { daily, recent } = quota(jobs, now),
+        most = limitsOf(c);
+      if (recent >= most.minute) return;
+      const queue = jobs
+        .filter(
+          (j) =>
+            j.status === "queued" &&
+            !(j.sendAt > now) &&
+            j.body &&
+            !skip.has(j.id),
+        )
+        .reverse();
+      const j = queue.find((j) => j.kind === "인증") || queue[0];
+      if (!j) return;
+      const warn = (message) => {
+        if (c.warning?.message === message) return;
+        c.warning = { message, at: now };
+        save(d);
+      };
+      if (daily >= most.day)
+        return warn("24시간 발송 한도 " + most.day + "건에 도달했습니다.");
+      let out;
+      try {
+        out = issue(c, jobs, j, now);
+      } catch (e) {
+        skip.add(j.id);
+        warn(e.message);
+        continue;
+      }
+      delete c.warning;
+      delete j.accepted;
+      delete j.reason;
+      j.via = "smsgate";
+      save(d);
+      const r = await gate.deliver(
+        smsBase,
+        c.sms,
+        gate.message(c.sms, out, j.kind, j.until, now),
+      );
+      const next = clean(),
+        nc = next.centers.find((c) => c.id === key),
+        nj = next.jobs.find((x) => x.id === j.id && x.attempt === out.attempt);
+      if (!nc || nj?.status !== "sending") continue;
+      if (r.ok) gate.settle(nc, nj, "Pending");
+      else if (r.failed) gate.settle(nc, nj, "Failed", r.error.message);
+      else if (r.hold) {
+        // Nothing went out, so this does not count as an attempt.
+        nj.body = out.body;
+        unsend(nj);
+        holdUntil.set(key, Date.now() + minute);
+        if (r.auth) fault(key, r.error);
+      }
+      audit("phone", r.ok ? "handover" : "handover-problem", key, j.id);
+      save(next);
+      if (r.unclear) {
+        holdUntil.set(key, Date.now() + minute / 4);
+        fault(key, r.error);
+      }
+    }
+  }
+  // Back in the queue as if this attempt had not been made.
+  function unsend(j) {
+    j.status = "queued";
+    j.attempts = j.attempts.slice(0, -1);
+    if (!j.attempts.length) delete j.attempts;
+    delete j.attempt;
+  }
+  const fault = (key, e) =>
+    health.set(key, {
+      ...health.get(key),
+      error: [401, 403].includes(e.status)
+        ? "SMSGate 사용자명이나 비밀번호가 맞지 않습니다."
+        : "SMSGate에 연결하지 못했습니다.",
+    });
+  // Once a minute: is the phone there, are the webhooks ours, and what became
+  // of texts whose result has not arrived.
+  async function inspect(key) {
+    const c = read().centers.find((c) => c.id === key);
+    if (!c?.sms) return;
+    const checked = Date.now();
+    health.set(key, { ...health.get(key), checked });
+    try {
+      health.set(key, { ...(await gate.devices(smsBase, c.sms)), checked });
+      if (secure && c.sms.hooks !== origin) {
+        await gate.register(smsBase, c, c.sms, origin);
+        const d = read(),
+          now = d.centers.find((x) => x.id === key);
+        if (now?.sms?.token === c.sms.token) {
+          now.sms.hooks = origin;
+          save(d);
+        }
+      }
+    } catch (e) {
+      return fault(key, e);
+    }
+    const open = read()
+      .jobs.filter(
+        (j) =>
+          j.center === key &&
+          j.via === "smsgate" &&
+          ["sending", "unknown"].includes(j.status) &&
+          (c.paused || j.at < checked - minute / 2) &&
+          j.at > checked - 1440 * minute,
+      )
+      .slice(0, 20);
+    for (const { id, attempt } of open) {
+      if (c.paused)
+        await gate
+          .api(smsBase, c.sms, "DELETE", "/message/" + attempt)
+          .catch(() => {});
+      const r = await gate.lookup(smsBase, c.sms, attempt);
+      const d = clean(),
+        nc = d.centers.find((x) => x.id === key),
+        j = d.jobs.find((x) => x.id === id && x.attempt === attempt);
+      if (!nc || !j) continue;
+      if (r.state) {
+        if (gate.settle(nc, j, r.state, r.reason)) save(d);
+      } else if (r.missing && !j.accepted && j.status === "sending" && j.body) {
+        // The service never got it, so it is safe to send again.
+        unsend(j);
+        save(d);
+      }
+    }
+  }
+  setInterval(() => linked && pump(), 4000).unref();
+
+  app.post("/admin/smsConnect", async (req, res) => {
+    const b = z
+      .object({
+        center: z.string(),
+        user: z.string().trim().max(100),
+        pass: z.string().trim().max(200),
+        passphrase: z.string().max(200),
+        plain: z.boolean(),
+      })
+      .parse(req.body);
+    limit("sms" + req.user.name, 10);
+    const old = get(read().centers, b.center);
+    const sms = {
+      ...old.sms,
+      user: b.user || old.sms?.user,
+      pass: b.pass || old.sms?.pass,
+      passphrase: b.plain ? "" : b.passphrase || old.sms?.passphrase || "",
+      // Another account gets a new address, so the old phone goes silent.
+      token:
+        old.sms && (!b.user || b.user === old.sms.user) ? old.sms.token : id(),
+      limits: old.sms?.limits || gate.defaultLimits,
+      at: Date.now(),
+    };
+    check(sms.user && sms.pass, "사용자명과 비밀번호를 입력하세요.");
+    check(
+      b.plain || /^[!-~]{8,}$/.test(sms.passphrase),
+      "암호화 문구는 영문·숫자·기호 8자 이상으로 입력하세요.",
+    );
+    let found;
+    try {
+      found = await gate.devices(smsBase, sms);
+      check(
+        found.count,
+        "이 계정에 연결된 휴대폰이 없습니다. 앱에서 Cloud server를 켜고 Online을 누르세요.",
+      );
+      if (secure) await gate.register(smsBase, old, sms, origin);
+    } catch (e) {
+      if (e instanceof gate.GateError || e.name !== "Error")
+        throw Error(
+          [401, 403].includes(e.status)
+            ? "사용자명이나 비밀번호가 맞지 않습니다. 앱 화면의 값을 그대로 입력하세요."
+            : "SMSGate에 연결하지 못했습니다. 서버의 인터넷 연결과 방화벽을 확인하세요.",
+        );
+      throw e;
+    }
+    const d = read(),
+      c = get(d.centers, b.center);
+    if (!c.sms) disconnect(c);
+    c.sms = { ...c.sms, ...sms, hooks: secure ? origin : "" };
+    delete c.sms.health;
+    delete c.warning;
+    c.failures = 0;
+    health.set(c.id, { ...found, checked: Date.now() });
+    holdUntil.delete(c.id);
+    linked = true;
+    audit(req.user.name, "smsConnect", c.id);
+    save(d);
+    res.json({});
+  });
+  app.post("/admin/smsCheck", async (req, res) => {
+    limit("sms" + req.user.name, 10);
+    const c = get(read().centers, req.body.center),
+      now = Date.now(),
+      rows = [];
+    check(c.sms, "연결된 휴대폰이 없습니다.");
+    const add = (ok, text) => rows.push({ ok, text });
+    try {
+      const x = await gate.devices(smsBase, c.sms);
+      health.set(c.id, { ...x, checked: now });
+      holdUntil.delete(c.id);
+      add(true, "SMSGate 계정에 연결됩니다.");
+      const quiet = Math.round((now - x.seen) / minute);
+      add(
+        x.count > 0 && quiet < 120,
+        x.count
+          ? "휴대폰 " + (x.name || "") + " · 마지막 접속 " + quiet + "분 전"
+          : "연결된 휴대폰이 없습니다.",
+      );
+      if (x.count > 1)
+        add(
+          false,
+          "휴대폰이 " +
+            x.count +
+            "대 등록되어 있어 어느 번호로 나갈지 알 수 없습니다. 쓰지 않는 기기를 앱 계정에서 지우세요.",
+        );
+      if (!secure)
+        add(
+          false,
+          "외부 https 주소가 없어 답장을 받을 수 없습니다. 보내기만 됩니다.",
+        );
+      else {
+        const fixed = await gate.register(smsBase, c, c.sms, origin);
+        add(
+          true,
+          fixed
+            ? "답장 받을 주소가 달라 다시 등록했습니다."
+            : "답장 받을 주소가 등록되어 있습니다.",
+        );
+        const self = await fetch(gate.hookUrl(origin, c.sms), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event: "selftest" }),
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => null);
+        add(
+          !!self?.ok,
+          self?.ok
+            ? "외부 주소로 들어오는 요청이 서버에 닿습니다."
+            : "외부 주소로 들어오는 요청이 막혔습니다" +
+                (self ? " (응답 " + self.status + ")" : "") +
+                ". 외부 접속 설정을 확인하세요.",
+        );
+      }
+      add(
+        !!c.sms.last,
+        c.sms.last
+          ? "답장을 받은 적이 있습니다."
+          : "아직 받은 문자가 없습니다. 직원으로 등록된 휴대폰에서 업무폰으로 문자를 보내 보세요.",
+      );
+    } catch (e) {
+      fault(c.id, e);
+      add(false, health.get(c.id).error);
+    }
+    audit(req.user.name, "smsCheck", c.id);
+    res.json({ rows });
+  });
   app.post("/phone/:op", (req, res) => {
     const op = req.params.op;
     if (op === "pair") limit("pair" + req.ip, 8);
@@ -599,7 +956,7 @@ export function service(
   }
   app.get("/admin/state", (req, res) => {
     res.json({
-      ...adminView(clean(), req.user),
+      ...adminView(withHealth(clean()), req.user),
       ...(roleOf(req.user) === "owner" ? { security: securitySummary() } : {}),
       name: req.user.name,
       now: clock(),
@@ -1490,11 +1847,39 @@ export function service(
         d.blocked.push(c.gateway.fingerprint);
         disconnect(c);
         break;
+      case "smsTest": {
+        const phone = worker.shape.phone.parse(b.phone);
+        check(c.sms && !c.paused, "연결된 휴대폰을 확인하세요.");
+        limit("smsTest" + c.id, 3);
+        enqueue(
+          d,
+          c,
+          { phone },
+          "시험",
+          "[" + c.name + "] 문자 연결 시험입니다. 이 문자에 답장해 보세요.",
+          Date.now() + 10 * minute,
+        );
+        break;
+      }
+      case "smsLimits":
+        check(c.sms, "연결된 휴대폰이 없습니다.");
+        c.sms.limits = z
+          .object({
+            minute: z.number().int().min(1).max(60),
+            day: z.number().int().min(1).max(2000),
+          })
+          .parse({ minute: b.minute, day: b.day });
+        delete c.warning;
+        break;
       case "disconnect":
+        if (c.sms) gate.unregister(smsBase, c, c.sms);
+        health.delete(c.id);
         disconnect(c);
         break;
       case "pause":
         c.paused = "관리자 긴급 중지";
+        // Look at the phone at once, to call back what it has not sent yet.
+        health.set(c.id, { ...health.get(c.id), checked: 0 });
         break;
       case "resume":
         delete c.warning;
@@ -3119,10 +3504,12 @@ export function service(
     if (direct) limit("answer" + digest, 10);
     if (op === "otp") {
       check(
-        c.gateway &&
-          !c.paused &&
-          c.deviceUntil > Date.now() &&
-          Date.now() - c.seen < 30000,
+        !c.paused &&
+          (c.sms
+            ? !health.get(c.id)?.error
+            : c.gateway &&
+              c.deviceUntil > Date.now() &&
+              Date.now() - c.seen < 30000),
         "센터 발송폰이 오프라인입니다. 담당자에게 문의하세요.",
       );
       limit(digest, 1);

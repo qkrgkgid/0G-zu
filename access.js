@@ -1,5 +1,5 @@
 import { wageMismatch } from "./inspection.js";
-import { quota, retryable } from "./phone.js";
+import { quota, limitsOf, retryable } from "./phone.js";
 import { day } from "./domain.js";
 
 const dispatch = [
@@ -67,6 +67,10 @@ const permissions = {
     "mergeWorker",
     "removeCenter",
     "pair",
+    "smsConnect",
+    "smsCheck",
+    "smsTest",
+    "smsLimits",
     "disconnect",
     "manual",
     "export",
@@ -217,11 +221,34 @@ function operationalView(c, role) {
     shifts,
     ...(roster
       ? {
-          seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null,
+          ...linkView(c, false),
           paused: c.paused,
           inbox: inboxView(c, false),
         }
       : {}),
+  };
+}
+
+// State of the sending phone. Credentials never leave the server.
+function linkView(c, owner) {
+  if (!c.sms)
+    return { seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null };
+  const { seen, checked, error } = c.sms.health || {};
+  return {
+    seen: seen || null,
+    sms: {
+      seen,
+      checked,
+      error,
+      ...(owner
+        ? {
+            ...pick(c.sms, ["user", "hooks", "last", "log", "at"]),
+            device: c.sms.health?.name,
+            count: c.sms.health?.count,
+            sealed: !!c.sms.passphrase,
+          }
+        : {}),
+    },
   };
 }
 
@@ -295,10 +322,13 @@ export function adminView(data, user) {
               invoices: c.invoices || [],
             }
           : {}),
-        seen: c.gateway && c.deviceUntil > Date.now() ? c.seen : null,
+        ...linkView(c, owner),
         fingerprint: c.gateway?.fingerprint,
         deviceUntil: c.gateway ? c.deviceUntil : null,
-        quota: quota(data.jobs.filter((j) => j.center === c.id)),
+        quota: {
+          ...quota(data.jobs.filter((j) => j.center === c.id)),
+          most: limitsOf(c),
+        },
         inbox: inboxView(c, owner),
         workers: c.workers.map((w) => ({
           ...pick(w, [
@@ -351,6 +381,9 @@ export function adminView(data, user) {
         "sendAt",
         "batch",
         "templateVersion",
+        "accepted",
+        "delivered",
+        "reason",
       ]),
       retryable:
         owner &&

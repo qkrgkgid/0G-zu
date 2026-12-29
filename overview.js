@@ -1,3 +1,4 @@
+import { phoneOn } from "./link.js";
 import { staffing } from "./onsite.js";
 import { summary } from "./payroll.js";
 import { stats } from "./staffing.js";
@@ -30,11 +31,7 @@ export function overview({ centers, jobs, now }, date) {
       c.shifts.filter((s) => s.date.startsWith(date.slice(0, 7))),
     );
     const { queued, failed } = messages.get(c.id) ?? { queued: 0, failed: 0 };
-    const phone = c.paused
-      ? "중지"
-      : c.seen && now - c.seen < 30000
-        ? "연결됨"
-        : "오프라인";
+    const phone = c.paused ? "중지" : phoneOn(c, now) ? "연결됨" : "오프라인";
     return {
       id: c.id,
       name: c.name,

@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { messageCounts, renderNote, batches } from "./messaging.js";
 import { invoiceLines, sales, outstanding, balance } from "./sales.js";
 import { dailyTax, margins, payouts } from "./finance.js";
@@ -5066,4 +5067,289 @@ test("출근 여부는 인증 없이 답하고 계약과 기록은 인증 뒤에
   const access = store.read().centers[0].workers[0].links[s.id];
   assert.equal(access.session, undefined);
   assert.equal(access.verified, undefined);
+});
+
+// Stands in for the SMSGate cloud: keeps what it was asked and answers like it.
+async function fakeGate(t) {
+  const state = { sent: [], hooks: [], states: {}, fail: null, posts: 0 };
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const x of req) body += x;
+    const reply = (code, data) => {
+      res.writeHead(code, { "Content-Type": "application/json" });
+      res.end(data === undefined ? "" : JSON.stringify(data));
+    };
+    const login = Buffer.from("user:secret").toString("base64");
+    if (req.headers.authorization !== "Basic " + login) return reply(401, {});
+    const [, kind, key] = req.url.split("/");
+    if (kind === "devices")
+      return reply(200, [
+        { name: "업무폰", lastSeen: new Date().toISOString() },
+      ]);
+    if (kind === "webhooks") {
+      if (req.method === "GET") return reply(200, state.hooks);
+      if (req.method === "DELETE") {
+        state.hooks = state.hooks.filter((x) => x.id !== key);
+        return reply(204);
+      }
+      state.hooks.push(JSON.parse(body));
+      return reply(201, {});
+    }
+    if (req.method === "GET")
+      return state.states[key]
+        ? reply(200, { id: key, ...state.states[key] })
+        : reply(404, {});
+    state.posts++;
+    const m = JSON.parse(body);
+    if (state.fail === "lost") {
+      // Accepted, but the answer never arrives.
+      state.fail = null;
+      state.sent.push(m);
+      state.states[m.id] = { state: "Pending" };
+      return req.socket.destroy();
+    }
+    if (state.fail) return reply(state.fail, {});
+    if (state.states[m.id]) return reply(409, {});
+    state.states[m.id] = { state: "Pending" };
+    state.sent.push(m);
+    reply(202, { id: m.id, state: "Pending" });
+  }).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  process.env.DAY_SMSGATE_URL = "http://127.0.0.1:" + server.address().port;
+  t.after(() => {
+    delete process.env.DAY_SMSGATE_URL;
+    server.closeAllConnections();
+    server.close();
+  });
+  return state;
+}
+const until = async (check) => {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.fail("기다린 결과가 나오지 않았습니다.");
+};
+
+test("SMSGate로 문자를 바로 넘기고 결과와 답장을 받는다", async (t) => {
+  const cloud = await fakeGate(t);
+  const { store, manage, post, center } = await adminFixture(t);
+  const d = store.read();
+  d.centers[0].workers = ["a", "b"].map((id, i) => ({
+    id,
+    name: "가상" + id,
+    phone: "0100000000" + i,
+    days: {},
+  }));
+  store.save(d);
+  const login = {
+    user: "user",
+    pass: "secret",
+    passphrase: "Pass-word_1",
+    plain: false,
+  };
+  await manage("smsConnect", { ...login, pass: "wrong" }, 400);
+  await manage("smsConnect", { ...login, passphrase: "한글문구입니다요" }, 400);
+  assert.equal(store.read().centers[0].sms, undefined);
+  await manage("smsConnect", login);
+  const { token } = store.read().centers[0].sms;
+  const { decrypt } = await import("./smsgate.js");
+  const open = (v) => decrypt(v, "Pass-word_1");
+  const jobs = () => store.read().jobs;
+
+  // Sent right after the click, sealed, and only the phone can read it.
+  await manage("message", { workers: ["a"], text: "내일 뵙겠습니다" });
+  await until(() => jobs()[0].accepted);
+  const [m] = cloud.sent;
+  assert.ok(!JSON.stringify(m).includes("내일"));
+  assert.match(open(m.textMessage.text), /내일 뵙겠습니다/);
+  assert.deepEqual(m.phoneNumbers.map(open), ["+821000000000"]);
+  assert.equal(m.isEncrypted, true);
+  assert.ok(m.ttl > 60);
+  assert.equal(m.id, jobs()[0].attempt);
+
+  const hook = (event, payload, status = 200, key = token) =>
+    post("/sms/hook/" + key, { event, payload }, status);
+  await hook("sms:sent", { messageId: m.id }, 401, "0".repeat(48));
+  assert.equal(jobs()[0].status, "sending");
+  await hook("sms:sent", { messageId: m.id });
+  assert.equal(jobs()[0].status, "sent");
+  await hook("sms:delivered", { messageId: m.id });
+  await hook("sms:failed", { messageId: m.id, reason: "late" });
+  assert.equal(jobs()[0].status, "sent");
+  assert.ok(jobs()[0].delivered);
+
+  // Replies: kept once, with the time they reached the phone.
+  const inbox = () => store.read().centers[0].inbox;
+  const at = new Date(Date.now() - 60000);
+  const reply = {
+    messageId: "1",
+    sender: "+821000000001",
+    message: "갈게요",
+    receivedAt: at.toISOString(),
+  };
+  await hook("sms:received", reply);
+  await hook("sms:received", reply);
+  await hook("sms:received", { ...reply, messageId: "2" });
+  assert.equal(inbox().length, 1);
+  assert.equal(inbox()[0].at, at.getTime());
+  assert.equal(inbox()[0].read, undefined);
+  assert.equal(
+    (
+      await hook("sms:received", {
+        ...reply,
+        messageId: "3",
+        sender: "+821099999999",
+      })
+    ).result,
+    "unlisted",
+  );
+  // Old texts sent again after a reinstall do not ring as new ones.
+  await hook("sms:received", {
+    ...reply,
+    messageId: "4",
+    message: "지난주",
+    receivedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
+  });
+  assert.equal(inbox()[0].read, true);
+  // A long text arrives in two steps, the second without a number.
+  await hook("mms:received", { ...reply, messageId: "9" });
+  assert.match(inbox()[0].text, /받는 중/);
+  await hook("mms:downloaded", {
+    messageId: "9",
+    sender: "",
+    body: "길게 쓴 답장",
+    attachments: [{ contentType: "image/jpeg", data: "x".repeat(200000) }],
+    receivedAt: at.toISOString(),
+  });
+  assert.equal(inbox()[0].text, "길게 쓴 답장\n[첨부 1개 · 휴대폰에서 확인]");
+  assert.equal(inbox().length, 3);
+  assert.ok(
+    !JSON.stringify(store.read().centers[0].sms.log).includes("답장을"),
+  );
+
+  // The answer got lost: ask, and do not send twice.
+  cloud.fail = "lost";
+  await manage("message", { workers: ["b"], text: "한 번만" });
+  await until(() => jobs()[0].accepted);
+  assert.equal(
+    cloud.sent.filter((x) => open(x.textMessage.text).includes("한 번만"))
+      .length,
+    1,
+  );
+  await hook("sms:failed", {
+    messageId: jobs()[0].attempt,
+    reason: "RESULT_ERROR_LIMIT_EXCEEDED",
+  });
+  assert.equal(jobs()[0].status, "failed");
+  assert.match(jobs()[0].reason, /대량 발송 제한/);
+
+  // Refused login: the text waits and does not count as a failed attempt.
+  cloud.fail = 401;
+  await manage("message", { workers: ["b"], text: "기다림" });
+  await until(() => cloud.posts === 3 && jobs()[0].status === "queued");
+  assert.equal(jobs()[0].attempts, undefined);
+  assert.match(jobs()[0].body, /기다림/);
+  cloud.fail = null;
+  await manage("smsConnect", { ...login, pass: "", passphrase: "" });
+  await until(() => jobs()[0].accepted);
+
+  // Nothing secret reaches the browser, and the limits are the owner's.
+  await manage("smsLimits", { minute: 1, day: 2 });
+  await manage("message", { workers: ["a"], text: "한도" });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(jobs()[0].status, "queued");
+  const { adminView } = await import("./access.js");
+  const view = JSON.stringify(
+    adminView(store.read(), { name: "o", center: null, role: "owner" }),
+  );
+  for (const secret of ["secret", "Pass-word_1", token])
+    assert.ok(!view.includes(secret));
+  await manage("disconnect");
+  assert.equal(store.read().centers[0].sms, undefined);
+  await hook("sms:received", reply, 401);
+  assert.ok(center);
+});
+
+test("결과가 오지 않은 문자는 SMSGate에 물어 확인하고 답장 주소를 등록한다", async (t) => {
+  const cloud = await fakeGate(t);
+  const gate = await import("./smsgate.js");
+  const base = process.env.DAY_SMSGATE_URL,
+    sms = { user: "user", pass: "secret", token: "a".repeat(48) },
+    c = { id: "c" };
+  assert.equal(await gate.register(base, c, sms, "https://a.example"), true);
+  assert.equal(cloud.hooks.length, 7);
+  assert.equal(await gate.register(base, c, sms, "https://a.example"), false);
+  assert.equal(await gate.register(base, c, sms, "https://b.example"), true);
+  assert.equal(cloud.hooks.length, 7);
+  assert.ok(
+    cloud.hooks.every(
+      (x) =>
+        x.url.startsWith("https://b.example/sms/hook/") && x.id.length <= 36,
+    ),
+  );
+  await gate.unregister(base, c, sms);
+  assert.equal(cloud.hooks.length, 0);
+
+  const store = vault(":memory:", randomBytes(32).toString("hex"));
+  const past = Date.now() - 120000,
+    job = (id, more) => ({
+      id,
+      center: "c",
+      phone: "01000000000",
+      kind: "문자",
+      body: "내용",
+      until: past + 3600000,
+      created: past,
+      at: past,
+      attempts: [past],
+      attempt: id.repeat(32),
+      via: "smsgate",
+      status: "sending",
+      ...more,
+    });
+  store.save({
+    centers: [
+      {
+        id: "c",
+        name: "가상",
+        workers: [],
+        shifts: [],
+        rate: {},
+        sms: { ...sms, limits: gate.defaultLimits },
+      },
+    ],
+    jobs: [
+      job("1", { accepted: past }),
+      job("2", { accepted: past }),
+      job("3"),
+      job("4", { status: "unknown" }),
+    ],
+  });
+  cloud.states = {
+    ["1".repeat(32)]: { state: "Delivered" },
+    ["2".repeat(32)]: {
+      state: "Failed",
+      recipients: [{ error: "RESULT_ERROR_NO_SERVICE" }],
+    },
+  };
+  const server = service(store).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  t.after(() => {
+    server.close();
+    store.close();
+  });
+  await fetch("http://127.0.0.1:" + server.address().port + "/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const get = (id) => store.read().jobs.find((j) => j.id === id);
+  await until(() => get("3").accepted);
+  assert.equal(get("1").status, "sent");
+  assert.equal(get("2").status, "failed");
+  assert.match(get("2").reason, /통신 신호/);
+  // Never reached the service: sent again. Unknown ones are left to a person.
+  assert.equal(cloud.sent.length, 1);
+  assert.equal(get("4").status, "unknown");
 });

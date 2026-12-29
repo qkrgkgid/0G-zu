@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { kinds, renderNote, messageCounts, batches } from "./messaging.js";
 import { day } from "./domain.js";
+import { phoneOn } from "./link.js";
 import { kst } from "./operations.jsx";
 
 const when = (t) => kst(t).slice(5, 16).replace("-", ".").replace("T", " ");
@@ -9,8 +10,8 @@ export function stateLabel(j, now = Date.now()) {
   if (j.status === "queued")
     return j.sendAt > now ? "예약 " + when(j.sendAt) : "보낼 예정";
   return {
-    sending: "보내는 중",
-    sent: "보냄",
+    sending: j.accepted ? "휴대폰에 넘김 · 결과 대기" : "보내는 중",
+    sent: j.delivered ? "도착함" : "보냄",
     failed: "보내지 못함",
     unknown: "보냈는지 확인 필요",
     expired: "기한이 지나 보내지 않음",
@@ -21,12 +22,13 @@ const kindLabel = {
   문자: "직접 보낸 문자",
   희망일: "희망일 조사",
   인증: "본인 인증번호",
+  시험: "연결 시험 문자",
 };
 // The open conversation survives the screen reloading after a send.
 const remembered = {};
 const sendingWords = {
   ok: "발송폰 연결됨",
-  idle: "발송폰 꺼짐",
+  idle: "발송폰 연결 안 됨",
 };
 
 // One conversation per person, like a phone's message app: what went out
@@ -53,7 +55,7 @@ export function MessageCenter({
   };
   const now = Date.now(),
     owner = data.owner,
-    online = now - c.seen < 30000;
+    online = phoneOn(c, now);
   const waiting = jobs.filter(
     (j) => j.status === "queued" && !(j.sendAt > now),
   );
@@ -144,16 +146,16 @@ export function MessageCenter({
   else if (!online && waiting.length)
     alarm = [
       "warn",
-      "발송폰이 꺼져 있어 문자 " + waiting.length + "건이 기다리는 중",
-      "업무용 안드로이드 폰에서 일터 발송 앱을 열어 주세요. 앱이 켜져 있는데도 계속 이 상태면 [센터 설정 → 안드로이드 발송폰]에서 다시 연결하세요. 마지막 연결 " +
+      "발송폰이 연결되지 않아 문자 " + waiting.length + "건이 기다리는 중",
+      "업무용 휴대폰의 전원과 인터넷, SMSGate 앱의 Online 표시를 확인하세요. 계속 이 상태면 총괄이 [센터 설정 → 문자 보내는 휴대폰]에서 [연결 점검]을 누르세요. 마지막 연결 " +
         since +
         ".",
     ];
   else if (c.warning)
     alarm = [
       "warn",
-      "발송폰에서 경고가 왔습니다",
-      c.warning.message + " 잠시 후 발송폰 앱에서 다시 시작하세요.",
+      "문자 발송이 잠시 멈췄습니다",
+      c.warning.message + " 한도가 풀리면 이어서 보냅니다.",
     ];
 
   function buttons(j) {
@@ -421,6 +423,9 @@ function Conversation({ t, c, now, run, buttons, back, inspect, dispatch }) {
               <small>
                 <b className={"sms-state " + i.j.status}>
                   {stateLabel(i.j, now)}
+                  {i.j.status === "failed" && i.j.reason
+                    ? " · " + i.j.reason
+                    : ""}
                 </b>{" "}
                 · {when(i.at)}
                 {i.j.attempts > 1 && " · " + i.j.attempts + "번 시도"}
@@ -498,15 +503,17 @@ function Settings({ data, c, jobs, run, action, owner, now }) {
       </div>
       {c.quota && (
         <p>
-          발송 한도 · 1분에 {c.quota.recent}/15건 · 하루 {c.quota.daily}
-          /200건. 한도를 넘으면 잠시 뒤에 이어서 보냅니다.
+          발송 한도 · 1분에 {c.quota.recent}/{c.quota.most.minute}건 · 하루{" "}
+          {c.quota.daily}/{c.quota.most.day}건. 한도를 넘으면 잠시 뒤에 이어서
+          보냅니다.
         </p>
       )}
       <p>
-        ‘보냄’은 발송폰이 문자를 보냈다는 뜻이며, 근로자가 읽었는지는 알 수
-        없습니다. 실패한 문자는 처음을 포함해 3번까지 보낼 수 있습니다. 보낸
-        문자의 내용은 개인 링크를 가린 채 90일간, 받은 답장은 등록된 직원
-        번호에서 온 것만 90일간 보관합니다.
+        ‘보냄’은 발송폰이 문자를 보냈다는 뜻이고, ‘도착함’은 통신사가 도착을
+        알려 준 것입니다. 근로자가 읽었는지는 알 수 없습니다. 실패한 문자는
+        처음을 포함해 3번까지 보낼 수 있습니다. 보낸 문자의 내용은 개인 링크를
+        가린 채 90일간, 받은 답장은 등록된 직원 번호에서 온 것만 90일간
+        보관합니다.
       </p>
       {groups.length > 0 && (
         <>

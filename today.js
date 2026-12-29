@@ -1,3 +1,4 @@
+import { phoneOn } from "./link.js";
 // "오늘 할 일": everything a signed-in role can act on now, across the
 // centers it can see, most urgent first. Pure so tests can run it in node.
 import { bounds } from "./onsite.js";
@@ -258,12 +259,12 @@ export function todayTasks(centers, jobs, now, { pages, role }) {
           button: "문자 확인",
           page: 3,
         });
-      if (queued && !(now - c.seen < 30000))
+      if (queued && !phoneOn(c, now))
         add(c, {
           key: "phone" + c.id,
           tone: "urgent",
           title: `발송폰 꺼짐 · 문자 ${queued}건 대기`,
-          detail: "발송폰 앱을 켜야 문자가 나갑니다.",
+          detail: "발송폰이 켜져 있고 인터넷에 연결되어야 문자가 나갑니다.",
           button: can(4) ? "발송폰 연결" : "문자 보기",
           page: can(4) ? 4 : 3,
         });

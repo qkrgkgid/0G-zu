@@ -43,6 +43,7 @@ import {
   Candidates,
   Statistics,
 } from "./staffing.jsx";
+import { PhoneLink } from "./smsgate.jsx";
 import { customHours, willing, vacancies } from "./staffing.js";
 import { breakdown, weekInfo, summary, indexWeeks } from "./payroll.js";
 import React, { useState as state, useEffect as effect } from "react";
@@ -1503,8 +1504,7 @@ function Admin() {
     [roster, filterRoster] = state("all"),
     [shown, showMore] = state({ key: "", count: 50 }),
     [todoOnly, onlyTodo] = state(false),
-    [moneyOpen, openMoney] = state(null),
-    [pin, show] = state("");
+    [moneyOpen, openMoney] = state(null);
   async function refresh() {
     try {
       // Tell the server the person used the screen since the last refresh,
@@ -1514,7 +1514,6 @@ function Admin() {
       set(await call("admin/state" + (active ? "?active=1" : "")));
     } catch {
       open(null);
-      show("");
       search("");
       choose("");
       go(9);
@@ -1535,10 +1534,7 @@ function Admin() {
       }
       if (r.key) {
         choose(r.key);
-        show("");
       }
-      if (r.code) show(r.code);
-      if (op === "disconnect" || op === "block") show("");
       if (
         ![
           "standby",
@@ -1648,7 +1644,6 @@ function Admin() {
     go(target);
     monthMode(month);
     search("");
-    show("");
     open(null);
     openMenu(false);
     window.scrollTo(0, 0);
@@ -1694,7 +1689,6 @@ function Admin() {
   const people = shifts.flatMap((s) => s.people);
   const confirmed = people.filter((a) => a.status === "확정" && !a.absent);
   const waiting = people.filter((a) => a.status === "요청").length;
-  const online = Date.now() - c.seen < 30000;
   // 근태·정산 rows: what still needs a hand first, then the rest.
   const needsWork = (s, a) =>
     payroll
@@ -1912,7 +1906,6 @@ function Admin() {
           open={navigate}
           review={(id, shift) => {
             choose(id);
-            show("");
             search("");
             action("출근 요청", { shift });
           }}
@@ -2746,39 +2739,15 @@ function Admin() {
             <AttendanceRules c={c} run={run} Form={Form} Field={Field} />
             <ContractDefaults c={c} run={run} />
             {data.owner && !trial && (
-              <section>
-                <h2>안드로이드 발송폰</h2>
-                <p>
-                  {online ? "연결됨" : "오프라인"} · 코드는 5분간 한 번 사용
-                  가능합니다.
-                </p>
-                {c.fingerprint && (
-                  <>
-                    <p>
-                      등록 키 · {c.fingerprint.slice(0, 16)}
-                      <br />
-                      만료 · {new Date(c.deviceUntil).toLocaleString("ko-KR")}
-                    </p>
-                    <button
-                      className="ghost"
-                      onClick={() =>
-                        confirm(
-                          "이 설치 키를 모든 센터에서 차단합니다. 현재 전송 중인 문자는 취소되지 않습니다. 진행할까요?",
-                        ) && run("block", { fingerprint: c.fingerprint })
-                      }
-                    >
-                      분실 기기 키 차단
-                    </button>
-                  </>
-                )}
-                {pin && <h2>{pin}</h2>}
-                <div className="actions">
-                  <button onClick={() => run("pair")}>연결 코드 생성</button>
-                  <button className="ghost" onClick={() => run("disconnect")}>
-                    연결 해제
-                  </button>
-                </div>
-              </section>
+              <PhoneLink
+                key={c.id + (c.sms ? "on" : "")}
+                c={c}
+                run={run}
+                call={call}
+                refresh={refresh}
+                Form={Form}
+                Field={Field}
+              />
             )}
           </div>
         )}
