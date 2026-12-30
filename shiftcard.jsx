@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { progress, rulesOf, span } from "./attendance.js";
 import { reserved, seats, vacancies } from "./staffing.js";
@@ -7,27 +7,36 @@ import "./shiftcard.css";
 
 const clock = (at) => new Date(at + 32400000).toISOString().slice(11, 16);
 
+// People who need something: one line each, a few at a time.
+function Rows({ rows, limit, children }) {
+  const [all, show] = useState(false);
+  const list = all ? rows : rows.slice(0, limit);
+  return (
+    <>
+      {list.map((row) => (
+        <Fragment key={row.a.id}>{children(row)}</Fragment>
+      ))}
+      {rows.length > list.length && (
+        <button className="ghost" onClick={() => show(true)}>
+          나머지 {rows.length - list.length}명 보기
+        </button>
+      )}
+    </>
+  );
+}
+
 // People who need nothing right now: names only.
-function Names({ group, person, note, call }) {
+function Names({ group, person, note }) {
   const [all, show] = useState(false);
   const rows = all ? group.rows : group.rows.slice(0, 12);
   return (
     <div className="shift-people">
       {rows.map(({ a }) => {
-        const w = person(a.id),
-          phone = call && /^010\d{8}$/.test(w?.phone || "") && w.phone;
-        const text = (
-          <>
-            {w?.name}
+        return (
+          <span key={a.id}>
+            {person(a.id)?.name}
             <small>{note(a)}</small>
-          </>
-        );
-        return phone ? (
-          <a key={a.id} href={"tel:" + phone} title="전화 걸기">
-            {text}
-          </a>
-        ) : (
-          <span key={a.id}>{text}</span>
+          </span>
         );
       })}
       {group.rows.length > rows.length && (
@@ -62,6 +71,30 @@ export function ShiftCard({ c, s, now, person, action, run, dispatch, wage }) {
       { shift: s.id, workers: rows.map(({ a }) => a.id) },
       "출근 요청을 다시 보냅니다.",
     );
+  // They called or said it in person instead of answering the text.
+  const answer = (a, coming) => {
+    const name = person(a.id)?.name + "님";
+    return (
+      confirm(
+        coming
+          ? name +
+              "이 전화나 구두로 출근하겠다고 했나요?\n\n바로 확정하고, 계약서 링크가 담긴 확정 문자를 보냅니다."
+          : name + "이 못 온다고 했나요?",
+      ) &&
+      run(
+        "answer",
+        { shift: s.id, workers: [a.id], coming },
+        coming ? name + "을 확정했습니다." : "",
+      )
+    );
+  };
+  const accept = (a, main) =>
+    live &&
+    open > 0 && (
+      <button className={main ? "" : "ghost"} onClick={() => answer(a, true)}>
+        확정
+      </button>
+    );
   const enter = (a) => (
     <button
       className="ghost"
@@ -89,6 +122,13 @@ export function ShiftCard({ c, s, now, person, action, run, dispatch, wage }) {
         다시 요청
       </button>
     );
+  const back = (row) => (
+    <>
+      {again(row)}
+      {accept(row.a)}
+      {dial(row.a)}
+    </>
+  );
   // Groups that wait for a decision: what to say and which buttons to offer.
   const todo = {
     withdraw: {
@@ -136,11 +176,28 @@ export function ShiftCard({ c, s, now, person, action, run, dispatch, wage }) {
       note: ({ a }) => "출근 " + a.checkin + " · 퇴근 기록 없음",
       buttons: ({ a }) => enter(a),
     },
-    silent: { note: () => "시간 안에 답하지 않음", buttons: again },
-    refused: { note: () => "이번엔 어렵다고 답함", buttons: again },
+    asked: {
+      note: ({ a }) => (a.until ? clock(a.until) + "까지 답변 대기" : ""),
+      buttons: ({ a }) => (
+        <>
+          {accept(a, true)}
+          {live && (
+            <button className="ghost" onClick={() => answer(a, false)}>
+              못 온대요
+            </button>
+          )}
+          {dial(a)}
+        </>
+      ),
+    },
+    silent: { note: () => "시간 안에 답하지 않음", buttons: back },
+    refused: {
+      note: ({ a }) =>
+        a.answered?.by ? "전화·구두로 못 온다고 함" : "이번엔 어렵다고 답함",
+      buttons: back,
+    },
   };
   const notes = {
-    asked: (a) => (a.until ? clock(a.until) + "까지" : ""),
     sure: (a) =>
       dispatch || (a.contract && !a.change)
         ? ""
@@ -203,23 +260,25 @@ export function ShiftCard({ c, s, now, person, action, run, dispatch, wage }) {
                   {Math.min(100, g.rows.length)}명 모두 다시 요청
                 </button>
               )}
-              {g.rows.map((row) => (
-                <div className="shift-row" key={row.a.id}>
-                  <div>
-                    <strong>{person(row.a.id)?.name}</strong>
-                    <small>{todo[g.key].note(row)}</small>
+              <Rows
+                rows={g.rows}
+                limit={
+                  ["asked", "silent", "refused"].includes(g.key) ? 5 : Infinity
+                }
+              >
+                {(row) => (
+                  <div className="shift-row">
+                    <div>
+                      <strong>{person(row.a.id)?.name}</strong>
+                      <small>{todo[g.key].note(row)}</small>
+                    </div>
+                    <div className="actions">{todo[g.key].buttons(row)}</div>
                   </div>
-                  <div className="actions">{todo[g.key].buttons(row)}</div>
-                </div>
-              ))}
+                )}
+              </Rows>
             </div>
           ) : (
-            <Names
-              group={g}
-              person={person}
-              note={notes[g.key]}
-              call={g.key === "asked"}
-            />
+            <Names group={g} person={person} note={notes[g.key]} />
           )}
         </div>
       ))}

@@ -14,6 +14,7 @@ const dispatch = [
   "survey",
   "availability",
   "invite",
+  "answer",
   "candidates",
   "standby",
   "importWorkers",

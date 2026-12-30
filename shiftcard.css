@@ -33,21 +33,6 @@
 .shift-group .shift-people {
   margin: 0;
 }
-.shift-group .shift-people a {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid #f0c36d;
-  border-radius: 999px;
-  background: #fff8e8;
-  color: #182640;
-  font-weight: 600;
-  text-decoration: none;
-}
-.shift-people a small {
-  font-weight: 400;
-}
 .shift-people > button {
   padding: 5px 12px;
 }

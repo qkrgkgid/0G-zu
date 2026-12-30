@@ -170,6 +170,7 @@ export function Revision({ s, c, run, archive, jobs }) {
             {new Date(r.at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}
           </summary>
           {r.worker && <p>{name(r.worker)}</p>}
+          {r.workers && <p>{r.workers.map(name).join(", ")}</p>}
           {r.criteria && <p>{requirements(r)}</p>}
           {r.reason && <p>{r.reason}</p>}
           {r.after != null && (

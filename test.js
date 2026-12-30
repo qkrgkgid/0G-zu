@@ -5545,3 +5545,54 @@ test("근무조 카드는 한 사람을 한 번만, 지금 상태 아래에 보�
   assert.equal(store.read().centers[0].shifts[0].people[0].status, "요청");
   await manage("invite", { shift: "s", workers: ["w"] }, 400);
 });
+
+test("전화나 구두로 받은 답을 담당자가 대신 기록해 배정한다", async (t) => {
+  const { store, manage } = await adminFixture(t);
+  const d = store.read(),
+    c = d.centers[0];
+  c.workers = ["a", "b", "c", "d"].map((id, i) => ({
+    id,
+    name: "가상" + id,
+    phone: "0100000000" + i,
+    days: {},
+  }));
+  c.shifts = [
+    { ...sampleShift, id: "s", count: 2, people: [], standby: ["a"] },
+    { ...sampleShift, id: "t", count: 2, people: [] },
+  ];
+  store.save(d);
+  const shift = () => store.read().centers[0].shifts[0];
+  const status = (id) => shift().people.find((a) => a.id === id)?.status;
+  const jobs = (kind, i) =>
+    store.read().jobs.filter((j) => j.kind === kind && j.phone.endsWith(i));
+
+  // Never asked by text: confirmed at once, with the contract link.
+  await manage("answer", { shift: "s", workers: ["a"], coming: true });
+  assert.equal(status("a"), "확정");
+  assert.equal(shift().people[0].answered.by, "admin");
+  assert.deepEqual(shift().standby, []);
+  assert.match(jobs("출근 확정", 0)[0].body, /\/#[a-f0-9]{48}$/);
+  assert.equal(jobs("출근 요청", 0).length, 0);
+  assert.match(shift().rosterLog.at(-1).type, /전화·구두/);
+
+  // Asked by text, answered by phone: the waiting request is withdrawn.
+  await manage("invite", { shift: "s", workers: ["b", "c", "d"] });
+  await manage("answer", { shift: "s", workers: ["b"], coming: false });
+  assert.equal(status("b"), "거절");
+  assert.equal(jobs("출근 요청", 1)[0].status, "cancelled");
+  await manage(
+    "answer",
+    { shift: "s", workers: ["b", "c"], coming: true },
+    400,
+  );
+  await manage("answer", { shift: "s", workers: ["b"], coming: true });
+  assert.equal(status("b"), "확정");
+  // That filled the shift, so the others are closed as usual.
+  assert.equal(status("c"), "만료");
+  await manage("answer", { shift: "s", workers: ["c"], coming: true }, 400);
+  // The usual clash check still applies, and a confirmed person stays.
+  await manage("answer", { shift: "t", workers: ["a"], coming: true }, 400);
+  await manage("answer", { shift: "s", workers: ["a"], coming: false }, 400);
+  assert.equal(status("a"), "확정");
+  assert.equal(shift().people.length, 4);
+});

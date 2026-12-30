@@ -356,6 +356,28 @@ export function Candidates({ c, s, call, run, dispatch }) {
       lock(false);
     }
   }
+  // They already said yes on the phone or in person: no request needed.
+  async function settle(ids) {
+    const names = ids.map((id) => people.get(id)?.name);
+    if (
+      !confirm(
+        names.slice(0, 10).join(", ") +
+          (names.length > 10 ? " 외 " + (names.length - 10) + "명" : "") +
+          "\n\n전화나 구두로 출근하겠다고 한 직원이 맞나요? 바로 확정하고, 계약서 링크가 담긴 확정 문자를 보냅니다.",
+      )
+    )
+      return;
+    lock(true);
+    try {
+      await run(
+        "answer",
+        { shift: s.id, workers: ids, coming: true },
+        ids.length + "명을 확정했습니다.",
+      );
+    } finally {
+      lock(false);
+    }
+  }
   const first = list.filter((x) => x.tier < 2),
     later = list.filter((x) => x.tier === 2);
   const row = ({ id, answer, level, count, minutes, willing }) => {
@@ -506,6 +528,22 @@ export function Candidates({ c, s, call, run, dispatch }) {
             ? "선택 " + selected.length + "명에게 출근 요청"
             : "직원을 선택하세요"}
         </button>
+        {open > 0 && selected.length > 0 && (
+          <button
+            className="ghost"
+            disabled={busy || selected.length > open}
+            title={
+              selected.length > open
+                ? "빈자리 " + open + "명까지만 확정할 수 있습니다."
+                : undefined
+            }
+            onClick={() => settle(selected)}
+          >
+            {selected.length > open
+              ? "바로 확정은 " + open + "명까지"
+              : "전화·구두로 답 받음 · 바로 확정"}
+          </button>
+        )}
         {selected.some((id) => !standby.includes(id)) && (
           <button
             className="ghost"

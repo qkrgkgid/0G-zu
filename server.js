@@ -493,14 +493,11 @@ export function service(
   }
   // The last seat was taken: open requests end, and texts not sent yet stay
   // unsent. The people asked are free for other shifts again.
-  function closeWhenFull(d, c, s) {
-    if (seats(s) > 0) return;
-    const left = s.people.filter((a) => a.status === "요청");
-    if (!left.length) return;
+  // Request texts that have not gone out yet and are no longer needed.
+  function withdrawRequests(d, c, s, workers) {
     const digests = new Set(
-      left.map((a) => get(c.workers, a.id).links?.[s.id]?.digest),
+      workers.map((key) => get(c.workers, key).links?.[s.id]?.digest),
     );
-    for (const a of left) Object.assign(a, { status: "만료", full: true });
     for (const j of d.jobs)
       if (
         j.center === c.id &&
@@ -512,6 +509,40 @@ export function service(
         j.status = "cancelled";
         j.body = "";
       }
+  }
+  // Tells the worker they are on, with the link to the contract to sign.
+  function confirmed(d, c, s, w, url) {
+    enqueue(
+      d,
+      c,
+      w,
+      "출근 확정",
+      "[" +
+        c.name +
+        "] " +
+        s.date +
+        " " +
+        s.site +
+        " " +
+        s.start +
+        " 출근 확정. 준비사항과 계약서 확인 " +
+        url,
+      undefined,
+      s,
+    );
+    scheduleReminder(d, c, s, w);
+  }
+  function closeWhenFull(d, c, s) {
+    if (seats(s) > 0) return;
+    const left = s.people.filter((a) => a.status === "요청");
+    if (!left.length) return;
+    withdrawRequests(
+      d,
+      c,
+      s,
+      left.map((a) => a.id),
+    );
+    for (const a of left) Object.assign(a, { status: "만료", full: true });
     record(s, "시스템", "정원이 차서 남은 요청 마감", {
       workers: left.map((a) => a.id),
     });
@@ -3146,6 +3177,73 @@ export function service(
         response = { count: ids.length };
         break;
       }
+      // The worker answered by phone or in person; staff record it for them.
+      case "answer": {
+        const s = schedule(),
+          coming = z.boolean().parse(b.coming),
+          ids = z.array(str).min(1).max(100).parse(b.workers);
+        check(shiftEnd(s) > Date.now(), "이미 종료된 근무입니다.");
+        check(ids.length === new Set(ids).size, "선택한 명단이 중복됩니다.");
+        const answered = { at: Date.now(), by: req.user.name };
+        const find = (key) => s.people.find((a) => a.id === key);
+        if (!coming) {
+          check(
+            ids.every((key) => ["요청", "만료"].includes(find(key)?.status)),
+            "답변을 기다리는 직원만 기록할 수 있습니다.",
+          );
+          withdrawRequests(d, c, s, ids);
+          for (const key of ids) {
+            Object.assign(find(key), { status: "거절", answered });
+            delete find(key).full;
+          }
+        } else {
+          requireContract(s);
+          check(
+            seats(s) >= ids.length,
+            "빈자리는 " + seats(s) + "명입니다. 인원을 확인하세요.",
+          );
+          check(
+            ids.every((key) =>
+              [undefined, "요청", "만료", "거절"].includes(find(key)?.status),
+            ),
+            "이미 확정되었거나 취소된 직원입니다.",
+          );
+          // Their own open request for this shift is not a clash.
+          const people = s.people;
+          s.people = people.filter((a) => !ids.includes(a.id));
+          const busy = blockedPhones(s);
+          s.people = people;
+          const shifts = d.centers.flatMap((x) => x.shifts);
+          for (const key of ids) {
+            const w = get(c.workers, key);
+            const why = restriction(w, s) || minorWeek(w, s, shifts);
+            check(!why, w.name + " · " + why);
+            check(eligible(w, s), w.name + " · 배정 요건을 다시 확인하세요.");
+            check(
+              !busy.has(w.phone),
+              w.name + " · 다른 근무와 시간이 겹칩니다.",
+            );
+            busy.add(w.phone);
+            withdrawRequests(d, c, s, [key]);
+            if (!find(key)) s.people.push({ id: key });
+            const a = find(key);
+            Object.assign(a, { status: "확정", answered });
+            delete a.until;
+            delete a.full;
+            s.standby = (s.standby || []).filter((id) => id !== key);
+            confirmed(d, c, s, w, link(w, s.id));
+          }
+          closeWhenFull(d, c, s);
+        }
+        record(
+          s,
+          req.user.name,
+          "전화·구두 답변 기록 · " + (coming ? "출근 확정" : "못 옴"),
+          { workers: ids },
+        );
+        response = { count: ids.length };
+        break;
+      }
       case "absence": {
         const a = entry(),
           s = schedule();
@@ -3926,29 +4024,8 @@ export function service(
         }
         a.status = op === "accept" ? "확정" : "거절";
         a.answered = { at: Date.now(), verified: !direct };
-        if (op === "accept")
-          enqueue(
-            d,
-            c,
-            w,
-            "출근 확정",
-            "[" +
-              c.name +
-              "] " +
-              s.date +
-              " " +
-              s.site +
-              " " +
-              s.start +
-              " 출근 확정. 준비사항과 계약서 확인 " +
-              origin +
-              "/#" +
-              b.link,
-            undefined,
-            s,
-          );
         if (op === "accept") {
-          scheduleReminder(d, c, s, w);
+          confirmed(d, c, s, w, origin + "/#" + b.link);
           closeWhenFull(d, c, s);
         }
       }
